@@ -1,0 +1,6 @@
+node_modules/
+dist/
+out/
+.superpowers/
+.DS_Store
+.worktrees/
