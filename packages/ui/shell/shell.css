@@ -32,3 +32,6 @@ body.prefs { overflow: auto; }
 body.editor { background: var(--bg); color: var(--fg); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 body.editor .barra { display: flex; align-items: center; gap: var(--s8); padding: var(--s8) var(--s12); background: var(--surface); border-bottom: 1px solid var(--border); }
 .editor-area { flex: 1; min-height: 0; }
+.editor-area[hidden] { display: none; }
+body.editor #aviso-trava { flex: 1; }
+body.editor .barra[hidden] { display: none; }

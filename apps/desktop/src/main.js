@@ -51,7 +51,7 @@ const COMANDOS = {
   status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder']),
   log: new Set(['logReady', 'logChannel']),
   prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder']), // chooseFolder: o botão "Escolher…" da seção de pasta
-  editor: new Set(['docReady']), // Task 6 acrescenta publish/release
+  editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
 };
 
 const dados = app.getPath('userData');
@@ -73,7 +73,10 @@ let ui = null;
 const views = { sidebar: null, panel: null, status: null };
 const secundarias = { log: null, prefs: null }; // { win, view, canal? }: uma janela de cada
 const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode falar pelo IPC (Ruling P11)
-const editores = new Map(); // docId -> { win, view, doc, pronto }: uma janela de editor por documento
+const editores = new Map(); // docId -> { win, view, doc, pronto, dirty, liberado, perguntando, publicando, conflito }: uma janela de editor por documento
+let saindo = false; // a saída já foi decidida: nada mais a perguntar
+let encerrando = false; // a pergunta de saída está em andamento
+let paiDialogo = null; // janela que serve de pai do ui.confirm (a do editor que pergunta)
 // sidebar/panel: a tela já mandou o primeiro `ready`; status/log/prefs: já mandaram o `*Ready`
 const pronta = { sidebar: false, panel: false, status: false, log: false, prefs: false };
 let transitorio = null; // texto temporário da barra de status (ui.status)
@@ -125,7 +128,8 @@ function confirm(message, button = 'Restaurar') {
 // ui.confirm: o botão de ação vem primeiro e o padrão é "Cancelar".
 function confirmarUi(message, button = 'Confirmar') {
   const opcoes = { type: 'warning', title: TITULO, message, buttons: [button, 'Cancelar'], defaultId: 1, cancelId: 1 };
-  const p = win && !win.isDestroyed() ? dialog.showMessageBox(win, opcoes) : dialog.showMessageBox(opcoes);
+  const pai = paiDialogo && !paiDialogo.isDestroyed() ? paiDialogo : win && !win.isDestroyed() ? win : null;
+  const p = pai ? dialog.showMessageBox(pai, opcoes) : dialog.showMessageBox(opcoes);
   return p.then((r) => r.response === 0);
 }
 
@@ -245,20 +249,30 @@ async function escolherPasta() {
   if (secundarias.prefs && pronta.prefs) enviarPara('prefs', mensagemPrefs());
 }
 
-// ---------- Editor de documentos (Task 5: só leitura) ----------
+// ---------- Editor de documentos (leitura e edição com trava) ----------
+const editavel = (ed) => ed.doc.readOnly === false;
+
 function enviarDoc(ed) {
   const d = ed.doc;
-  const msg = { type: 'doc', docId: d.docId, title: d.title, language: d.language || 'markdown', content: d.content, readOnly: true, lock: d.lock || null };
+  const msg = { type: 'doc', docId: d.docId, title: d.title, language: d.language || 'markdown', content: d.content, readOnly: d.readOnly !== false, lock: d.lock || null };
   const wc = wcVivo(ed.view);
   if (wc) wc.send('aidlc:message', msg);
+}
+
+function enviarConflito(ed) {
+  const wc = wcVivo(ed.view);
+  if (wc && ed.conflito) wc.send('aidlc:message', { type: 'conflict', ...ed.conflito });
 }
 
 function abrirDocumento(doc) {
   if (!doc || typeof doc.docId !== 'string' || !doc.docId) return;
   const atual = editores.get(doc.docId);
   if (atual && !atual.win.isDestroyed()) {
-    atual.doc = doc;
-    if (atual.pronto) enviarDoc(atual);
+    // Janela editável aberta: só foca. Reenviar o documento apagaria o que a pessoa digitou.
+    if (!editavel(atual) || !atual.pronto) {
+      atual.doc = doc;
+      if (atual.pronto) enviarDoc(atual);
+    }
     mostrar(atual.win);
     return;
   }
@@ -273,8 +287,15 @@ function abrirDocumento(doc) {
   };
   ajustar();
   w.on('resize', ajustar);
-  const ed = { win: w, view: v, doc, pronto: false };
+  const ed = { win: w, view: v, doc, pronto: false, dirty: false, liberado: false, perguntando: false, publicando: false, conflito: null };
   editores.set(doc.docId, ed);
+  // Ruling P10: fechar um editor editável passa sempre pela liberação da trava (pergunta antes se há alterações).
+  w.on('close', (e) => {
+    if (!editavel(ed) || ed.liberado) return;
+    e.preventDefault();
+    if (ed.perguntando) return;
+    liberarEditor(ed).catch((err) => log('app', `erro ao liberar a trava de ${doc.docId}: ${err && err.message ? err.message : err}`));
+  });
   w.on('closed', () => {
     if (editores.get(doc.docId) === ed) editores.delete(doc.docId);
     fecharView(v);
@@ -282,9 +303,54 @@ function abrirDocumento(doc) {
   w.show();
 }
 
+// Pede ao motor para liberar a trava. Com alterações, o motor pergunta (ui.confirm) com a janela do editor como pai.
+// Devolve true se liberou (o motor já fechou o documento por ui.closeDocument) e false se a pessoa cancelou.
+async function liberarEditor(ed, dirtyExtra = false) {
+  if (ed.perguntando) return false;
+  ed.perguntando = true;
+  paiDialogo = ed.win;
+  try {
+    await hostPronto;
+    const ok = await host.onDocument(ed.doc.docId, 'release', { dirty: ed.dirty || dirtyExtra });
+    if (ok && !ed.win.isDestroyed()) { ed.liberado = true; ed.win.close(); }
+    return !!ok;
+  } finally {
+    ed.perguntando = false;
+    if (paiDialogo === ed.win) paiDialogo = null;
+  }
+}
+
+// ui.closeDocument: publicar ou liberar já resolveu a trava, então a janela fecha sem perguntar.
 function fecharDocumento(docId) {
   const ed = editores.get(docId);
-  if (ed && !ed.win.isDestroyed()) ed.win.close();
+  if (ed && !ed.win.isDestroyed()) {
+    ed.liberado = true;
+    ed.win.close();
+  }
+}
+
+// ui.showConflict: o editor troca para o diff (versão atual à esquerda, edição da pessoa à direita).
+function mostrarConflito(c) {
+  const ed = c && editores.get(c.docId);
+  if (!ed || ed.win.isDestroyed()) return;
+  ed.conflito = { docId: c.docId, title: c.title, theirs: c.theirs, mine: c.mine, message: c.message };
+  ed.dirty = true; // o texto só existe na janela até ser publicado
+  if (ed.pronto) enviarConflito(ed);
+  mostrar(ed.win);
+}
+
+function temEditorEditavel() {
+  return [...editores.values()].some((ed) => !ed.win.isDestroyed() && editavel(ed) && !ed.liberado);
+}
+
+// Antes de sair: libera a trava de cada editor editável, em sequência. Qualquer "Cancelar" cancela a saída.
+async function liberarEditores() {
+  for (const ed of [...editores.values()]) {
+    if (ed.win.isDestroyed() || !editavel(ed) || ed.liberado) continue;
+    mostrar(ed.win);
+    if (!(await liberarEditor(ed))) return false;
+  }
+  return true;
 }
 
 // ---------- IPC: um canal da tela para o principal ----------
@@ -303,6 +369,23 @@ async function tratarShell(kind, msg, info) {
     if (!ed || !wcVivo(ed.view)) return;
     ed.pronto = true;
     enviarDoc(ed);
+    enviarConflito(ed);
+  } else if (cmd === 'docDirty') {
+    const ed = info && info.docId ? editores.get(info.docId) : null;
+    if (ed && editavel(ed) && typeof msg.dirty === 'boolean') ed.dirty = ed.conflito ? true : msg.dirty;
+  } else if (cmd === 'docPublish') {
+    const ed = info && info.docId ? editores.get(info.docId) : null;
+    if (!ed || !wcVivo(ed.view) || !editavel(ed) || typeof msg.content !== 'string' || ed.publicando || ed.perguntando) return;
+    ed.publicando = true;
+    try {
+      await host.onDocument(info.docId, 'publish', { content: msg.content });
+    } finally {
+      ed.publicando = false;
+    }
+  } else if (cmd === 'docRelease') {
+    const ed = info && info.docId ? editores.get(info.docId) : null;
+    if (!ed || !wcVivo(ed.view) || !editavel(ed)) return;
+    await liberarEditor(ed, msg.dirty === true);
   } else if (cmd === 'statusReady') {
     pronta.status = true;
     enviarPara('status', transitorio || mensagemStatus());
@@ -450,6 +533,10 @@ function criarJanela() {
   arranjar();
   win.on('resize', arranjar);
   win.on('close', salvarJanela);
+  // Com um editor editável aberto, fechar a janela principal é "sair": passa pelo fluxo que pergunta e libera as travas.
+  win.on('close', (e) => {
+    if (!saindo && temEditorEditavel()) { e.preventDefault(); app.quit(); }
+  });
   win.on('focus', agendarStatus); // a pasta de trabalho pode ter sumido (Foco 5)
   win.on('closed', () => {
     for (const k of [...KINDS, 'status']) {
@@ -528,18 +615,26 @@ app.on('second-instance', () => {
 
 app.on('window-all-closed', () => app.quit());
 
-let saindo = false;
 app.on('before-quit', (e) => {
   if (saindo) return;
   e.preventDefault();
-  saindo = true;
-  salvarJanela(); // app.exit não emite `close` na janela
-  try {
-    if (host) host.dispose();
-  } catch (err) {
-    log('app', `erro ao encerrar o motor: ${err.message}`);
-  }
-  Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush()]).then(() => app.exit(0));
+  if (encerrando) return;
+  encerrando = true;
+  // Ruling P10: editores editáveis liberam a trava antes de sair; "Cancelar" em qualquer um cancela a saída.
+  liberarEditores()
+    .catch((err) => { log('app', `erro ao liberar travas na saída: ${err && err.message ? err.message : err}`); return false; })
+    .then((ok) => {
+      encerrando = false;
+      if (!ok) return;
+      saindo = true;
+      salvarJanela(); // app.exit não emite `close` na janela
+      try {
+        if (host) host.dispose();
+      } catch (err) {
+        log('app', `erro ao encerrar o motor: ${err.message}`);
+      }
+      Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush()]).then(() => app.exit(0));
+    });
 });
 
 app.whenReady().then(() => {
@@ -549,7 +644,7 @@ app.whenReady().then(() => {
   protocol.handle('app', servir);
 
   config = createConfig(configStore, { onError: (e) => log('app', `não foi possível gravar config.json: ${e.message}`) });
-  // Portas `ui` reais. showConflict fica inerte até a Task 6.
+  // Portas `ui` reais.
   ui = {
     notify: (level, text) => {
       log('app', `[aviso ${level}] ${text}`);
@@ -558,7 +653,7 @@ app.whenReady().then(() => {
     confirm: (message, button) => confirmarUi(message, button),
     status: statusTemporario,
     openDocument: abrirDocumento,
-    showConflict: () => {}, // Task 6
+    showConflict: mostrarConflito,
     closeDocument: fecharDocumento,
     openLog: abrirLog,
   };

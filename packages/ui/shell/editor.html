@@ -11,8 +11,11 @@
 <body class="editor">
 <header class="barra" id="barra" hidden>
   <span id="aviso-trava"></span>
+  <button type="button" id="btn-publicar" class="btn small" hidden>Publicar nova versão</button>
+  <button type="button" id="btn-liberar" class="btn small secondary" hidden>Liberar trava</button>
 </header>
 <div id="editor" class="editor-area" role="region" aria-label="Documento"></div>
+<div id="diff" class="editor-area" role="region" aria-label="Versão atual e sua edição" hidden></div>
 <script src="../monaco/vs/nls/lang/pt-br.js"></script>
 <script src="../monaco/vs/loader.js"></script>
 <script src="editor.js"></script>

@@ -47,6 +47,17 @@ com `'unsafe-inline'` (só em `style-src`), mais `font-src data:` (codicon embut
 é um `blob:` que importa `app://ui/monaco/vs/assets/editor.worker-*.js`. Os textos em pt-BR vêm de `vs/nls/lang/pt-br.js`, carregado por
 `<script>` (não é módulo AMD: usar `availableLanguages` no loader trava o `require`).
 
+## Editar artefatos
+
+"Editar" e "Editar com trava" (barra lateral) pegam a trava do artefato e abrem o editor Monaco editável, com a faixa "Trava sua até HH:MM",
+"Publicar nova versão" (também `Ctrl/Cmd+S`, comando do próprio Monaco) e "Liberar trava". Publicar gera a nova versão e libera a trava.
+Sem repositório clonado os botões aparecem mesmo assim (Ruling P15): o artefato fica salvo no estado.
+
+- **Conflito:** se outra versão foi publicada enquanto você editava, nada é publicado. A mesma janela mostra o diff com a versão atual
+  à esquerda (só leitura) e a sua edição à direita (editável); publicar de novo usa a versão atual como base.
+- **Fechar e sair:** fechar a janela do editor, "Liberar trava" ou sair do app com alterações pergunta antes ("Descartar e liberar" solta a
+  trava; "Cancelar" mantém tudo). Editor sem alterações solta a trava ao fechar. Abrir "Editar" de novo com a janela suja só a foca.
+
 Empacotamento: `electron-builder.yml` deixa só `monaco-editor/min` (sem `esm`, `dev`, `monaco.d.ts`, `marked`, `dompurify`,
 `@vscode/diff`). Depois de `npm run dist -w @aidlc/desktop`, `node apps/desktop/scripts/check-asar.js` confere o `app.asar`
 (loader presente e nenhum caminho `/esm/`); o CI roda esse passo nos dois sistemas.

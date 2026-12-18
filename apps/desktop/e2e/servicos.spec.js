@@ -198,7 +198,7 @@ test.describe('editor Monaco (só leitura)', () => {
     const [texto] = await textoDoModelo(ed);
     expect(texto).toContain('# Quality · PIX-200');
     expect(await ed.evaluate(() => window.monaco.editor.getEditors()[0].getOption(window.monaco.editor.EditorOption.readOnly))).toBe(true);
-    await expect(ed.locator('button')).toHaveCount(0);
+    await expect(ed.locator('button:visible')).toHaveCount(0); // os botões de edição ficam ocultos no modo leitura
     expect(await ed.evaluate(() => window._VSCODE_NLS_LANGUAGE)).toBe('pt-br');
     expect(await ed.title()).toContain('PIX-200');
     // Abrir de novo o mesmo documento foca a janela existente.
@@ -267,7 +267,8 @@ test.describe('fechar janelas secundárias sem exceção no principal', () => {
     await expect.poll(() => janelas(ctx.app)).toBe(1);
     await ctx.app.evaluate(() => {
       globalThis.__excecoes = [];
-      process.on('uncaughtException', (e) => globalThis.__excecoes.push(String(e && e.message)));
+      globalThis.__ouvinteExcecao = (e) => globalThis.__excecoes.push(String(e && e.message));
+      process.on('uncaughtException', globalThis.__ouvinteExcecao);
     });
     for (let i = 0; i < 2; i++) {
       await clicarMenu(ctx.app, 'log');
@@ -281,6 +282,215 @@ test.describe('fechar janelas secundárias sem exceção no principal', () => {
       await expect.poll(() => janelas(ctx.app)).toBe(1);
     }
     await new Promise((r) => setTimeout(r, 500));
-    expect(await ctx.app.evaluate(() => globalThis.__excecoes)).toEqual([]);
+    const excecoes = await ctx.app.evaluate(() => {
+      process.removeListener('uncaughtException', globalThis.__ouvinteExcecao); // o ouvinte não fica instalado para os testes seguintes
+      return globalThis.__excecoes;
+    });
+    expect(excecoes).toEqual([]);
+  });
+});
+
+// ---------- Task 6: edição com trava, publicação, conflito, fechar e sair (Rulings P10, P12 e P15) ----------
+const DEMANDA = 'dm-pix-200';
+const FASE = 'ph-quality';
+const abrirEditores = (app) => app.windows().filter((p) => p.url().endsWith('editor.html'));
+const fecharTodasSecundarias = (app) => app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'AI-DLC Workbench').forEach((w) => w.close()));
+const respostaDialogo = (app, response) => app.evaluate(({ dialog }, r) => { globalThis.__dialogos = []; dialog.showMessageBox = async (...a) => { globalThis.__dialogos.push(a.length); return { response: r }; }; }, response);
+const fecharJanelaDoc = (app) => app.evaluate(({ BaseWindow }) => { BaseWindow.getAllWindows().find((w) => w.getTitle().includes('PIX-200')).close(); });
+const monacoPronto = (ed) => expect.poll(() => ed.evaluate(() => !!(window.monaco && window.monaco.editor.getEditors().length)), { timeout: 30_000 }).toBe(true);
+const telaDoEditor = (ed) => ed.evaluate(() => ({
+  editores: window.monaco.editor.getEditors().length,
+  diff: window.monaco.editor.getDiffEditors().length,
+}));
+
+async function rastrear(page) {
+  await page.evaluate(() => {
+    if (window.__rastro) return;
+    window.__rastro = true;
+    window.aidlc.onMessage((m) => { if (m && m.type === 'state') { window.__rev = m.revision; window.__view = m.view; } });
+    window.aidlc.post({ action: 'ready', payload: {}, requestId: 'e2e-rastro', stateRevision: 0 });
+  });
+  await expect.poll(() => page.evaluate(() => window.__rev || 0)).toBeGreaterThan(0);
+}
+
+async function acao(page, action, payload) {
+  const antes = await page.evaluate(() => window.__rev);
+  await page.evaluate(([a, p, r]) => window.aidlc.post({ action: a, payload: p, requestId: 'e2e-' + a, stateRevision: r }), [action, payload, antes]);
+  await expect.poll(() => page.evaluate(() => window.__rev)).toBeGreaterThan(antes);
+}
+
+const travas = (page) => page.evaluate(([d, f]) => ((window.__view.state.locks) || []).filter((l) => l.demandId === d && l.phaseId === f).length, [DEMANDA, FASE]);
+const versoes = (page) => page.evaluate(([d, f]) => {
+  const dm = window.__view.state.demands.find((x) => x.id === d);
+  const fase = dm.phases.find((x) => x.phaseId === f || x.id === f);
+  return fase.artifacts.map((a) => ({ version: a.version, content: a.content }));
+}, [DEMANDA, FASE]);
+
+async function editar() {
+  return abrirJanela(ctx.app, 'editor.html', () =>
+    ctx.sidebar.evaluate(([d, f]) => window.aidlc.post({ type: 'ui', command: 'editArtifact', demandId: d, phaseId: f }), [DEMANDA, FASE]));
+}
+
+async function digitar(ed, texto) {
+  await ed.locator('.monaco-editor .view-lines').first().click({ position: { x: 10, y: 8 }, force: true });
+  // Garante o foco no textarea do Monaco (o clique no overlay nem sempre o foca) e põe o cursor no fim.
+  await ed.evaluate(() => {
+    const e = window.monaco.editor.getEditors().find((x) => !x.getOption(window.monaco.editor.EditorOption.readOnly)) || window.monaco.editor.getDiffEditors()[0].getModifiedEditor();
+    e.focus();
+    const m = e.getModel();
+    e.setPosition(m.getPositionAt(m.getValueLength()));
+  });
+  await ed.keyboard.type(texto);
+}
+
+test.describe('edição com trava, publicação e conflito', () => {
+  test.beforeAll(async () => {
+    await fecharTodasSecundarias(ctx.app);
+    await expect.poll(() => janelas(ctx.app)).toBe(1);
+    await rastrear(ctx.sidebar);
+    const ws = await ctx.sidebar.evaluate(() => window.__view.state.workspace);
+    await acao(ctx.sidebar, 'settings.save', { ...ws, currentMemberId: 'mb-diego' });
+  });
+
+  test('o botão "Editar com trava" aparece sem repositório (Ruling P15)', async () => {
+    await ctx.sidebar.evaluate((d) => window.aidlc.post({ type: 'ui', command: 'openPanel', screen: 'demand', params: { demandId: d } }), DEMANDA).catch(() => {});
+    const pode = await ctx.sidebar.evaluate(() => ({ root: window.__view.repo.root, conectado: window.__view.repo.connected }));
+    expect(pode.conectado).toBe(false);
+    expect(pode.root).toBeFalsy();
+    // A condição vive no sidebar.js: sem clone nenhum, "Editar" aparece para quem executa a fase.
+    const fonte = fs.readFileSync(path.join(RAIZ, 'packages/ui/media/sidebar.js'), 'utf8');
+    expect((fonte.match(/canEdit &&/g) || []).length).toBe(2);
+    expect(fonte).toContain('connected || !(App.view.repo && App.view.repo.root)');
+  });
+
+  test('editArtifact abre o Monaco editável com a faixa da trava e Ctrl/Cmd+S publica a v2', async () => {
+    const ed = await editar();
+    await monacoPronto(ed);
+    expect(await ed.evaluate(() => window.monaco.editor.getEditors()[0].getOption(window.monaco.editor.EditorOption.readOnly))).toBe(false);
+    await expect(ed.locator('#aviso-trava')).toContainText('Trava sua até');
+    await expect(ed.getByRole('button', { name: 'Publicar nova versão' })).toBeVisible();
+    await expect(ed.getByRole('button', { name: 'Liberar trava' })).toBeVisible();
+    expect(await travas(ctx.sidebar)).toBe(1);
+    await digitar(ed, '\n\nLinha escrita no e2e.');
+    await ed.keyboard.press('ControlOrMeta+S');
+    await expect.poll(() => abrirEditores(ctx.app).length).toBe(0);
+    await expect.poll(async () => (await versoes(ctx.sidebar)).length).toBe(2);
+    expect((await versoes(ctx.sidebar))[1].content).toContain('Linha escrita no e2e.');
+    expect(await travas(ctx.sidebar)).toBe(0);
+    await expect(ctx.panel.locator('.toast')).toContainText('v2 publicada');
+  });
+
+  test('Foco 1: publicar sobre uma versão velha mostra o diff e mantém o texto digitado', async () => {
+    const ed = await editar();
+    await monacoPronto(ed);
+    await digitar(ed, '\n\nMinha edição que não pode se perder.');
+    // Outra pessoa (aqui: a mesma conta, por fora) publica a v3 com a mesma base.
+    await acao(ctx.sidebar, 'artifact.saveVersion', { demandId: DEMANDA, phaseId: FASE, content: '# Versão atual da v3\n\nTexto publicado por fora.', baseVersion: 2 });
+    await expect.poll(async () => (await versoes(ctx.sidebar)).length).toBe(3);
+    await ed.getByRole('button', { name: 'Publicar nova versão' }).click();
+    await expect.poll(async () => (await telaDoEditor(ed)).diff, { timeout: 15_000 }).toBe(1);
+    const lados = await ed.evaluate(() => {
+      const m = window.monaco.editor.getDiffEditors()[0].getModel();
+      return { esquerda: m.original.getValue(), direita: m.modified.getValue() };
+    });
+    expect(lados.esquerda).toContain('Texto publicado por fora.');
+    expect(lados.direita).toContain('Minha edição que não pode se perder.');
+    expect(await ed.evaluate(() => window.monaco.editor.getDiffEditors()[0].getOriginalEditor().getOption(window.monaco.editor.EditorOption.readOnly))).toBe(true);
+    expect(await ed.evaluate(() => window.monaco.editor.getDiffEditors()[0].getModifiedEditor().getOption(window.monaco.editor.EditorOption.readOnly))).toBe(false);
+    await expect(ed.locator('#aviso-trava')).toContainText('mudou');
+    if (process.env.AIDLC_SHOT) await ed.screenshot({ path: process.env.AIDLC_SHOT.replace(/\.png$/, '-conflito.png') });
+    // Nada foi publicado: a v3 continua sendo a última.
+    expect((await versoes(ctx.sidebar)).length).toBe(3);
+    // Publicar o lado direito, já com a versão atual como base, gera a v4 com o texto da pessoa.
+    await ed.evaluate(() => window.monaco.editor.getDiffEditors()[0].getModifiedEditor().focus());
+    await ed.keyboard.press('ControlOrMeta+S');
+    await expect.poll(() => abrirEditores(ctx.app).length).toBe(0);
+    await expect.poll(async () => (await versoes(ctx.sidebar)).length).toBe(4);
+    expect((await versoes(ctx.sidebar))[3].content).toContain('Minha edição que não pode se perder.');
+  });
+
+  test('Foco 3: fechar a janela com alterações pergunta; Cancelar mantém, Descartar e liberar fecha e solta a trava', async () => {
+    const ed = await editar();
+    await monacoPronto(ed);
+    await digitar(ed, ' texto não publicado');
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await travas(ctx.sidebar)).toBe(1);
+    await respostaDialogo(ctx.app, 1); // "Cancelar" (o botão de ação vem primeiro)
+    await fecharJanelaDoc(ctx.app);
+    await expect.poll(() => ctx.app.evaluate(() => globalThis.__dialogos.length)).toBe(1);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(abrirEditores(ctx.app).length).toBe(1);
+    expect(await travas(ctx.sidebar)).toBe(1);
+    expect(await ed.evaluate(() => window.monaco.editor.getModels()[0].getValue())).toContain('texto não publicado');
+    await respostaDialogo(ctx.app, 0); // "Descartar e liberar"
+    await fecharJanelaDoc(ctx.app);
+    await expect.poll(() => abrirEditores(ctx.app).length).toBe(0);
+    await expect.poll(() => travas(ctx.sidebar)).toBe(0);
+    expect((await versoes(ctx.sidebar)).length).toBe(4);
+  });
+
+  test('fechar a janela de um editor limpo solta a trava sem perguntar', async () => {
+    await respostaDialogo(ctx.app, 1);
+    const ed = await editar();
+    await monacoPronto(ed);
+    expect(await travas(ctx.sidebar)).toBe(1);
+    await fecharJanelaDoc(ctx.app);
+    await expect.poll(() => abrirEditores(ctx.app).length).toBe(0);
+    await expect.poll(() => travas(ctx.sidebar)).toBe(0);
+    expect(await ctx.app.evaluate(() => globalThis.__dialogos.length)).toBe(0);
+  });
+
+  test('"Liberar trava" com alterações pergunta antes e só solta depois de confirmar', async () => {
+    const ed = await editar();
+    await monacoPronto(ed);
+    await digitar(ed, ' mais um texto');
+    await new Promise((r) => setTimeout(r, 500));
+    await respostaDialogo(ctx.app, 1);
+    await ed.getByRole('button', { name: 'Liberar trava' }).click();
+    await expect.poll(() => ctx.app.evaluate(() => globalThis.__dialogos.length)).toBe(1);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(abrirEditores(ctx.app).length).toBe(1);
+    expect(await travas(ctx.sidebar)).toBe(1);
+    await respostaDialogo(ctx.app, 0);
+    await ed.getByRole('button', { name: 'Liberar trava' }).click();
+    await expect.poll(() => abrirEditores(ctx.app).length).toBe(0);
+    await expect.poll(() => travas(ctx.sidebar)).toBe(0);
+  });
+
+  test('abrir "Editar" de novo com a janela suja não apaga o texto digitado', async () => {
+    const ed = await editar();
+    await monacoPronto(ed);
+    await digitar(ed, ' texto a preservar');
+    await new Promise((r) => setTimeout(r, 500));
+    await ctx.sidebar.evaluate(([d, f]) => window.aidlc.post({ type: 'ui', command: 'editArtifact', demandId: d, phaseId: f }), [DEMANDA, FASE]);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(abrirEditores(ctx.app).length).toBe(1);
+    expect(await ed.evaluate(() => window.monaco.editor.getModels()[0].getValue())).toContain('texto a preservar');
+  });
+
+  test('Foco 3: sair do app com um editor sujo pergunta e Cancelar mantém o app aberto', async () => {
+    const ed = abrirEditores(ctx.app)[0];
+    await respostaDialogo(ctx.app, 1);
+    await ctx.app.evaluate(({ app }) => { app.quit(); });
+    await expect.poll(() => ctx.app.evaluate(() => globalThis.__dialogos.length)).toBe(1);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await janelas(ctx.app)).toBe(2);
+    expect(await ed.evaluate(() => window.monaco.editor.getModels()[0].getValue())).toContain('texto a preservar');
+    // Fechar a janela principal também cai no mesmo fluxo e não derruba nada.
+    await ctx.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((w) => w.getTitle() === 'AI-DLC Workbench').close());
+    await expect.poll(() => ctx.app.evaluate(() => globalThis.__dialogos.length)).toBe(2);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await janelas(ctx.app)).toBe(2);
+    expect(await travas(ctx.sidebar)).toBe(1);
+  });
+
+  test('o console do editor continua sem CSP violada nem falha de worker, e o principal sem exceção', async () => {
+    const msgs = await mensagensDoEditor(ctx.app);
+    expect(msgs.filter((m) => /Content Security Policy|Could not create web worker/i.test(m))).toEqual([]);
+    // Descartar e liberar para o app poder encerrar no fim da suíte.
+    await respostaDialogo(ctx.app, 0);
+    await ctx.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((w) => w.getTitle().includes('PIX-200')).close());
+    await expect.poll(() => abrirEditores(ctx.app).length).toBe(0);
+    await expect.poll(() => travas(ctx.sidebar)).toBe(0);
   });
 });
