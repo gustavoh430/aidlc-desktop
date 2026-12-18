@@ -15,8 +15,11 @@ let userData;
 let github;
 let app = null;
 
+// No Windows os clones gerenciados vão para %LOCALAPPDATA%\aidlc\r: aponta para uma pasta temporária, ao lado do userData, para não sujar a do usuário.
+const pastasDoSistema = (userData) => ({ LOCALAPPDATA: `${userData}-local`, APPDATA: `${userData}-roaming` });
+
 function ambiente(extra = {}) {
-  const env = { ...process.env, AIDLC_USER_DATA: userData, AIDLC_E2E_SECRETS: 'arquivo-falso', AIDLC_E2E_GITHUB: github.url, AIDLC_E2E_GITHUB_CLIENT_ID: 'Iv1.cliente-fictício', ...extra };
+  const env = { ...process.env, AIDLC_USER_DATA: userData, ...pastasDoSistema(userData), AIDLC_E2E_SECRETS: 'arquivo-falso', AIDLC_E2E_GITHUB: github.url, AIDLC_E2E_GITHUB_CLIENT_ID: 'Iv1.cliente-fictício', ...extra };
   delete env.ELECTRON_RUN_AS_NODE;
   return env;
 }

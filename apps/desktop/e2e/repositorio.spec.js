@@ -8,6 +8,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const { managedParents } = require('@aidlc/engine/src/git/repo');
+
 const CWD = path.resolve(__dirname, '..');
 
 test.describe.configure({ mode: 'serial' });
@@ -23,8 +25,11 @@ const git = (args, cwd) => execFileSync('git', args, { cwd, env: envGit(), encod
 const achar = (a, sufixo) => a.windows().find((p) => p.url().endsWith(sufixo));
 const commitsDoOrigin = () => git(['--git-dir', origin, 'log', '--format=%s', '--all']).split('\n').filter(Boolean);
 
+// No Windows os clones gerenciados vão para %LOCALAPPDATA%\aidlc\r: aponta para uma pasta temporária, ao lado do userData, para não sujar a do usuário.
+const pastasDoSistema = (userData) => ({ LOCALAPPDATA: `${userData}-local`, APPDATA: `${userData}-roaming` });
+
 function ambiente(userData, extra = {}) {
-  const env = { ...envGit(), AIDLC_USER_DATA: userData, ...extra };
+  const env = { ...envGit(), AIDLC_USER_DATA: userData, ...pastasDoSistema(userData), ...extra };
   delete env.ELECTRON_RUN_AS_NODE;
   return env;
 }
@@ -233,7 +238,8 @@ test('git ausente: o aviso aparece e o app abre no modo local', async () => {
   await comando(ctx.panel, 'cloneRepo');
   await expect(ctx.panel.locator('#toast')).toContainText('Instale');
   await new Promise((r2) => setTimeout(r2, 1500));
-  expect(fs.existsSync(path.join(ud, 'repos'))).toBe(false);
+  const pais = managedParents(origin, { storageDir: ud, platform: process.platform, env: { LOCALAPPDATA: `${ud}-local` } });
+  for (const pai of pais) expect(fs.existsSync(pai)).toBe(false);
   await expect(ctx.status.locator('#status')).toHaveText('AI-DLC: só nesta máquina');
   await fechar();
 });

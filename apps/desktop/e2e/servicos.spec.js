@@ -8,10 +8,24 @@ const path = require('node:path');
 const CWD = path.resolve(__dirname, '..');
 const RAIZ = path.resolve(CWD, '..', '..');
 
+// No Windows os clones gerenciados vão para %LOCALAPPDATA%\aidlc\r: aponta para uma pasta temporária, ao lado do userData, para não sujar a do usuário.
+const pastasDoSistema = (userData) => ({ LOCALAPPDATA: `${userData}-local`, APPDATA: `${userData}-roaming` });
+
 function ambiente(userData) {
-  const env = { ...process.env, AIDLC_USER_DATA: userData };
+  const env = { ...process.env, AIDLC_USER_DATA: userData, ...pastasDoSistema(userData) };
   delete env.ELECTRON_RUN_AS_NODE;
   return env;
+}
+
+// Publicar fecha o editor entre o keydown e o keyup do atalho: a página some e o press rejeita. Isso é o esperado; quem confere o resultado é o poll seguinte.
+async function salvarComAtalho(ed) {
+  try {
+    await ed.keyboard.down('ControlOrMeta');
+    await ed.keyboard.press('S');
+    await ed.keyboard.up('ControlOrMeta');
+  } catch (e) {
+    if (!/closed|destroyed|crashed|disposed/i.test(String(e && e.message))) throw e;
+  }
 }
 
 const achar = (app, sufixo) => app.windows().find((p) => p.url().endsWith(sufixo));
@@ -375,7 +389,7 @@ test.describe('edição com trava, publicação e conflito', () => {
     await expect(ed.getByRole('button', { name: 'Liberar trava' })).toBeVisible();
     expect(await travas(ctx.sidebar)).toBe(1);
     await digitar(ed, '\n\nLinha escrita no e2e.');
-    await ed.keyboard.press('ControlOrMeta+S');
+    await salvarComAtalho(ed);
     await expect.poll(() => abrirEditores(ctx.app).length).toBe(0);
     await expect.poll(async () => (await versoes(ctx.sidebar)).length).toBe(2);
     expect((await versoes(ctx.sidebar))[1].content).toContain('Linha escrita no e2e.');
@@ -406,7 +420,7 @@ test.describe('edição com trava, publicação e conflito', () => {
     expect((await versoes(ctx.sidebar)).length).toBe(3);
     // Publicar o lado direito, já com a versão atual como base, gera a v4 com o texto da pessoa.
     await ed.evaluate(() => window.monaco.editor.getDiffEditors()[0].getModifiedEditor().focus());
-    await ed.keyboard.press('ControlOrMeta+S');
+    await salvarComAtalho(ed);
     await expect.poll(() => abrirEditores(ctx.app).length).toBe(0);
     await expect.poll(async () => (await versoes(ctx.sidebar)).length).toBe(4);
     expect((await versoes(ctx.sidebar))[3].content).toContain('Minha edição que não pode se perder.');

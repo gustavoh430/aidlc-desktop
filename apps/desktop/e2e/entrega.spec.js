@@ -27,8 +27,11 @@ const git = (args, cwd) => execFileSync('git', args, { cwd, env: envGit(), encod
 const achar = (a, sufixo) => a.windows().find((p) => p.url().endsWith(sufixo));
 const dir = (n) => { const d = path.join(base, 'Entrega-Ação', `${n}-${++seq}`); fs.mkdirSync(d, { recursive: true }); return d; };
 
+// No Windows os clones gerenciados vão para %LOCALAPPDATA%\aidlc\r: aponta para uma pasta temporária, ao lado do userData, para não sujar a do usuário.
+const pastasDoSistema = (userData) => ({ LOCALAPPDATA: `${userData}-local`, APPDATA: `${userData}-roaming` });
+
 function ambiente(userData) {
-  const env = { ...envGit(), AIDLC_USER_DATA: userData };
+  const env = { ...envGit(), AIDLC_USER_DATA: userData, ...pastasDoSistema(userData) };
   delete env.ELECTRON_RUN_AS_NODE;
   return env;
 }
