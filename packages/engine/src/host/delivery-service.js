@@ -166,8 +166,8 @@ function createDeliveryService({ engine, act, ui, log, storageDir, platform, get
       const r = await delivery.openPullRequest({
         root, workDir: path.join(worktreeBase({ storageDir, platform: plat }), `${x.demand.key}-${Date.now().toString(36)}`),
         demand: x.demand, phaseDef: x.def, artifact, approvedBy: artifact.decision && artifact.decision.by, draft: true,
-        // mudanças já aplicadas no repositório da máquina (RN-113): o PR sai da branch aidlc/… da própria pasta
-        inPlace: artifact.provenance && artifact.provenance.workspace ? artifact.provenance.workspace : null,
+        // no desktop o PR sempre sai do artefato, numa worktree temporária: a pasta da pessoa nunca é tocada (Q7)
+        inPlace: null,
       }, { git: authGit, fetch: apiFetchFor(), log: (l) => say(`  ${l}`), getToken: token });
       await done(r);
       if (r.url) {
@@ -207,7 +207,7 @@ function createDeliveryService({ engine, act, ui, log, storageDir, platform, get
         const r = await delivery.openPullRequest({
           root: where.root, workDir: path.join(worktreeBase({ storageDir, platform: plat }), `${x.demand.key}-${Date.now().toString(36)}-${slug(repo).replace(/[^\w.-]+/g, '-')}`),
           demand: x.demand, phaseDef: x.def, artifact: Object.assign({}, artifact, { content: part.content }), approvedBy: artifact.decision && artifact.decision.by, draft: true,
-          inPlace: meta.workspace || null, related: expected.filter((o) => o !== repo).map(slug),
+          inPlace: null, related: expected.filter((o) => o !== repo).map(slug),
         }, Object.assign({}, deps, { log: (l) => say(`  [${slug(repo)}] ${l}`) }));
         await done(r);
         out.push({ repo: slug(repo), key: repo, ok: true, r });

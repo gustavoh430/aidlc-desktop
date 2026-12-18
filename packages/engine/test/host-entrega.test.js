@@ -350,3 +350,19 @@ test('changesOf sem arquivos de código: avisa e devolve null', async () => {
   assert.equal(await svc.changesOf(d.id, impl.id), null);
   assert.deepEqual(seen.notify, [{ level: 'info', text: 'AI-DLC: o artefato desta fase ainda não tem arquivos de código.', action: undefined }]);
 });
+
+test('provenance.workspace com a branch existente e em uso na pasta de trabalho: o PR sai de worktree e a pasta fica intocada', async () => {
+  const bare = remoteWith(APP_FILES);
+  const work = workClone(bare);
+  sh(work, 'checkout', '-q', '-b', 'aidlc/aplicada-local');
+  fs.writeFileSync(path.join(work, 'src', 'Limite.java'), 'class Limite {}\n');
+  const before = { head: sh(work, 'rev-parse', 'HEAD'), branch: sh(work, 'rev-parse', '--abbrev-ref', 'HEAD'), status: sh(work, 'status', '--porcelain') };
+  assert.match(before.status, /Limite\.java/);
+  const { svc, d, impl, pr } = setup({ content: `# Implementação\n\n${CODE}`, work, provenance: { agent: 'x', skills: [], workspace: { branch: 'aidlc/aplicada-local', base: 'main', files: ['src/Limite.java'] } } });
+  await svc.deliver(d.id, impl.id);
+  assert.equal(pr().status, 'pushed', pr().error);
+  assert.deepEqual({ head: sh(work, 'rev-parse', 'HEAD'), branch: sh(work, 'rev-parse', '--abbrev-ref', 'HEAD'), status: sh(work, 'status', '--porcelain') }, before);
+  assert.notEqual(pr().branch, 'aidlc/aplicada-local');
+  assert.match(sh(bare, 'branch', '--list', 'aidlc/pix-*'), /aidlc\/pix-/);
+  assert.equal(sh(bare, 'branch', '--list', 'aidlc/aplicada-local'), '');
+});
