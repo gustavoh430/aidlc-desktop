@@ -70,3 +70,23 @@ test('squadKey: repo em minúsculas sem .git, ou squad:nome', () => {
   assert.equal(squadKey({ repo: 'Org/Repo.GIT', name: 'x' }), 'org/repo');
   assert.equal(squadKey({ name: 'Squad Pix' }), 'squad:Squad Pix');
 });
+
+test('config.json malformado vira problema e usa os padrões', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-cfg-'));
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file, '{ não é json');
+  const store = createJsonStore(file);
+  try {
+    const config = createConfig(store);
+    assert.equal(config.settings().parallelApps, 3);
+    assert.deepEqual(config.problems(), ['config.json ilegível — usando os padrões (cópia guardada como config.json.corrompido).']);
+    assert.ok(fs.existsSync(file + '.corrompido'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('config.json ilegível por erro de leitura também vira problema', () => {
+  const store = { read() { throw new Error('EISDIR'); }, write() {} };
+  const config = createConfig(store);
+  assert.equal(config.problems().length, 1);
+  assert.match(config.problems()[0], /ilegível/);
+});

@@ -14,13 +14,18 @@ const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 function createConfig(store) {
   let lido;
-  try { lido = store.read(); } catch (e) { lido = undefined; }
+  let ilegivel = false;
+  try {
+    lido = store.read();
+    ilegivel = typeof store.wasCorrupt === 'function' && store.wasCorrupt();
+  } catch (e) { lido = undefined; ilegivel = true; }
   const data = simples(lido) ? lido : {};
   const brutas = simples(data.settings) ? { ...data.settings } : {};
   const folders = simples(data.folders) ? { ...data.folders } : {};
   const normal = normalizeSettings(brutas);
   let values = normal.values;
   const problems = normal.problems;
+  if (ilegivel) problems.unshift('config.json ilegível — usando os padrões (cópia guardada como config.json.corrompido).');
 
   const gravar = () => store.write({ settings: brutas, folders });
 

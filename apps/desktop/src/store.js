@@ -48,7 +48,10 @@ function createJsonStore(filePath, opts = {}) {
 
   let fila = Promise.resolve();
 
+  let corrompido = false; // a última leitura moveu um arquivo ilegível para `.corrompido`
+
   function read() {
+    corrompido = false;
     let texto;
     try {
       texto = fs.readFileSync(filePath, 'utf8');
@@ -61,6 +64,7 @@ function createJsonStore(filePath, opts = {}) {
     } catch {
       try {
         fs.renameSync(filePath, filePath + '.corrompido');
+        corrompido = true;
       } catch {
         /* melhor esforço */
       }
@@ -118,7 +122,10 @@ function createJsonStore(filePath, opts = {}) {
     return fila;
   }
 
-  return { read, write, writeSync, quarantine, flush };
+  /** Verdadeiro se a última `read()` achou JSON ilegível e guardou o arquivo como `.corrompido`. */
+  const wasCorrupt = () => corrompido;
+
+  return { read, write, writeSync, quarantine, flush, wasCorrupt };
 }
 
 module.exports = { createJsonStore };
