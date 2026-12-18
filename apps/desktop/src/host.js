@@ -94,6 +94,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     // Configuração inválida: avisa uma vez e segue com o padrão da chave.
     for (const p of config.problems()) { log('app', `config.json: ${p}`); ui.notify('warn', p); }
     repoService.bindFromState();
+    if (secrets) secrets.get(); // decifra agora: um cofre ilegível só é detectado na primeira leitura
     if (secrets && secrets.takeLost()) ui.notify('warn', 'Sessão do GitHub perdida neste computador. Entre de novo.');
     if (!gitOk) {
       if (gitMessage) ui.notify('warn', gitMessage);
@@ -113,11 +114,11 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   /** Aviso de quem tem a squad cadastrada mas não está conectado (v2: promptConnect). */
   function promptConnect() {
     const st = engine.state;
-    if (!st || !st.workspace.setupCompletedAt || engine.connected) return;
+    if (!st || !st.workspace.setupCompletedAt || engine.connected || !st.workspace.repo) return; // sem repositório cadastrado: modo local, quieto
     const repo = st.workspace.repo;
     ui.notify('warn', engine.repo
       ? `AI-DLC: o repositório${repo ? ` ${repo}` : ''} ainda não está conectado. Demandas e artefatos não estão sendo versionados no Git.`
-      : `AI-DLC: o app ainda não tem o clone de ${repo || 'o repositório da squad'}. Ele guarda o clone numa pasta própria; a pasta de trabalho continua livre.`);
+      : `AI-DLC: o app ainda não tem o clone do repositório ${repo}. Ele guarda o clone numa pasta própria; a pasta de trabalho continua livre.`);
   }
 
   /** Confere o token guardado: 401 limpa a sessão; erro de rede mantém (R6). */

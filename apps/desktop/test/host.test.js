@@ -370,20 +370,29 @@ test('host: efeito pr.open do motor chega ao delivery', async () => {
   } finally { await t.limpar(); }
 });
 
-test('host: repo.connect com demanda só local guarda state.antes-da-conexao.json e abre os artefatos antes', async () => {
+test('host: repo.connect com demanda só local guarda a cópia e abre os artefatos ANTES de repassar a ação', async () => {
   const t = montar();
   try {
     await configurar(t);
     await t.stateStore.flush();
     const rev = t.enviadas.filter((e) => e.msg.type === 'state').at(-1).msg.revision;
-    t.host.repoService.localOnlyKeys = () => [t.stateStore.read().demands[0].key];
-    const ordem = [];
-    t.ui.openSalvaged = (items, r) => { ordem.push(['salvo', items.length, r, fs.existsSync(path.join(t.pasta, 'state.antes-da-conexao.json'))]); };
+    const doEstado = t.stateStore.read().demands.filter((d) => d.phases.some((p) => (p.artifacts || []).length));
+    assert.ok(doEstado.length, 'o exemplo tem demanda com artefato');
+    const chaves = doEstado.map((d) => d.key);
+    t.host.repoService.localOnlyKeys = () => chaves;
+    const copia = path.join(t.pasta, 'state.antes-da-conexao.json');
+    const eventos = [];
+    t.ui.openSalvaged = (items, r) => { eventos.push({ e: 'salvo', items, r, copia: fs.existsSync(copia) }); };
+    const original = t.host.engine.handle.bind(t.host.engine);
+    t.host.engine.handle = (m) => { if (m.action === 'repo.connect') eventos.push({ e: 'acao', copia: fs.existsSync(copia), salvos: eventos.filter((x) => x.e === 'salvo').length }); return original(m); };
     await t.host.handle('panel', { requestId: 'c1', action: 'repo.connect', payload: {}, stateRevision: rev });
-    await t.stateStore.flush();
-    assert.ok(fs.existsSync(path.join(t.pasta, 'state.antes-da-conexao.json')));
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(t.pasta, 'state.antes-da-conexao.json'), 'utf8')).demands.map((d) => d.key), t.stateStore.read().demands.map((d) => d.key));
-    if (ordem.length) assert.equal(ordem[0][3], true, 'a cópia vem antes de abrir');
+    assert.deepEqual(eventos.map((x) => x.e), ['salvo', 'acao']);
+    assert.equal(eventos[0].copia, true, 'a cópia já existia quando os artefatos abriram');
+    assert.ok(eventos[0].items.length >= 1 && eventos[0].items.every((i) => i.name && i.content));
+    assert.ok(chaves.some((k) => eventos[0].items[0].name.startsWith(k)));
+    assert.equal(eventos[1].copia, true);
+    assert.equal(eventos[1].salvos, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(copia, 'utf8')).demands.map((d) => d.key), t.stateStore.read().demands.map((d) => d.key));
   } finally { await t.limpar(); }
 });
 
@@ -431,13 +440,36 @@ test('host: account() com token válido traz o login e avisa a interface', async
   try { assert.deepEqual(sem.host.account(), { configured: false, persistent: false, login: null }); } finally { await sem.limpar(); }
 });
 
-test('host: cofre perdido avisa na inicialização; o 401 do delivery (onUnauthorized) limpa a sessão', async () => {
-  const s = fakeSecrets('gho_falso123');
-  s.lost = true;
-  const t = montar({ secrets: s, github: gh(respostaApi(200, { login: 'x' })) });
+test('host: cofre ilegível de verdade avisa uma vez na inicialização e apaga o arquivo', async () => {
+  const { createSecretStore } = require('../src/secrets');
+  const dirCofre = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-cofre-'));
+  const file = path.join(dirCofre, 'github.bin');
+  fs.writeFileSync(file, 'lixo');
+  const secrets = createSecretStore({ safeStorage: { isEncryptionAvailable: () => true, decryptString: () => { throw new Error('negado'); }, encryptString: (x) => Buffer.from(x) }, file });
+  const t = montar({ secrets, github: gh(respostaApi(200, { login: 'x' })) });
   try {
     await t.host.init({ gitOk: false });
-    assert.ok(t.ui.calls.some((c) => c[0] === 'notify' && c[2] === 'Sessão do GitHub perdida neste computador. Entre de novo.'));
+    const avisos = t.ui.calls.filter((c) => c[0] === 'notify' && c[2] === 'Sessão do GitHub perdida neste computador. Entre de novo.');
+    assert.equal(avisos.length, 1);
+    assert.ok(!fs.existsSync(file));
+  } finally { await t.limpar(); }
+});
+
+test('host: promptConnect fica quieto sem repositório cadastrado e usa "clone do repositório"', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    t.ui.calls.length = 0;
+    const gravar = async (repo) => { const st = t.stateStore.read(); st.workspace.repo = repo; await t.stateStore.write(st); };
+    await gravar('');
+    await t.host.init({ gitOk: true });
+    await t.host.settled();
+    assert.ok(!t.ui.calls.some((c) => c[0] === 'notify' && /AI-DLC: o app ainda não tem/.test(c[2])));
+    await gravar('org/squad');
+    t.ui.calls.length = 0;
+    await t.host.init({ gitOk: true });
+    await t.host.settled();
+    assert.ok(t.ui.calls.some((c) => c[0] === 'notify' && /clone do repositório org\/squad\./.test(c[2])), JSON.stringify(t.ui.calls));
   } finally { await t.limpar(); }
 });
 
