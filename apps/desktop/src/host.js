@@ -24,6 +24,9 @@ const strOuNull = (v) => (typeof v === 'string' ? v : null);
 
 function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch }) {
   let focusedDemand = null;
+  let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
+  let gitMessage = null;
+  let syncing = false;
   const aviso = (kind, message) => send(kind, { type: 'error', requestId: null, message });
 
   const engine = new Engine({
@@ -39,7 +42,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       if (st.workspace.teamsSimulation) evs.forEach((e) => log('teams', `[Teams simulado → ${st.workspace.channel}] ${e.text}`));
     },
     onEffect: (ef) => {
-      if (ef && ef.type === 'pr.open') { delivery.onEffect(ef); return; }
+      if (ef && ef.type === 'pr.open') { if (semGit()) return; delivery.onEffect(ef); return; }
       if (ef && ef.type === 'doc.open') {
         log('app', `[abrir documento] ${ef.title}`);
         artifacts.onDocEffect(ef).catch((e) => log('app', `erro ao abrir documento: ${e.message}`));
@@ -83,7 +86,16 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     },
   });
 
-  async function init({ gitOk = false, gitMessage = null } = {}) {
+  /** Sem Git conferido: avisa e devolve true (quem chama não deve abrir o git). */
+  function semGit() {
+    if (gitOk) return false;
+    ui.notify('warn', gitMessage || 'AI-DLC: o Git não foi encontrado neste computador.');
+    return true;
+  }
+
+  async function init(opts = {}) {
+    gitOk = !!opts.gitOk;
+    gitMessage = opts.gitMessage || null;
     if ((await engine.init()) === 'invalid') {
       // JSON válido, mas que não é um estado do app: guarda o original e recomeça pelo exemplo.
       stateStore.quarantine('.invalido');
@@ -159,6 +171,12 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   }
 
   async function syncNow() {
+    if (syncing) return undefined; // já há uma sincronização em andamento
+    syncing = true;
+    try { return await syncNowInner(); } finally { syncing = false; }
+  }
+
+  async function syncNowInner() {
     const p = repoService.syncNow(); // liga engine.info.checking de forma síncrona
     emitState();
     try { return await p; } finally { emitState(); }
@@ -172,6 +190,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   }
 
   async function repositorio(msg) {
+    if (msg.command !== 'openPr' && semGit()) return; // openPr só abre um link guardado
     switch (msg.command) {
       case 'cloneRepo': await repoService.clone(); emitState(); break;
       case 'recloneRepo': await repoService.reclone(); emitState(); break;
@@ -251,7 +270,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     if (msg.action === 'repo.connect') await guardLocalDemands();
     const r = await engine.handle(msg);
     if (!r.ok) send(kind, r.error);
-    if (r.ok && msg.action === 'settings.save') { await repoService.rebind(); emitState(); } // o repositório da squad pode ter mudado
+    if (r.ok && msg.action === 'settings.save') { if (gitOk) { await repoService.rebind(); emitState(); } } // o repositório da squad pode ter mudado
     if (msg.action === 'repo.connect' || msg.action === 'repo.sync') emitState();
     if (msg.action === 'ready') send(kind, tour.status());
     return undefined;

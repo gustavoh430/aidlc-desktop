@@ -167,6 +167,7 @@ test('a equipe publicou: a próxima ação avisa "Chegaram mudanças da equipe" 
 test('push falhando mostra "envio pendente"; ao voltar, clicar na barra sincroniza (Foco 3)', async () => {
   const ctx = await abrir(path.join(base, 'principal'));
   await expect(ctx.status.locator('#status')).toHaveText(/^AI-DLC: sincronizado \d\d:\d\d$/, { timeout: 60_000 });
+  const antesPush = commitsDoOrigin().length;
   fs.renameSync(origin, `${origin}.off`);
   const r = await acao(ctx.panel, 'demand.create', { title: 'Boleto parcelado', workflowId: 'wf-padrao' });
   expect(r.type).toBe('state');
@@ -174,7 +175,7 @@ test('push falhando mostra "envio pendente"; ao voltar, clicar na barra sincroni
   fs.renameSync(`${origin}.off`, origin);
   await ctx.status.locator('#status').click();
   await expect(ctx.status.locator('#status')).toHaveText(/^AI-DLC: sincronizado \d\d:\d\d$/, { timeout: 60_000 });
-  await expect.poll(() => commitsDoOrigin().some((c) => /Boleto parcelado|BOL|demand/i.test(c)), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => commitsDoOrigin().length, { timeout: 30_000 }).toBeGreaterThan(antesPush);
   await fechar();
 });
 
@@ -213,11 +214,19 @@ test('demanda local e origin com estrutura: clonar não conecta sozinho; conecta
 });
 
 test('git ausente: o aviso aparece e o app abre no modo local', async () => {
-  const ctx = await abrir(novoUserData('sem-git'), { AIDLC_E2E_GIT_BIN: 'nao-existe-git' });
+  const ud = novoUserData('sem-git');
+  const ctx = await abrir(ud, { AIDLC_E2E_GIT_BIN: 'nao-existe-git' });
   await expect(ctx.panel.locator('#toast')).toContainText('Instale', { timeout: 30_000 });
   await expect(ctx.status.locator('#status')).toHaveText('AI-DLC: só nesta máquina');
   const r = await acao(ctx.panel, 'demand.create', { title: 'Extrato mensal', workflowId: 'wf-padrao' });
   expect(r.type).toBe('state');
+  // Sem Git, nem o clique na barra nem "clonar" tocam o git: nenhuma pasta de clone aparece e o aviso é o do Git.
+  await ctx.status.locator('#status').click();
+  await comando(ctx.panel, 'cloneRepo');
+  await expect(ctx.panel.locator('#toast')).toContainText('Instale');
+  await new Promise((r2) => setTimeout(r2, 1500));
+  expect(fs.existsSync(path.join(ud, 'repos'))).toBe(false);
+  await expect(ctx.status.locator('#status')).toHaveText('AI-DLC: só nesta máquina');
   await fechar();
 });
 

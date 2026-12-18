@@ -209,8 +209,8 @@ test('modo demo: ação desconhecida recebe erro e não chega ao tour', async ()
   } finally { await t.limpar(); }
 });
 
-async function configurar(t) {
-  await t.host.init();
+async function configurar(t, opts = { gitOk: true }) {
+  await t.host.init(opts);
   await ready(t.host);
   for (const action of ['setup.fillExample', 'setup.complete', 'settings.save']) {
     await t.stateStore.flush();
@@ -494,5 +494,23 @@ test('host: onRemote vira aviso "AI-DLC · equipe"', async () => {
     const msgs = t.ui.calls.filter((c) => c[0] === 'notify').map((c) => c[2]);
     assert.ok(msgs.includes('AI-DLC · equipe: Diego aprovou X'));
     assert.ok(msgs.includes('AI-DLC · equipe: 4 atualizações: a · b · c…'));
+  } finally { await t.limpar(); }
+});
+
+test('sem Git: comandos do repositório e o rebind pós-salvar só avisam e nunca tocam o repo-service (Q9)', async () => {
+  const t = montar();
+  try {
+    await configurar(t, { gitOk: false, gitMessage: 'Instale o Git e abra o app de novo.' });
+    const chamadas = [];
+    for (const n of ['clone', 'reclone', 'syncNow', 'rebind', 'autoConnect']) t.host.repoService[n] = async () => { chamadas.push(n); return { ok: true }; };
+    t.host.delivery.showChanges = async () => { chamadas.push('showChanges'); };
+    t.host.delivery.onEffect = () => { chamadas.push('onEffect'); };
+    for (const command of ['cloneRepo', 'recloneRepo', 'syncNow', 'addToWorkspace', 'openConfigFolder', 'codeDiff']) {
+      t.ui.calls.length = 0;
+      await t.host.handle('panel', { type: 'ui', command, demandId: 'd', phaseId: 'p' });
+      assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'notify'), [['notify', 'warn', 'Instale o Git e abra o app de novo.']], command);
+    }
+    t.host.engine.o.onEffect({ type: 'pr.open', demandId: 'd', phaseId: 'p' });
+    assert.deepEqual(chamadas, []);
   } finally { await t.limpar(); }
 });
