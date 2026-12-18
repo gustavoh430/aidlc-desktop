@@ -4,3 +4,7 @@ out/
 .superpowers/
 .DS_Store
 .worktrees/
+release/
+test-results/
+playwright-report/
+*.log

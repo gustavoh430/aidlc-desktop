@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    name: testes (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        # Só muda o shell dos steps; o npm ainda executa os scripts via cmd.exe no Windows
+        # (o glob entre aspas é expandido pelo próprio Node).
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - name: npm test
+        run: npm test 2>&1 | tee test-output.txt
+      - name: Guarda de contagem de testes
+        run: |
+          # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
+          min=86
+          get() { grep -E "^(ℹ|#) $1 [0-9]+" test-output.txt | tail -n 1 | grep -Eo '[0-9]+$' || true; }
+          total=$(get tests); falhas=$(get fail)
+          if [ -z "$total" ] || [ -z "$falhas" ]; then
+            echo "::error::Resumo de testes não encontrado na saída do npm test."; exit 1
+          fi
+          if [ "$total" -lt "$min" ] || [ "$falhas" -ne 0 ]; then
+            echo "::error::Esperado >= $min testes e 0 falhas; obtido: $total testes, $falhas falhas."; exit 1
+          fi
+          echo "OK: $total testes, $falhas falhas."

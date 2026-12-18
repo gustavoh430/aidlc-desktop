@@ -82,7 +82,7 @@ O commit inicial já existe na `main` (`4629172`, com o spec e o `.gitignore`).
 - [ ] Criar o worktree: `git worktree add .worktrees/incremento-0 -b incremento-0-fundacao`. Todo o resto roda **dentro** de `.worktrees/incremento-0`.
 - [ ] Conferir: `git -C .worktrees/incremento-0 branch --show-current` imprime `incremento-0-fundacao`.
 
-### Tarefa 1: esqueleto do monorepo, fim de linha e pacote `ui`
+### Task 1 (Tarefa 1): esqueleto do monorepo, fim de linha e pacote `ui`
 
 **Arquivos:**
 - Criar: `package.json`, `.nvmrc`, `.gitattributes`, `packages/engine/package.json`, `packages/ui/package.json`, `apps/desktop/package.json`
@@ -119,7 +119,7 @@ O commit inicial já existe na `main` (`4629172`, com o spec e o `.gitignore`).
 - [ ] **Passo 8: provar o LF.** `git add -A && git ls-files --eol | grep -v "i/lf\|i/-text\|i/none"`. Esperado: nenhuma saída.
 - [ ] **Passo 9: commit.** `git commit -m "chore: monorepo com workspaces e pacote ui copiado da v2 0.14.4"`.
 
-### Tarefa 2: pacote `engine` copiado e os 86 testes verdes
+### Task 2 (Tarefa 2): pacote `engine` copiado e os 86 testes verdes
 
 **Arquivos:**
 - Copiar: `V2/src/` (sem `extension.js`) → `packages/engine/src/`; `V2/test/` → `packages/engine/test/`
@@ -149,7 +149,7 @@ O commit inicial já existe na `main` (`4629172`, com o spec e o `.gitignore`).
 - [ ] **Passo 9: escrever o `packages/engine/README.md`.** Em pt-BR, curto: origem (v2 0.14.4, cópia literal em 2026-12-18); o que ficou de fora (`extension.js`, para o incremento 2); os Rulings R1 e R2; e `npm test` como forma de rodar.
 - [ ] **Passo 10: commit.** `git add packages/engine && git commit -m "feat(engine): motor e testes copiados literalmente da v2 0.14.4 (86 testes)"`.
 
-### Tarefa 3: CI para Windows e macOS e README (implementador: `electron-pro`)
+### Task 3 (Tarefa 3): CI para Windows e macOS e README (implementador: `electron-pro`)
 
 Esta tarefa fica com o agente `electron-pro`, porque o workflow é a base dos jobs `e2e` e `instaladores` do incremento 1.
 

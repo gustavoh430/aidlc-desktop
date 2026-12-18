@@ -1,0 +1,9 @@
+{
+  "name": "@aidlc/engine",
+  "private": true,
+  "version": "0.0.0",
+  "license": "UNLICENSED",
+  "main": "src/engine.js",
+  "files": ["src"],
+  "scripts": { "test": "node --test \"test/*.test.js\"" }
+}

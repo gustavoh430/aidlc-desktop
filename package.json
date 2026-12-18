@@ -1,0 +1,9 @@
+{
+  "name": "aidlc-desktop",
+  "private": true,
+  "version": "0.0.0",
+  "license": "UNLICENSED",
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "npm test --workspaces --if-present" }
+}
