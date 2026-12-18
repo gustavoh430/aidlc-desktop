@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,6 +18,9 @@ jobs:
     name: testes (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      # Os testes de unidade não abrem o Electron: não baixa o binário.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
     strategy:
       fail-fast: false
       matrix:
@@ -26,23 +31,132 @@ jobs:
         # (o glob entre aspas é expandido pelo próprio Node).
         shell: bash
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+          cache: npm
       - run: npm ci
       - name: npm test
         run: npm test 2>&1 | tee test-output.txt
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
-          min=86
-          get() { grep -E "^(ℹ|#) $1 [0-9]+" test-output.txt | tail -n 1 | grep -Eo '[0-9]+$' || true; }
-          total=$(get tests); falhas=$(get fail)
-          if [ -z "$total" ] || [ -z "$falhas" ]; then
-            echo "::error::Resumo de testes não encontrado na saída do npm test."; exit 1
+          # Lê todos os resumos (engine e desktop, no mínimo 2); soma mínima = 86 (engine) + 62 (desktop).
+          min=148
+          limpo=$(tr -d '\r' < test-output.txt)
+          get() { printf '%s\n' "$limpo" | grep -E "^(ℹ|#) $1 [0-9]+" | grep -Eo '[0-9]+$' || true; }
+          totais=$(get tests); falhas=$(get fail)
+          n=$(printf '%s\n' "$totais" | grep -c . || true)
+          if [ "$n" -lt 2 ]; then
+            echo "::error::Esperados >= 2 resumos de testes (engine e desktop); encontrados: $n."; exit 1
           fi
-          if [ "$total" -lt "$min" ] || [ "$falhas" -ne 0 ]; then
-            echo "::error::Esperado >= $min testes e 0 falhas; obtido: $total testes, $falhas falhas."; exit 1
+          soma=0
+          for t in $totais; do
+            if [ "$t" -eq 0 ]; then echo "::error::Um pacote rodou 0 testes."; exit 1; fi
+            soma=$((soma + t))
+          done
+          for f in $falhas; do
+            if [ "$f" -ne 0 ]; then echo "::error::Há testes com falha ($f)."; exit 1; fi
+          done
+          if [ "$soma" -lt "$min" ]; then
+            echo "::error::Esperado >= $min testes no total; obtido: $soma."; exit 1
           fi
-          echo "OK: $total testes, $falhas falhas."
+          echo "OK: $soma testes em $n resumos, 0 falhas."
+
+  e2e:
+    name: e2e (${{ matrix.os }})
+    needs: testes
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Playwright (Electron)
+        run: npm run e2e -w @aidlc/desktop
+      - name: Relatório do Playwright
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ matrix.os }}
+          path: |
+            apps/desktop/playwright-report/
+            apps/desktop/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  instaladores:
+    name: instaladores (${{ matrix.os }})
+    needs: e2e
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # Builds sem assinatura (no macOS, só a ad-hoc de electron-builder.yml).
+      CSC_IDENTITY_AUTO_DISCOVERY: false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Gerar instalador
+        run: npm run dist -w @aidlc/desktop
+      - name: Fumaça do instalador (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          dmg=$(ls apps/desktop/release/AI-DLC-Workbench-*-universal.dmg)
+          mnt="$RUNNER_TEMP/dmg"
+          mkdir -p "$mnt" "$RUNNER_TEMP/app"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          cp -R "$mnt/AI-DLC Workbench.app" "$RUNNER_TEMP/app/"
+          hdiutil detach "$mnt"
+          app="$RUNNER_TEMP/app/AI-DLC Workbench.app"
+          archs=$(lipo -archs "$app/Contents/MacOS/AI-DLC Workbench")
+          echo "archs: $archs"
+          [ "$archs" = "x86_64 arm64" ] || { echo "::error::Binário não é universal: $archs"; exit 1; }
+          codesign --verify --deep --strict "$app"
+          codesign -dv "$app" 2>&1 | tee codesign.txt
+          grep -q '^Signature=adhoc' codesign.txt || { echo "::error::Assinatura ad-hoc ausente."; exit 1; }
+          AIDLC_SMOKE_TIMEOUT_MS=90000 AIDLC_USER_DATA="$RUNNER_TEMP/Área de Teste" "$app/Contents/MacOS/AI-DLC Workbench" --smoke
+      - name: Fumaça do instalador (Windows)
+        if: runner.os == 'Windows'
+        # pwsh: o Git Bash transformaria /S e /D= em caminhos.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Get-ChildItem 'apps/desktop/release/AI-DLC-Workbench-*-x64.exe').FullName
+          # /D= vai por último e sem aspas (regra do NSIS).
+          Start-Process -Wait -FilePath $exe -ArgumentList '/S', "/D=$env:RUNNER_TEMP\aidlc"
+          $env:AIDLC_SMOKE_TIMEOUT_MS = '90000'
+          $env:AIDLC_USER_DATA = "$env:RUNNER_TEMP\Área de Teste"
+          $p = Start-Process -Wait -PassThru "$env:RUNNER_TEMP\aidlc\AI-DLC Workbench.exe" -ArgumentList '--smoke'
+          exit $p.ExitCode
+      - name: Enviar instalador
+        uses: actions/upload-artifact@v7
+        with:
+          name: instalador-${{ matrix.os }}
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.exe
+          retention-days: 7
+          if-no-files-found: error

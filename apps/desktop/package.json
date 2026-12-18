@@ -1,7 +1,24 @@
 {
   "name": "@aidlc/desktop",
+  "productName": "AI-DLC Workbench",
   "private": true,
   "version": "0.0.0",
   "license": "UNLICENSED",
-  "dependencies": { "@aidlc/engine": "0.0.0", "@aidlc/ui": "0.0.0" }
+  "main": "src/main.js",
+  "dependencies": {
+    "@aidlc/engine": "0.0.0",
+    "@aidlc/ui": "0.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "scripts": {
+    "start": "node scripts/electron.js .",
+    "test": "node --test \"test/*.test.js\"",
+    "e2e": "playwright test",
+    "icons": "node scripts/electron.js scripts/render-icon.js && node scripts/make-ico.js && node scripts/make-icns.js",
+    "dist": "electron-builder --publish never"
+  }
 }

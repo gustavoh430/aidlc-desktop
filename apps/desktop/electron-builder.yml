@@ -1,0 +1,34 @@
+# Instaladores sem assinatura: nada é publicado (--publish never).
+appId: com.aidlc.workbench
+productName: AI-DLC Workbench
+electronVersion: 45.8.2
+directories:
+  output: release
+  buildResources: build
+files:
+  - src/**/*
+  - package.json
+  - "!**/node_modules/@aidlc/*/test{,/**/*}"
+  - "!**/node_modules/@aidlc/*/*.md"
+asar: true
+npmRebuild: false
+artifactName: AI-DLC-Workbench-${version}-${arch}.${ext}
+mac:
+  target:
+    - target: dmg
+      arch: [universal]
+  category: public.app-category.developer-tools
+  # Assinatura ad-hoc: sem ela, o Apple Silicon mata o binário modificado
+  # (Killed: 9) e o Gatekeeper diz que o app está "danificado".
+  identity: "-"
+  minimumSystemVersion: "13.0"
+  icon: build/icon.icns
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
