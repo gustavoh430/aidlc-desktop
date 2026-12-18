@@ -25,6 +25,7 @@ const { createJsonStore } = require('./store');
 const { resolveAppUrl, contentType } = require('./app-protocol');
 const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
+const { createConfig } = require('./config');
 
 const UI_ROOT = path.dirname(require.resolve('@aidlc/ui/package.json'));
 const TITULO = 'AI-DLC Workbench';
@@ -40,9 +41,10 @@ const KINDS = ['sidebar', 'panel'];
 const dados = app.getPath('userData');
 const stateStore = createJsonStore(path.join(dados, 'state.json'));
 const prefsStore = createJsonStore(path.join(dados, 'prefs.json'));
+const configStore = createJsonStore(path.join(dados, 'config.json'));
 const windowStore = createJsonStore(path.join(dados, 'window.json')); // só writeSync
 
-const log = (line) => console.log('[aidlc]', line);
+const log = (channel, text) => console.log('[aidlc]', `[${channel}]`, text);
 
 let win = null;
 let host = null;
@@ -60,7 +62,7 @@ function entregar(kind, msg) {
   if (SMOKE && msg && msg.type === 'state' && !smoke[kind]) {
     smoke[kind] = true;
     if (KINDS.every((k) => smoke[k])) {
-      log('smoke: as duas telas estão prontas e receberam o estado');
+      log('app', 'smoke: as duas telas estão prontas e receberam o estado');
       app.quit();
     }
   }
@@ -73,8 +75,8 @@ function send(kind, msg) {
   }
 }
 
-function confirm(message) {
-  const opcoes = { type: 'warning', title: TITULO, message, buttons: ['Cancelar', 'Restaurar'], defaultId: 0, cancelId: 0 };
+function confirm(message, button = 'Restaurar') {
+  const opcoes = { type: 'warning', title: TITULO, message, buttons: ['Cancelar', button], defaultId: 0, cancelId: 0 };
   const p = win && !win.isDestroyed() ? dialog.showMessageBox(win, opcoes) : dialog.showMessageBox(opcoes);
   return p.then((r) => r.response === 1);
 }
@@ -90,7 +92,7 @@ function remetente(event) {
 
 ipcMain.on('aidlc:post', (event, msg) => {
   const kind = remetente(event);
-  if (!kind) { log('mensagem recusada: remetente desconhecido'); return; }
+  if (!kind) { log('app', 'mensagem recusada: remetente desconhecido'); return; }
   // Forma, ações (ACTIONS do motor) e comandos `ui` são validados em host.handle, que roda aqui no principal.
   if (msg && msg.action === 'ready' && !pronta[kind]) {
     pronta[kind] = true;
@@ -99,7 +101,7 @@ ipcMain.on('aidlc:post', (event, msg) => {
   }
   hostPronto
     .then(() => host.handle(kind, msg))
-    .catch((e) => log(`erro ao tratar mensagem de ${kind}: ${e && e.message ? e.message : e}`));
+    .catch((e) => log('app', `erro ao tratar mensagem de ${kind}: ${e && e.message ? e.message : e}`));
 });
 
 // ---------- Protocolo app:// ----------
@@ -135,7 +137,7 @@ function salvarJanela() {
   try {
     windowStore.writeSync(win.getNormalBounds());
   } catch (e) {
-    log(`não foi possível gravar window.json: ${e.message}`);
+    log('app', `não foi possível gravar window.json: ${e.message}`);
   }
 }
 
@@ -160,7 +162,7 @@ function criarView(kind) {
   v.setBackgroundColor(FUNDO);
   win.contentView.addChildView(v);
   views[kind] = v;
-  v.webContents.loadURL(`app://ui/shell/${kind}.html`).catch((e) => log(`falha ao carregar ${kind}: ${e.message}`));
+  v.webContents.loadURL(`app://ui/shell/${kind}.html`).catch((e) => log('app', `falha ao carregar ${kind}: ${e.message}`));
 }
 
 function criarJanela() {
@@ -238,7 +240,7 @@ app.on('before-quit', (e) => {
   try {
     if (host) host.dispose();
   } catch (err) {
-    log(`erro ao encerrar o motor: ${err.message}`);
+    log('app', `erro ao encerrar o motor: ${err.message}`);
   }
   Promise.allSettled([stateStore.flush(), prefsStore.flush()]).then(() => app.exit(0));
 });
@@ -249,7 +251,17 @@ app.whenReady().then(() => {
   ses.setPermissionCheckHandler(() => false);
   protocol.handle('app', servir);
 
-  host = createHost({ stateStore, prefsStore, send, confirm, log });
+  // Portas provisórias: a Task 4 troca por janelas, barra de status e editor reais.
+  const ui = {
+    notify: (level, text) => log('app', `[aviso ${level}] ${text}`),
+    confirm: (message, button) => confirm(message, button),
+    status: (text) => log('app', `[status] ${text}`),
+    openDocument: () => {},
+    showConflict: () => {},
+    closeDocument: () => {},
+    openLog: () => {},
+  };
+  host = createHost({ stateStore, prefsStore, send, confirm, log, ui, config: createConfig(configStore) });
   hostPronto = host.init();
   hostPronto.catch((e) => {
     dialog.showErrorBox(TITULO, `Não foi possível ler os dados do app: ${e && e.message ? e.message : e}. Nada foi alterado.`);

@@ -326,7 +326,7 @@
       repoFlow(null);
     } else if (m.type === 'navigate') {
       App.onNavigate(m.screen, m.params);
-    }
+    } else if (m.type === 'notice') toast(String(m.text || ''), m.level !== 'info');
   });
 
   // ---------- Render com preservação de foco e rolagem ----------

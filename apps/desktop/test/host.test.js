@@ -205,8 +205,11 @@ test('modo demo: ação desconhecida recebe erro e não chega ao tour', async ()
 async function configurar(t) {
   await t.host.init();
   await ready(t.host);
-  for (const [action, payload] of [['setup.fillExample', {}], ['setup.complete', {}], ['settings.save', { currentMemberId: 'mb-diego' }]]) {
-    await t.host.handle('panel', { requestId: action, action, payload, stateRevision: 0 });
+  for (const action of ['setup.fillExample', 'setup.complete', 'settings.save']) {
+    await t.stateStore.flush();
+    const payload = action === 'settings.save' ? { ...t.stateStore.read().workspace, currentMemberId: 'mb-diego' } : {};
+    const rev = t.enviadas.filter((e) => e.msg.type === 'state').at(-1)?.msg.revision ?? 0;
+    await t.host.handle('panel', { requestId: action, action, payload, stateRevision: rev });
   }
 }
 
@@ -247,7 +250,7 @@ test('host: no modo demo, editArtifact dá AVISO_DEMO e codeDiff segue AVISO_AIN
     await ready(t.host);
     await t.host.handle('panel', { type: 'ui', command: 'codeDiff' });
     assert.equal(t.enviadas.at(-1).msg.message, AVISO_AINDA);
-    await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'start', tourId: TOURS[0].id });
+    await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'start', tourId: TOURS.find((x) => !x.guide).id });
     t.enviadas.length = 0;
     await t.host.handle('panel', { type: 'ui', command: 'editArtifact', demandId: 'a', phaseId: 'b' });
     assert.equal(t.enviadas.at(-1).msg.message, AVISO_DEMO);
