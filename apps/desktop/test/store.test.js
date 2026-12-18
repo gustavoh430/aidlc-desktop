@@ -128,3 +128,14 @@ test('fora do win32 não há retry', async () => {
   await assert.rejects(s.write({ a: 1 }), (e) => e.code === 'EPERM');
   assert.equal(r.vezes(), 1);
 });
+
+test('copyTo: copia na mesma pasta e não sobrescreve a cópia anterior', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-copy-'));
+  const store = createJsonStore(path.join(dir, 'state.json'));
+  assert.equal(store.copyTo('copia.json'), false); // sem arquivo
+  fs.writeFileSync(path.join(dir, 'state.json'), '{"a":1}');
+  assert.equal(store.copyTo('copia.json'), true);
+  fs.writeFileSync(path.join(dir, 'state.json'), '{"a":2}');
+  assert.equal(store.copyTo('copia.json'), false);
+  assert.equal(fs.readFileSync(path.join(dir, 'copia.json'), 'utf8'), '{"a":1}');
+});

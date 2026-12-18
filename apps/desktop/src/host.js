@@ -4,21 +4,25 @@
 const { Engine } = require('@aidlc/engine');
 const { Tour } = require('@aidlc/engine/src/tour');
 const { ACTIONS } = require('@aidlc/engine/src/core/actions');
-const { createAct, createArtifactService, statusOf } = require('@aidlc/engine/src/host');
+const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, messageOf } = require('@aidlc/engine/src/host');
+const lc = require('@aidlc/engine/src/core/lifecycle');
 const { squadKey } = require('./config');
 
 const AVISO_DEMO = 'AI-DLC: no modo demo isso fica desligado (nada vai para o repositório, o chat ou o editor). Saia do tour para usar.';
 const AVISO_AINDA = 'AI-DLC: isso ainda não está disponível no app desktop.';
-// Ruling P3: dependem dos incrementos 3 e 4.
-const ADIADOS = new Set(['cloneRepo', 'recloneRepo', 'addToWorkspace', 'openConfigFolder', 'openChat', 'codeDiff', 'openPr']);
+// Ruling P3/Q6: só o chat continua adiado (incremento 4).
+const ADIADOS = new Set(['openChat']);
+// Comandos do repositório e da entrega (Ruling Q6); no demo, ficam desligados.
+const REPOSITORIO = new Set(['cloneRepo', 'recloneRepo', 'syncNow', 'addToWorkspace', 'openConfigFolder', 'codeDiff', 'openPr']);
 // Comandos atendidos pelos serviços do host (no demo, ficam desligados).
 const SERVICOS = new Set(['editArtifact', 'openArtifactFile', 'publishArtifact', 'openFailureLog', 'showTeamsLog']);
-const ACOES = new Set(ACTIONS);
+// Ações do motor que cuidam do repositório (não passam pelo despachante puro): com clone, o desktop as atende.
+const ACOES = new Set([...ACTIONS, 'repo.check', 'repo.init', 'repo.connect', 'repo.sync']);
 
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 const strOuNull = (v) => (typeof v === 'string' ? v : null);
 
-function createHost({ stateStore, prefsStore, send, confirm, log, ui, config }) {
+function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch }) {
   let focusedDemand = null;
   const aviso = (kind, message) => send(kind, { type: 'error', requestId: null, message });
 
@@ -35,16 +39,37 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config }) 
       if (st.workspace.teamsSimulation) evs.forEach((e) => log('teams', `[Teams simulado → ${st.workspace.channel}] ${e.text}`));
     },
     onEffect: (ef) => {
+      if (ef && ef.type === 'pr.open') { delivery.onEffect(ef); return; }
       if (ef && ef.type === 'doc.open') {
         log('app', `[abrir documento] ${ef.title}`);
         artifacts.onDocEffect(ef).catch((e) => log('app', `erro ao abrir documento: ${e.message}`));
       }
     },
-    onRemote: (lines) => log('git', `[equipe] ${[].concat(lines).join(' | ')}`),
+    onRemote: (lines) => {
+      const l = [].concat(lines);
+      const msg = l.length === 1 ? l[0] : `${l.length} atualizações: ${l.slice(0, 3).join(' · ')}${l.length > 3 ? '…' : ''}`;
+      log('git', `[equipe] ${l.join(' | ')}`);
+      ui.notify('info', `AI-DLC · equipe: ${msg}`);
+    },
+    onSalvage: (items, reason) => repoService.onSalvage(items, reason),
   });
 
   const act = createAct(engine);
   const artifacts = createArtifactService({ engine, act, ui });
+  const getToken = () => (secrets ? secrets.get() : null);
+  const workspaceNow = () => (engine.state && engine.state.workspace) || null;
+  const squadKeyNow = () => { const ws = workspaceNow(); return ws ? squadKey(ws) : null; };
+  const folderNow = () => { const k = squadKeyNow(); return k ? config.folderFor(k) : null; };
+  const repoService = createRepoService({ engine, act, ui, log: (l) => log('git', l), storageDir, platform, getToken, git });
+  const delivery = createDeliveryService({
+    engine, act, ui, log: (l) => log('git', l), storageDir, platform, getToken, git, fetch,
+    onUnauthorized: () => { if (secrets) secrets.clear(); login = null; ui.notify('warn', messageOf('UNAUTHORIZED')); if (ui.accountChanged) ui.accountChanged(); },
+    workFolder: () => { const f = folderNow(); return f && f.exists ? f.path : null; },
+    cloneWithFallback: repoService.cloneWithFallback,
+  });
+  let login = null;
+  let background = Promise.resolve();
+  const emitState = () => { try { engine.o.onState(engine.view(), engine.revision); } catch (e) { log('app', `erro ao atualizar a tela: ${e.message}`); } };
 
   const tour = new Tour({
     prefs: { get: () => prefsStore.read(), set: (v) => prefsStore.write(v) },
@@ -58,7 +83,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config }) 
     },
   });
 
-  async function init() {
+  async function init({ gitOk = false, gitMessage = null } = {}) {
     if ((await engine.init()) === 'invalid') {
       // JSON válido, mas que não é um estado do app: guarda o original e recomeça pelo exemplo.
       stateStore.quarantine('.invalido');
@@ -68,7 +93,97 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config }) 
     }
     // Configuração inválida: avisa uma vez e segue com o padrão da chave.
     for (const p of config.problems()) { log('app', `config.json: ${p}`); ui.notify('warn', p); }
-    await engine.autoConnect();
+    repoService.bindFromState();
+    if (secrets && secrets.takeLost()) ui.notify('warn', 'Sessão do GitHub perdida neste computador. Entre de novo.');
+    if (!gitOk) {
+      if (gitMessage) ui.notify('warn', gitMessage);
+    } else {
+      // Em segundo plano: a tela não espera a rede.
+      background = connectInBackground().catch((e) => log('app', `erro ao conectar o repositório: ${e && e.message}`));
+    }
+    refreshAccount().catch(() => {});
+  }
+
+  async function connectInBackground() {
+    if (engine.repo) await repoService.autoConnect();
+    emitState();
+    promptConnect();
+  }
+
+  /** Aviso de quem tem a squad cadastrada mas não está conectado (v2: promptConnect). */
+  function promptConnect() {
+    const st = engine.state;
+    if (!st || !st.workspace.setupCompletedAt || engine.connected) return;
+    const repo = st.workspace.repo;
+    ui.notify('warn', engine.repo
+      ? `AI-DLC: o repositório${repo ? ` ${repo}` : ''} ainda não está conectado. Demandas e artefatos não estão sendo versionados no Git.`
+      : `AI-DLC: o app ainda não tem o clone de ${repo || 'o repositório da squad'}. Ele guarda o clone numa pasta própria; a pasta de trabalho continua livre.`);
+  }
+
+  /** Confere o token guardado: 401 limpa a sessão; erro de rede mantém (R6). */
+  async function refreshAccount() {
+    const token = secrets ? secrets.get() : null;
+    if (!token || !github || !github.configured) { login = null; return; }
+    try {
+      login = (await github.whoami(token)).login;
+    } catch (e) {
+      if (e && e.code === 'UNAUTHORIZED') {
+        secrets.clear();
+        login = null;
+        ui.notify('warn', messageOf('UNAUTHORIZED'));
+      }
+    }
+    if (ui.accountChanged) ui.accountChanged();
+  }
+
+  function account() {
+    return { configured: !!(github && github.configured), persistent: !!(secrets && secrets.persistent), login };
+  }
+
+  /** Q2 (b): antes de conectar com demandas só locais, guarda uma cópia do estado e abre os artefatos delas. */
+  async function guardLocalDemands() {
+    const keys = new Set(repoService.localOnlyKeys());
+    if (!keys.size) return;
+    await stateStore.flush();
+    if (stateStore.copyTo('state.antes-da-conexao.json')) log('app', 'state.antes-da-conexao.json guardado antes de conectar.');
+    const items = [];
+    for (const d of engine.state.demands) {
+      if (!keys.has(d.key)) continue;
+      for (const ph of d.phases || []) {
+        const art = (ph.artifacts || []).slice(-1)[0];
+        if (art && art.content) items.push({ name: `${d.key} · ${art.fileName} v${art.version}`, content: art.content, language: 'markdown' });
+      }
+    }
+    if (items.length) ui.openSalvaged(items, 'demandas só desta máquina, antes de conectar');
+  }
+
+  async function syncNow() {
+    const p = repoService.syncNow(); // liga engine.info.checking de forma síncrona
+    emitState();
+    try { return await p; } finally { emitState(); }
+  }
+
+  async function reveals() {
+    const root = repoService.cloneRoot();
+    if (root) { if (reveal) await reveal(root); return; }
+    await repoService.clone();
+    emitState();
+  }
+
+  async function repositorio(msg) {
+    switch (msg.command) {
+      case 'cloneRepo': await repoService.clone(); emitState(); break;
+      case 'recloneRepo': await repoService.reclone(); emitState(); break;
+      case 'syncNow': await syncNow(); break;
+      case 'addToWorkspace': case 'openConfigFolder': await reveals(); break;
+      case 'codeDiff':
+        if (typeof msg.demandId === 'string' && typeof msg.phaseId === 'string') await delivery.showChanges(msg.demandId, msg.phaseId);
+        break;
+      case 'openPr':
+        if (typeof msg.demandId === 'string' && typeof msg.phaseId === 'string') delivery.openPr(msg.demandId, msg.phaseId, strOuNull(msg.repo));
+        break;
+      default: break;
+    }
   }
 
   async function servico(msg) {
@@ -82,10 +197,6 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config }) 
     else await artifacts.edit(msg.demandId, msg.phaseId); // editArtifact e publishArtifact
     return undefined;
   }
-
-  const workspaceNow = () => (engine.state && engine.state.workspace) || null;
-  const squadKeyNow = () => { const ws = workspaceNow(); return ws ? squadKey(ws) : null; };
-  const folderNow = () => { const k = squadKeyNow(); return k ? config.folderFor(k) : null; };
 
   function statusNow() {
     return statusOf(engine, { demo: tour.demo, folder: folderNow() });
@@ -122,6 +233,10 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config }) 
         if (tour.demo) return aviso(kind, AVISO_DEMO);
         return servico(msg);
       }
+      if (REPOSITORIO.has(msg.command)) {
+        if (tour.demo) return aviso(kind, AVISO_DEMO);
+        return repositorio(msg);
+      }
       if (ADIADOS.has(msg.command)) return aviso(kind, tour.demo ? AVISO_DEMO : AVISO_AINDA);
       log('app', `comando ui ignorado: ${String(msg.command)}`);
       return undefined;
@@ -132,8 +247,10 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config }) 
       }
       msg.stateRevision = engine.revision;
     }
+    if (msg.action === 'repo.connect') await guardLocalDemands();
     const r = await engine.handle(msg);
     if (!r.ok) send(kind, r.error);
+    if (msg.action === 'repo.connect' || msg.action === 'repo.sync') emitState();
     if (msg.action === 'ready') send(kind, tour.status());
     return undefined;
   }
@@ -143,7 +260,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config }) 
     engine.dispose();
   }
 
-  return { init, handle, dispose, statusNow, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
+  return { engine, init, handle, dispose, statusNow, account, refreshAccount, settled: () => background, repoService, delivery, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
 }
 
 module.exports = { createHost };

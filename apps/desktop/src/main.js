@@ -4,7 +4,7 @@
 // A lógica (motor, tours, roteamento) fica em host.js, que não conhece o Electron.
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents } = require('electron');
+const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents, safeStorage, shell } = require('electron');
 
 // 1º: pasta de dados (testes). Vem antes do lock, que vale por pasta de dados.
 // Em desenvolvimento (não empacotado) sem AIDLC_USER_DATA, usa outra pasta: não divide estado nem trava com o app instalado.
@@ -28,7 +28,11 @@ const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
 const { createConfig } = require('./config');
 const { createLogHub } = require('./log-hub');
-const { SETTINGS } = require('@aidlc/engine/src/host');
+const { SETTINGS, createGithubAuth, safeGithubUrl } = require('@aidlc/engine/src/host');
+const { createSecretStore } = require('./secrets');
+const { loginShellPath, mergePath } = require('./shell-env');
+const { checkGit } = require('./git-check');
+const { execFile } = require('node:child_process');
 const elog = require('electron-log/main');
 // O electron-log registra um canal IPC próprio ao ser importado; ele não passa pelo registro de páginas nem pela máscara.
 ipcMain.removeAllListeners('__ELECTRON_LOG__');
@@ -646,6 +650,16 @@ app.on('before-quit', (e) => {
     });
 });
 
+const execP = (file, args, opts) => new Promise((resolve, reject) => {
+  execFile(file, args, { timeout: opts && opts.timeout, encoding: 'utf8' }, (err, stdout) => (err ? reject(err) : resolve({ stdout })));
+});
+
+/** Ruling Q9: no macOS, o PATH do shell de login entra na frente do atual. */
+async function aplicarPath() {
+  const login = await loginShellPath({ platform: process.platform, env: process.env, exec: execP });
+  if (login) process.env.PATH = mergePath(login, process.env.PATH, ':');
+}
+
 app.whenReady().then(() => {
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
@@ -665,9 +679,24 @@ app.whenReady().then(() => {
     showConflict: mostrarConflito,
     closeDocument: fecharDocumento,
     openLog: abrirLog,
+    // Portas provisórias: as reais (aviso com ação, janelas) chegam nas Tasks 5 a 7.
+    openExternal: (url) => { const u = safeGithubUrl(url); if (u) shell.openExternal(u); },
+    openSalvaged: (items, reason) => log('app', `[não publicado] ${items.length} item(ns): ${reason}`),
+    showRepoFlow: () => send('panel', { type: 'repoFlow' }),
+    showChanges: (c) => log('app', `[mudanças de código] ${c && c.title}`),
+    accountChanged: () => {},
   };
-  host = createHost({ stateStore, prefsStore, send, confirm, log, ui, config });
-  hostPronto = host.init();
+  const secrets = createSecretStore({ safeStorage, file: path.join(dados, 'github.bin') });
+  const github = createGithubAuth({ fetch: globalThis.fetch, clientId: '' });
+  host = createHost({
+    stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, fetch: globalThis.fetch,
+    openExternal: ui.openExternal, reveal: (p) => shell.openPath(p), storageDir: dados, platform: process.platform,
+  });
+  hostPronto = (async () => {
+    await aplicarPath();
+    const g = await checkGit({ platform: process.platform, env: process.env, exec: execP });
+    return host.init({ gitOk: g.ok, gitMessage: g.ok ? null : g.message });
+  })();
   hostPronto.catch((e) => {
     dialog.showErrorBox(TITULO, `Não foi possível ler os dados do app: ${e && e.message ? e.message : e}. Nada foi alterado.`);
     app.exit(1);
