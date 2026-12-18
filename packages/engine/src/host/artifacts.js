@@ -69,7 +69,11 @@ function createArtifactService({ engine, act, ui, now = () => new Date() }) {
       if (!r.ok) return conflict(r.error.message);
     }
     const r = await act('artifact.saveVersion', { demandId, phaseId, content, baseVersion: bases.get(docId), via: 'editor' });
-    if (!r.ok) return conflict(r.error.message);
+    if (!r.ok) {
+      // Texto vazio ou grande demais não é conflito de versão: avisa e mantém a edição e a base.
+      if (r.error && r.error.code === 'VALIDATION') { ui.notify('warn', 'Não deu para publicar: ' + r.error.message); return { ok: false }; }
+      return conflict(r.error.message);
+    }
     bases.delete(docId);
     ui.closeDocument(docId);
     ui.notify('info', `${x.demand.key} · ${x.last.fileName}: v${r.result.version} publicada para revisão. Trava liberada.`);

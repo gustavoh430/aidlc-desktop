@@ -30,9 +30,12 @@ const { createConfig } = require('./config');
 const { createLogHub } = require('./log-hub');
 const { SETTINGS } = require('@aidlc/engine/src/host');
 const elog = require('electron-log/main');
+// O electron-log registra um canal IPC próprio ao ser importado; ele não passa pelo registro de páginas nem pela máscara.
+ipcMain.removeAllListeners('__ELECTRON_LOG__');
+try { ipcMain.removeHandler('__ELECTRON_LOG__'); } catch { /* sem handler */ }
 
 const UI_ROOT = path.dirname(require.resolve('@aidlc/ui/package.json'));
-// Ruling P9: a pasta `min/vs` do monaco-editor (require.resolve de 'monaco-editor/package.json' falha: o `exports` não o expõe).
+// Ruling P9: a pasta `min` do monaco-editor (require.resolve de 'monaco-editor/package.json' falha: o `exports` não o expõe).
 const MONACO_ROOT = path.dirname(path.dirname(require.resolve('monaco-editor', { paths: [UI_ROOT] })));
 const RAIZES = { monaco: MONACO_ROOT };
 const TITULO = 'AI-DLC Workbench';
@@ -268,9 +271,11 @@ function abrirDocumento(doc) {
   if (!doc || typeof doc.docId !== 'string' || !doc.docId) return;
   const atual = editores.get(doc.docId);
   if (atual && !atual.win.isDestroyed()) {
-    // Janela editável aberta: só foca. Reenviar o documento apagaria o que a pessoa digitou.
-    if (!editavel(atual) || !atual.pronto) {
+    // Um documento editável nunca é trocado por um só de leitura (a trava vazaria), e uma janela editável já pronta
+    // só é focada: reenviar o documento apagaria o que a pessoa digitou.
+    if (!(editavel(atual) && (doc.readOnly !== false || atual.pronto))) {
       atual.doc = doc;
+      atual.win.setTitle(String(doc.title || 'Documento'));
       if (atual.pronto) enviarDoc(atual);
     }
     mostrar(atual.win);

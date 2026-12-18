@@ -161,3 +161,17 @@ test('docId sem barra: publish e release não chamam o motor', async () => {
   assert.equal(await svc.release('xyz', { dirty: false }), false);
   assert.equal(e.revision, rev);
 });
+
+test('publicar texto vazio avisa, não abre o diff de conflito e mantém a base', async () => {
+  const { e, svc, of } = await setup();
+  await svc.edit(D, P);
+  const antes = instOf(e).artifacts.length;
+  const r = await svc.publish(docId, '   ');
+  assert.equal(r.ok, false);
+  assert.equal(of('showConflict').length, 0);
+  assert.match(of('notify').at(-1)[2], /^Não deu para publicar: /);
+  assert.equal(instOf(e).artifacts.length, antes);
+  assert.equal(of('closeDocument').length, 0);
+  // a base continua: uma edição válida publica normalmente
+  assert.equal((await svc.publish(docId, '# novo texto')).ok, true);
+});

@@ -44,7 +44,7 @@ aceitam `type: 'host'`.
 Monaco 0.58.0). Abrir de novo o mesmo documento foca a janela. O Monaco é servido por `app://ui/monaco/vs/...`, que resolve dentro
 da pasta `min` do pacote (`resolveAppUrl(url, uiRoot, { monaco })`; qualquer `..` é recusado). A CSP do `editor.html` é a única
 com `'unsafe-inline'` (só em `style-src`), mais `font-src data:` (codicon embutido) e `worker-src blob:`; o worker padrão do Monaco
-é um `blob:` que importa `app://ui/monaco/vs/assets/editor.worker-*.js`. Os textos em pt-BR vêm de `vs/nls/lang/pt-br.js`, carregado por
+é um `blob:` que importa `app://ui/monaco/vs/assets/editorWebWorkerMain-*.js`. Os textos em pt-BR vêm de `vs/nls/lang/pt-br.js`, carregado por
 `<script>` (não é módulo AMD: usar `availableLanguages` no loader trava o `require`).
 
 ## Editar artefatos

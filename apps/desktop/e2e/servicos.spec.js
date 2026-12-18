@@ -440,6 +440,24 @@ test.describe('edição com trava, publicação e conflito', () => {
     expect(await ctx.app.evaluate(() => globalThis.__dialogos.length)).toBe(0);
   });
 
+  test('editar seguido de abrir (antes do ready) mantém a janela editável e fechar solta a trava', async () => {
+    await respostaDialogo(ctx.app, 1);
+    const ed = await abrirJanela(ctx.app, 'editor.html', () =>
+      ctx.sidebar.evaluate(([d, f]) => {
+        window.aidlc.post({ type: 'ui', command: 'editArtifact', demandId: d, phaseId: f });
+        window.aidlc.post({ type: 'ui', command: 'openArtifactFile', demandId: d, phaseId: f });
+      }, [DEMANDA, FASE]));
+    await monacoPronto(ed);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(abrirEditores(ctx.app).length).toBe(1);
+    expect(await ed.evaluate(() => window.monaco.editor.getEditors()[0].getOption(window.monaco.editor.EditorOption.readOnly))).toBe(false);
+    await expect(ed.getByRole('button', { name: 'Liberar trava' })).toBeVisible();
+    expect(await travas(ctx.sidebar)).toBe(1);
+    await fecharJanelaDoc(ctx.app);
+    await expect.poll(() => abrirEditores(ctx.app).length).toBe(0);
+    await expect.poll(() => travas(ctx.sidebar)).toBe(0);
+  });
+
   test('"Liberar trava" com alterações pergunta antes e só solta depois de confirmar', async () => {
     const ed = await editar();
     await monacoPronto(ed);

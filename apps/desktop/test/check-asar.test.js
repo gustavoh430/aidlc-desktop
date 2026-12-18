@@ -14,6 +14,6 @@ test('check-asar: falta o loader', () => {
 });
 
 test('check-asar: qualquer caminho /esm/ ou monaco-editor/dev é erro', () => {
-  assert.equal(verificar([L, '/node_modules/monaco-editor/esm/vs/editor.js']).length, 2 - 1);
+  assert.equal(verificar([L, '/node_modules/monaco-editor/esm/vs/editor.js']).length, 1);
   assert.equal(verificar([L, '\\node_modules\\monaco-editor\\dev\\vs\\x.js']).length, 1);
 });
