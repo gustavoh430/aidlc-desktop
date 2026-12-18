@@ -3,5 +3,11 @@
   "private": true,
   "version": "0.0.0",
   "license": "UNLICENSED",
-  "dependencies": { "@aidlc/engine": "0.0.0", "@aidlc/ui": "0.0.0" }
+  "dependencies": {
+    "@aidlc/engine": "0.0.0",
+    "@aidlc/ui": "0.0.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  }
 }

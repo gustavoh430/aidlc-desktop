@@ -36,13 +36,24 @@ jobs:
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
-          min=86
-          get() { grep -E "^(ℹ|#) $1 [0-9]+" test-output.txt | tail -n 1 | grep -Eo '[0-9]+$' || true; }
-          total=$(get tests); falhas=$(get fail)
-          if [ -z "$total" ] || [ -z "$falhas" ]; then
-            echo "::error::Resumo de testes não encontrado na saída do npm test."; exit 1
+          # Lê todos os resumos (engine e desktop, no mínimo 2); soma mínima = 86 (engine) + 22 (desktop, Task 1).
+          min=108
+          limpo=$(tr -d '\r' < test-output.txt)
+          get() { printf '%s\n' "$limpo" | grep -E "^(ℹ|#) $1 [0-9]+" | grep -Eo '[0-9]+$' || true; }
+          totais=$(get tests); falhas=$(get fail)
+          n=$(printf '%s\n' "$totais" | grep -c . || true)
+          if [ "$n" -lt 2 ]; then
+            echo "::error::Esperados >= 2 resumos de testes (engine e desktop); encontrados: $n."; exit 1
           fi
-          if [ "$total" -lt "$min" ] || [ "$falhas" -ne 0 ]; then
-            echo "::error::Esperado >= $min testes e 0 falhas; obtido: $total testes, $falhas falhas."; exit 1
+          soma=0
+          for t in $totais; do
+            if [ "$t" -eq 0 ]; then echo "::error::Um pacote rodou 0 testes."; exit 1; fi
+            soma=$((soma + t))
+          done
+          for f in $falhas; do
+            if [ "$f" -ne 0 ]; then echo "::error::Há testes com falha ($f)."; exit 1; fi
+          done
+          if [ "$soma" -lt "$min" ]; then
+            echo "::error::Esperado >= $min testes no total; obtido: $soma."; exit 1
           fi
-          echo "OK: $total testes, $falhas falhas."
+          echo "OK: $soma testes em $n resumos, 0 falhas."
