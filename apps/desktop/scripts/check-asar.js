@@ -2,13 +2,14 @@
 // Confere o app.asar de um pacote do electron-builder (Ruling P14):
 //   node apps/desktop/scripts/check-asar.js [caminho do app.asar]
 // Sem argumento, procura o app.asar na pasta release/ (macOS e Windows). Sai com 1 se faltar o loader do Monaco
-// ou se sobrar algo de `esm` (o pacote só deve levar `min`).
+// se faltar src/github-oauth.json ou se sobrar algo de `esm` (o pacote só deve levar `min`).
 const fs = require('node:fs');
 const path = require('node:path');
 const asar = require('@electron/asar');
 
 const RELEASE = path.join(__dirname, '..', 'release');
 const LOADER = 'node_modules/monaco-editor/min/vs/loader.js';
+const OAUTH = 'src/github-oauth.json'; // Client ID do login GitHub (Ruling Q1)
 
 function acharAsar(dir) {
   if (!fs.existsSync(dir)) return null;
@@ -29,6 +30,7 @@ function verificar(lista) {
   const norm = lista.map((f) => f.replace(/\\/g, '/').replace(/^\//, ''));
   const problemas = [];
   if (!norm.includes(LOADER)) problemas.push(`falta ${LOADER}`);
+  if (!norm.includes(OAUTH)) problemas.push(`falta ${OAUTH}`);
   const esm = norm.filter((f) => /(^|\/)esm\//.test(f));
   if (esm.length) problemas.push(`${esm.length} caminho(s) em /esm/ (ex.: ${esm[0]})`);
   const dev = norm.filter((f) => /node_modules\/monaco-editor\/dev\//.test(f));

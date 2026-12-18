@@ -243,3 +243,38 @@ test('editor.js: configura o loader, pt-br, sem MonacoEnvironment, sem innerHTML
   assert.ok(!/MonacoEnvironment\s*=/.test(j));
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/.test(j));
 });
+
+test('prefs.js: seção "Conta do GitHub" mostra cada estado e manda só comandos', () => {
+  const d = dom();
+  vm.runInNewContext(ler('prefs.js'), { document: d.document, window: d.window });
+  const achar = (id) => d.ids['conta-corpo'].find((e) => e.id === id)[0];
+  // Sem login: botão de entrar.
+  d.enviar({ type: 'account', configured: true, persistent: true, login: null });
+  achar('btn-entrar-github').listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'githubLogin' });
+  assert.equal(d.ids['conta-corpo'].find((e) => e.id === 'conta-cofre').length, 0);
+  // Código pendente: código grande, copiar, abrir, aguardando e cancelar.
+  d.enviar({ type: 'account', configured: true, persistent: true, login: null, pending: { userCode: 'AB12-CD34', verificationUri: 'https://github.com/login/device', expiresAt: 1 } });
+  assert.equal(achar('conta-codigo').textContent, 'AB12-CD34');
+  assert.equal(achar('conta-aguardando').textContent, 'Aguardando a confirmação no GitHub…');
+  for (const [id, command] of [['btn-copiar-codigo', 'githubCopyCode'], ['btn-abrir-github', 'githubOpen'], ['btn-cancelar-login', 'githubCancel']]) {
+    achar(id).listeners.click[0]();
+    assert.deepEqual(d.posts.at(-1), { type: 'host', command });
+  }
+  assert.equal(achar('btn-abrir-github').textContent, 'Abrir github.com/login/device');
+  // Conectado: login e botão Sair.
+  d.enviar({ type: 'account', configured: true, persistent: false, login: 'diego-reis' });
+  assert.equal(achar('conta-estado').textContent, 'Conectado como @diego-reis');
+  assert.equal(achar('conta-cofre').textContent, 'O login vale só até fechar o app (sem cofre do sistema)');
+  achar('btn-sair-github').listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'githubLogout' });
+  // Sem Client ID: só a mensagem, nenhum botão.
+  d.enviar({ type: 'account', configured: false, persistent: true, login: null, error: 'Login do GitHub ainda não configurado neste build.' });
+  assert.equal(achar('conta-erro').textContent, 'Login do GitHub ainda não configurado neste build.');
+  assert.equal(d.ids['conta-corpo'].find((e) => e.tag === 'button').length, 0);
+});
+
+test('github-oauth.json existe com clientId (vazio até a decisão do Q1)', () => {
+  const j = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'github-oauth.json'), 'utf8'));
+  assert.equal(typeof j.clientId, 'string');
+});

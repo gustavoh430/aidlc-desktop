@@ -27,6 +27,11 @@ body.prefs { overflow: auto; }
 .campo label { font-weight: 600; }
 .campo input[type="text"], .campo input[type="number"], .campo select { background: var(--muted); border: 1px solid var(--border-strong); border-radius: var(--r4); padding: var(--s4) var(--s8); width: 100%; max-width: 280px; }
 .campo .erro { color: var(--danger); font-size: 11px; }
+.conta-secao { margin-top: var(--s24); }
+.conta-corpo { display: grid; gap: var(--s8); justify-items: start; }
+.conta-corpo .erro { color: var(--danger); }
+.conta-acoes { display: flex; gap: var(--s8); }
+.codigo { font-size: 28px; font-weight: 700; letter-spacing: 0.12em; user-select: all; }
 .pasta-secao { margin-top: var(--s24); display: grid; gap: var(--s8); justify-items: start; }
 
 body.editor { background: var(--bg); color: var(--fg); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }

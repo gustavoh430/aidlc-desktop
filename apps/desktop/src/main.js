@@ -4,7 +4,7 @@
 // A lógica (motor, tours, roteamento) fica em host.js, que não conhece o Electron.
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents, safeStorage, shell } = require('electron');
+const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents, safeStorage, shell, clipboard, net } = require('electron');
 
 // 1º: pasta de dados (testes). Vem antes do lock, que vale por pasta de dados.
 // Em desenvolvimento (não empacotado) sem AIDLC_USER_DATA, usa outra pasta: não divide estado nem trava com o app instalado.
@@ -28,11 +28,12 @@ const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
 const { createConfig } = require('./config');
 const { createLogHub } = require('./log-hub');
-const { SETTINGS, createGithubAuth, safeGithubUrl } = require('@aidlc/engine/src/host');
+const { SETTINGS, createGithubAuth, safeGithubUrl, messageOf } = require('@aidlc/engine/src/host');
 const { createSecretStore } = require('./secrets');
 const { loginShellPath, mergePath } = require('./shell-env');
 const { checkGit } = require('./git-check');
 const { execFile } = require('node:child_process');
+const oauth = require('./github-oauth.json');
 const elog = require('electron-log/main');
 // O electron-log registra um canal IPC próprio ao ser importado; ele não passa pelo registro de páginas nem pela máscara.
 ipcMain.removeAllListeners('__ELECTRON_LOG__');
@@ -57,7 +58,7 @@ const CANAIS_LOG = ['app', 'git', 'execucao', 'teams', 'todos'];
 const COMANDOS = {
   status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder']),
   log: new Set(['logReady', 'logChannel']),
-  prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder']), // chooseFolder: o botão "Escolher…" da seção de pasta
+  prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
   editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
 };
 
@@ -77,6 +78,11 @@ let host = null;
 let config = null;
 let hostPronto = null;
 let ui = null;
+let secrets = null;
+let githubAuth = null;
+let loginGithub = null; // { userCode, verificationUri, expiresAt, ctrl }: login por device flow em andamento (só no principal)
+let erroConta = null;
+let focarConta = false; // a próxima mensagem `account` pede à página que role até a seção
 const views = { sidebar: null, panel: null, status: null };
 const secundarias = { log: null, prefs: null }; // { win, view, canal? }: uma janela de cada
 const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode falar pelo IPC (Ruling P11)
@@ -187,6 +193,21 @@ function mensagemPrefs() {
   return { type: 'prefs', schema: SETTINGS, values: config.settings(), problems: config.problems(), folder: host.folderNow() };
 }
 
+// Estado da conta para a página de Configurações: nunca leva o token (só o login e o que a tela precisa mostrar).
+function mensagemConta() {
+  const a = host.account();
+  const m = { type: 'account', configured: a.configured, persistent: a.persistent, login: a.login || null };
+  if (loginGithub) m.pending = { userCode: loginGithub.userCode, verificationUri: loginGithub.verificationUri, expiresAt: loginGithub.expiresAt };
+  if (erroConta) m.error = erroConta;
+  else if (!a.configured) m.error = messageOf('NOT_CONFIGURED');
+  if (focarConta) { m.focus = true; focarConta = false; }
+  return m;
+}
+
+function enviarConta() {
+  if (secundarias.prefs && pronta.prefs && host) enviarPara('prefs', mensagemConta());
+}
+
 // Linhas novas do log chegam ao vivo à janela de log, se ela está pronta e o canal combina.
 hub.subscribe((line) => {
   const s = secundarias.log;
@@ -233,14 +254,53 @@ function abrirLog(canal) {
   criarShell('log', { width: 900, height: 600, title: `${TITULO}: log` }).canal = c;
 }
 
-function abrirPrefs() {
+function abrirPrefs(secao) {
+  focarConta = secao === 'conta';
   const atual = secundarias.prefs;
   if (atual && !atual.win.isDestroyed()) {
     mostrar(atual.win);
-    if (pronta.prefs) enviarPara('prefs', mensagemPrefs());
+    if (pronta.prefs) { enviarPara('prefs', mensagemPrefs()); enviarConta(); }
     return;
   }
   criarShell('prefs', { width: 640, height: 560, title: `${TITULO}: Configurações` });
+}
+
+// ---------- Conta do GitHub (device flow; o token fica só aqui no principal e no cofre) ----------
+async function entrarGithub() {
+  if (loginGithub || host.account().login) return;
+  erroConta = null;
+  const a = host.account();
+  if (!a.configured) { enviarConta(); return; }
+  const ctrl = new AbortController();
+  try {
+    const s = await githubAuth.start();
+    loginGithub = { userCode: s.userCode, verificationUri: s.verificationUri, expiresAt: s.expiresAt, ctrl };
+    enviarConta();
+    const r = await s.poll(ctrl.signal);
+    secrets.set(r.token); // o token nunca é registrado nem enviado a página nenhuma
+    log('app', 'login do GitHub concluído');
+    await host.refreshAccount();
+  } catch (e) {
+    const code = e && e.code;
+    erroConta = code === 'CANCELED' ? null : (e && e.code ? e.message : 'Não foi possível concluir o login do GitHub.');
+    log('app', `login do GitHub não concluído: ${code || 'erro'}`);
+  } finally {
+    loginGithub = null;
+    enviarConta();
+  }
+}
+
+async function sairGithub() {
+  const pai = secundarias.prefs && !secundarias.prefs.win.isDestroyed() ? secundarias.prefs.win : null;
+  paiDialogo = pai;
+  let ok;
+  try { ok = await confirmarUi('Sair do GitHub neste computador? O app volta a usar só as credenciais Git da máquina.', 'Sair'); } finally { if (paiDialogo === pai) paiDialogo = null; }
+  if (!ok) return;
+  secrets.clear();
+  erroConta = null;
+  log('app', 'login do GitHub removido deste computador');
+  await host.refreshAccount();
+  enviarConta();
 }
 
 async function escolherPasta() {
@@ -414,6 +474,17 @@ async function tratarShell(kind, msg, info) {
     if (!secundarias.prefs) return;
     pronta.prefs = true;
     enviarPara('prefs', mensagemPrefs());
+    enviarConta();
+  } else if (cmd === 'githubLogin') {
+    if (secundarias.prefs) await entrarGithub();
+  } else if (cmd === 'githubCancel') {
+    if (loginGithub) loginGithub.ctrl.abort();
+  } else if (cmd === 'githubCopyCode') {
+    if (loginGithub) clipboard.writeText(loginGithub.userCode); // as permissões das páginas estão negadas (R7)
+  } else if (cmd === 'githubOpen') {
+    if (loginGithub) ui.openExternal(loginGithub.verificationUri);
+  } else if (cmd === 'githubLogout') {
+    if (secundarias.prefs && !loginGithub) await sairGithub();
   } else if (cmd === 'prefsSave') {
     if (typeof msg.key !== 'string') { log('app', 'prefsSave: chave inválida'); return; }
     const erro = config.setSetting(msg.key, msg.value);
@@ -569,6 +640,7 @@ function montarMenu() {
   const modelo = [];
   const itens = (acelPrefs) => [
     { id: 'prefs', label: 'Configurações…', accelerator: acelPrefs, click: () => abrirPrefs() },
+    { id: 'github', label: 'Entrar no GitHub…', click: () => abrirPrefs('conta') },
     { id: 'log', label: 'Mostrar log', click: () => abrirLog('app') },
     { id: 'folder', label: 'Escolher pasta de trabalho…', click: () => { escolherPasta().catch((e) => log('app', `erro ao escolher a pasta: ${e.message}`)); } },
   ];
@@ -651,13 +723,36 @@ app.on('before-quit', (e) => {
 });
 
 const execP = (file, args, opts) => new Promise((resolve, reject) => {
-  execFile(file, args, { timeout: opts && opts.timeout, encoding: 'utf8' }, (err, stdout) => (err ? reject(err) : resolve({ stdout })));
+  execFile(file, args, { timeout: opts && opts.timeout, encoding: 'utf8', ...(opts && opts.stdio ? { stdio: opts.stdio } : {}) }, (err, stdout) => (err ? reject(err) : resolve({ stdout })));
 });
 
 /** Ruling Q9: no macOS, o PATH do shell de login entra na frente do atual. */
 async function aplicarPath() {
   const login = await loginShellPath({ platform: process.platform, env: process.env, exec: execP });
   if (login) process.env.PATH = mergePath(login, process.env.PATH, ':');
+}
+
+// Ruling Q4: cofre sobre o safeStorage; no e2e (só fora do pacote), uma transformação reversível no mesmo arquivo.
+function criarCofre() {
+  const file = path.join(dados, 'github.bin');
+  const falso = !app.isPackaged && process.env.AIDLC_E2E_SECRETS === 'arquivo-falso';
+  const xor = (b) => Buffer.from(b.map((x) => x ^ 0x5a));
+  const cofre = falso
+    ? { isEncryptionAvailable: () => true, encryptString: (t) => xor(Buffer.from(String(t), 'utf8')), decryptString: (b) => xor(b).toString('utf8') }
+    : safeStorage;
+  return createSecretStore({ safeStorage: cofre, file });
+}
+
+// Ruling R5: net.fetch (proxy e certificados do sistema), 15 s por requisição; `web` e `api` só mudam no e2e.
+function criarGithub() {
+  const fetch = (url, opts = {}) => {
+    const limite = AbortSignal.timeout(15_000);
+    return net.fetch(url, { ...opts, signal: opts.signal ? AbortSignal.any([opts.signal, limite]) : limite });
+  };
+  const teste = !app.isPackaged;
+  const base = teste && process.env.AIDLC_E2E_GITHUB ? process.env.AIDLC_E2E_GITHUB.replace(/\/+$/, '') : null;
+  const clientId = (teste && process.env.AIDLC_E2E_GITHUB_CLIENT_ID !== undefined ? process.env.AIDLC_E2E_GITHUB_CLIENT_ID : oauth.clientId) || '';
+  return { fetch, github: createGithubAuth({ fetch, clientId, ...(base ? { web: base, api: base } : {}) }) };
 }
 
 app.whenReady().then(() => {
@@ -679,17 +774,18 @@ app.whenReady().then(() => {
     showConflict: mostrarConflito,
     closeDocument: fecharDocumento,
     openLog: abrirLog,
-    // Portas provisórias: as reais (aviso com ação, janelas) chegam nas Tasks 5 a 7.
     openExternal: (url) => { const u = safeGithubUrl(url); if (u) shell.openExternal(u); },
+    // Portas provisórias: as reais (aviso com ação, janelas) chegam nas Tasks 6 e 7.
     openSalvaged: (items, reason) => log('app', `[não publicado] ${items.length} item(ns): ${reason}`),
     showRepoFlow: () => send('panel', { type: 'repoFlow' }),
     showChanges: (c) => log('app', `[mudanças de código] ${c && c.title}`),
-    accountChanged: () => {},
+    accountChanged: () => enviarConta(),
   };
-  const secrets = createSecretStore({ safeStorage, file: path.join(dados, 'github.bin') });
-  const github = createGithubAuth({ fetch: globalThis.fetch, clientId: '' });
+  secrets = criarCofre();
+  const { github, fetch } = criarGithub();
+  githubAuth = github;
   host = createHost({
-    stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, fetch: globalThis.fetch,
+    stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, fetch,
     openExternal: ui.openExternal, reveal: (p) => shell.openPath(p), storageDir: dados, platform: process.platform,
   });
   hostPronto = (async () => {
