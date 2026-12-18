@@ -251,6 +251,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     if (msg.action === 'repo.connect') await guardLocalDemands();
     const r = await engine.handle(msg);
     if (!r.ok) send(kind, r.error);
+    if (r.ok && msg.action === 'settings.save') { await repoService.rebind(); emitState(); } // o repositório da squad pode ter mudado
     if (msg.action === 'repo.connect' || msg.action === 'repo.sync') emitState();
     if (msg.action === 'ready') send(kind, tour.status());
     return undefined;

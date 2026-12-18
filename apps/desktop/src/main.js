@@ -57,7 +57,7 @@ const ALTURA_STATUS = 24;
 const CANAIS_LOG = ['app', 'git', 'execucao', 'teams', 'todos'];
 // Ruling P11: cada tipo de página só manda os comandos desta tabela (msg.type === 'host', nunca `action`).
 const COMANDOS = {
-  status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder']),
+  status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder', 'sync', 'noticeAction']),
   log: new Set(['logReady', 'logChannel']),
   prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
   editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
@@ -93,6 +93,7 @@ let encerrando = false; // a pergunta de saída está em andamento
 let paiDialogo = null; // janela que serve de pai do ui.confirm (a do editor que pergunta)
 // sidebar/panel: a tela já mandou o primeiro `ready`; status/log/prefs: já mandaram o `*Ready`
 const pronta = { sidebar: false, panel: false, status: false, log: false, prefs: false };
+let acaoAviso = null; // { label, url, timer }: ação do último aviso (R4); a URL nunca vai para a página
 let transitorio = null; // texto temporário da barra de status (ui.status)
 let timerStatus = null;
 let statusAgendado = false;
@@ -173,6 +174,46 @@ function agendarStatus() {
   if (statusAgendado) return;
   statusAgendado = true;
   setImmediate(() => { statusAgendado = false; atualizarStatus(); });
+}
+
+const DURACAO_ACAO_MS = 15_000;
+
+// R4: o botão da barra mostra só o rótulo; a URL fica aqui e vale 15 s.
+function mostrarAcao(action) {
+  if (acaoAviso) clearTimeout(acaoAviso.timer);
+  acaoAviso = null;
+  const url = action && typeof action.label === 'string' && action.label ? safeGithubUrl(action.url) : null;
+  if (url) {
+    const timer = setTimeout(() => { acaoAviso = null; enviarPara('status', { type: 'statusAction', label: null }); }, DURACAO_ACAO_MS);
+    timer.unref();
+    acaoAviso = { label: action.label, url, timer };
+  }
+  enviarPara('status', { type: 'statusAction', label: acaoAviso ? acaoAviso.label : null });
+}
+
+function usarAcaoAviso() {
+  const a = acaoAviso;
+  if (!a) return;
+  clearTimeout(a.timer);
+  acaoAviso = null;
+  enviarPara('status', { type: 'statusAction', label: null });
+  const u = safeGithubUrl(a.url);
+  if (u) shell.openExternal(u);
+}
+
+// Itens não publicados: cada um abre numa janela só leitura própria (docId novo por item).
+let seqSalvo = 0;
+function abrirSalvos(items, reason) {
+  for (const it of items || []) {
+    if (!it || typeof it.content !== 'string') continue;
+    abrirDocumento({
+      docId: `salvo|${Date.now()}-${++seqSalvo}`,
+      title: `${String(it.name || 'item')} (não publicado: ${reason})`,
+      language: it.language || 'markdown',
+      content: it.content,
+      readOnly: true,
+    });
+  }
 }
 
 function statusTemporario(text, ms) {
@@ -464,7 +505,10 @@ async function tratarShell(kind, msg, info) {
     pronta.status = true;
     arranjar();
     enviarPara('status', transitorio || mensagemStatus());
-  } else if (cmd === 'openLog') abrirLog('app');
+    if (acaoAviso) enviarPara('status', { type: 'statusAction', label: acaoAviso.label });
+  } else if (cmd === 'sync') await host.handle('panel', { type: 'ui', command: 'syncNow' });
+  else if (cmd === 'noticeAction') usarAcaoAviso();
+  else if (cmd === 'openLog') abrirLog('app');
   else if (cmd === 'openPrefs') abrirPrefs();
   else if (cmd === 'chooseFolder') await escolherPasta();
   else if (cmd === 'logReady') {
@@ -770,9 +814,10 @@ app.whenReady().then(() => {
   config = createConfig(configStore, { onError: (e) => log('app', `não foi possível gravar config.json: ${e.message}`) });
   // Portas `ui` reais.
   ui = {
-    notify: (level, text) => {
+    notify: (level, text, action) => {
       log('app', `[aviso ${level}] ${text}`);
       send('panel', { type: 'notice', level, text });
+      if (action) mostrarAcao(action);
     },
     confirm: (message, button) => confirmarUi(message, button),
     status: statusTemporario,
@@ -781,12 +826,14 @@ app.whenReady().then(() => {
     closeDocument: fecharDocumento,
     openLog: abrirLog,
     openExternal: (url) => { const u = safeGithubUrl(url); if (u) shell.openExternal(u); },
-    // Portas provisórias: as reais (aviso com ação, janelas) chegam nas Tasks 6 e 7.
-    openSalvaged: (items, reason) => log('app', `[não publicado] ${items.length} item(ns): ${reason}`),
+    openSalvaged: abrirSalvos,
     showRepoFlow: () => send('panel', { type: 'repoFlow' }),
+    // Provisória: a janela de mudanças de código chega na Task 7.
     showChanges: (c) => log('app', `[mudanças de código] ${c && c.title}`),
     accountChanged: () => enviarConta(),
   };
+  // Só no e2e e fora do pacote: deixa o teste chamar as portas `ui` (por exemplo, um aviso com ação) sem montar uma entrega inteira.
+  if (!app.isPackaged && process.env.AIDLC_E2E_UI === '1') globalThis.__aidlcUi = ui;
   secrets = criarCofre();
   const { github, fetch } = criarGithub();
   githubAuth = github;
@@ -796,7 +843,8 @@ app.whenReady().then(() => {
   });
   hostPronto = (async () => {
     await aplicarPath();
-    const g = await checkGit({ platform: process.platform, env: process.env, exec: execP });
+    const gitBin = !app.isPackaged && process.env.AIDLC_E2E_GIT_BIN ? process.env.AIDLC_E2E_GIT_BIN : undefined; // só fora do pacote
+    const g = await checkGit({ platform: process.platform, env: process.env, exec: execP, gitBin });
     return host.init({ gitOk: g.ok, gitMessage: g.ok ? null : g.message });
   })();
   hostPronto.catch((e) => {

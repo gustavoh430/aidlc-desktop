@@ -7,6 +7,8 @@ button.btn:hover { border-color: var(--fg-muted); }
 
 body.status { display: flex; align-items: center; height: 24px; overflow: hidden; background: var(--surface); border-top: 1px solid var(--border); padding: 0 var(--s8); font-size: 11px; white-space: nowrap; }
 .status-texto { color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
+.status-texto { cursor: pointer; }
+.status-acao { margin-left: var(--s12); color: var(--info); }
 .status-pasta { color: var(--warning); margin-left: var(--s12); display: inline-flex; align-items: center; height: 100%; }
 .status-pasta button.link { color: var(--info); }
 .status-acoes { margin-left: auto; display: inline-flex; height: 100%; }

@@ -173,6 +173,25 @@ test('status.js: pede statusReady, mostra o texto e o tooltip, e os botões mand
   }
 });
 
+test('status.js: clicar no texto manda sync; o botão de ação aparece só com rótulo e manda noticeAction (R4)', () => {
+  const d = dom();
+  vm.runInNewContext(ler('status.js'), { document: d.document, window: d.window, setTimeout, clearTimeout });
+  d.ids.status.listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'sync' });
+  d.enviar({ type: 'statusAction', label: 'Abrir PR' });
+  assert.equal(d.ids['btn-acao'].textContent, 'Abrir PR');
+  assert.equal(d.ids['btn-acao'].hidden, false);
+  d.ids['btn-acao'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'noticeAction' });
+  d.enviar({ type: 'statusAction', label: null });
+  assert.equal(d.ids['btn-acao'].hidden, true);
+  assert.equal(d.ids['btn-acao'].textContent, '');
+  // A mensagem de ação não mexe no texto da barra.
+  d.enviar({ type: 'status', text: 'AI-DLC: sincronizado 10:00', tooltip: '', kind: 'sincronizado', transient: false, folderMissing: false });
+  d.enviar({ type: 'statusAction', label: 'x' });
+  assert.equal(d.ids.status.textContent, 'AI-DLC: sincronizado 10:00');
+});
+
 test('log.js: pede logReady, mostra linhas, acrescenta ao vivo e troca de canal', () => {
   const d = dom();
   vm.runInNewContext(ler('log.js'), { document: d.document, window: d.window, Date, setTimeout });
