@@ -8,8 +8,32 @@ npm start -w @aidlc/desktop -- --smoke   # sai com 0 quando as duas telas recebe
 npm run e2e -w @aidlc/desktop            # teste de fumaça com Playwright (abre o Electron)
 ```
 
-- `AIDLC_USER_DATA=<pasta>` troca a pasta de dados (`state.json`, `prefs.json`, `window.json`).
+- `AIDLC_USER_DATA=<pasta>` troca a pasta de dados (`state.json`, `prefs.json`, `config.json`, `window.json`, `logs/main.log`).
 - **Terminal do VS Code:** ele herda `ELECTRON_RUN_AS_NODE=1`, que faz o Electron subir como Node puro (sem janela).
   `npm start` usa `scripts/electron.js`, que remove essa variável no macOS e no Windows. Se chamar o binário
   do Electron direto, remova antes: `env -u ELECTRON_RUN_AS_NODE npx electron .`
 - `npm test` (raiz) roda só testes de unidade, sem abrir o Electron.
+
+## Barra de status
+
+Faixa de 24 px embaixo da janela (uma terceira `WebContentsView`, `shell/status.html`). Mostra o texto do `statusOf` do motor
+("AI-DLC: só nesta máquina", "AI-DLC: sincronizado 14:05"...) e, no `title`, o tooltip, que inclui a pasta de trabalho.
+Atualiza a cada estado novo, ao sair do tour, ao mudar a pasta e quando a janela principal volta a ter foco. Botões: "Log",
+"Configurações" e "Pasta…". Se a pasta escolhida sumiu (apagada, disco externo desconectado), aparece "pasta não encontrada" com
+"Escolher outra"; nada quebra. Avisos (`ui.notify`) vão como `{ type: 'notice' }` para o painel (toast) e para o log `app`.
+
+## Log
+
+"Log" (barra de status, menu "Mostrar log") abre uma janela de 900x600 com seletor de canal (`app`, `git`, `execucao`, `teams`,
+`todos`), as últimas 2000 linhas e linhas novas ao vivo. Há uma janela só: abrir de novo foca e troca o canal. As linhas passam
+por `src/log-hub.js`, que mascara tokens (`gh*_`, `github_pat_`, `sk-ant-`, `Bearer`, cabeçalhos `Authorization`, `token <valor>`)
+e credenciais em URLs antes de guardar e de gravar em `<dados>/logs/main.log` (`electron-log`).
+
+## Configurações
+
+Menu "Configurações…" (`Cmd+,` no macOS, `Ctrl+,` no Windows; arquivo `config.json`). Cinco campos (geração com IA, modelo,
+aplicações em paralelo de 1 a 6, detalhe da execução, execução com acompanhamento); cada um salva ao mudar e mostra o erro ao
+lado. Valores inválidos num `config.json` editado à mão voltam ao padrão da chave e viram um aviso. As opções só passam a valer
+quando a execução das fases chegar ao app. A seção "Pasta de trabalho" (também "Escolher pasta de trabalho…" no menu) guarda a
+pasta por squad. Cada tipo de página só aceita os seus comandos (`status`, `log`, `prefs`); a barra lateral e o painel nunca
+aceitam `type: 'host'`.

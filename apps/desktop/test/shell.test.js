@@ -88,3 +88,127 @@ test('channel.js: sem canal nenhum, não define acquireVsCodeApi', () => {
 test('channel.js não usa innerHTML', () => {
   assert.ok(!ler('channel.js').includes('innerHTML'));
 });
+
+const NOVAS = { status: 'status', log: 'log', prefs: 'prefs' };
+
+for (const kind of Object.keys(NOVAS)) {
+  test(`página ${kind}: CSP exata, só scripts app:, sem inline e sem innerHTML`, () => {
+    const h = ler(`${kind}.html`);
+    assert.ok(h.includes(`<meta http-equiv="Content-Security-Policy" content="${CSP}">`));
+    assert.equal((h.match(/Content-Security-Policy/g) || []).length, 1);
+    assert.ok(h.includes('<html lang="pt-BR">'));
+    assert.ok(h.includes('<meta charset="UTF-8">'));
+    assert.ok(h.includes(`<body class="${kind}">`));
+    assert.ok(h.includes('<link rel="stylesheet" href="../media/styles.css">'));
+    assert.ok(h.includes('<link rel="stylesheet" href="shell.css">'));
+    const srcs = [...h.matchAll(/<script\b([^>]*)>/g)].map((m) => /src="([^"]+)"/.exec(m[1])[1]);
+    assert.deepEqual(srcs, [`${kind}.js`]);
+    assert.equal([...h.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].filter((m) => m[1].trim()).length, 0);
+    assert.ok(!/\son[a-z]+\s*=/i.test(h), 'sem atributos on*=');
+    assert.ok(!/\sstyle\s*=/i.test(h), 'sem atributo style (style-src app:)');
+    assert.ok(!/unsafe-/.test(h));
+    const js = ler(`${kind}.js`);
+    assert.ok(!js.includes('innerHTML'), 'sem innerHTML');
+    assert.ok(!/\.style\.cssText|setAttribute\(\s*['"]style/.test(js), 'sem estilo inline (style-src app:)');
+  });
+}
+
+test('shell.css existe e usa as variáveis de media/styles.css', () => {
+  const c = ler('shell.css');
+  assert.ok(c.includes('var(--bg)') && c.includes('var(--fg)'));
+  assert.ok(!c.includes('@import') && !/url\(\s*['"]?https?:/.test(c));
+});
+
+// Executa o script da página num DOM mínimo para conferir o contrato das mensagens.
+function dom() {
+  class El {
+    constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.listeners = {}; this.textContent = ''; this.hidden = false; this.value = ''; this.checked = false; this.className = ''; this.classList = { add: (c) => { this.className += ' ' + c; }, toggle: () => {} }; this.dataset = {}; this.style = {}; }
+    append(...n) { n.forEach((x) => this.children.push(x)); }
+    appendChild(n) { this.children.push(n); return n; }
+    replaceChildren(...n) { this.children = [...n]; }
+    removeChild(c) { this.children = this.children.filter((x) => x !== c); return c; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    removeAttribute(k) { delete this.attrs[k]; }
+    addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+    get firstChild() { return this.children[0] || null; }
+    get lastElementChild() { return this.children[this.children.length - 1] || null; }
+    get childElementCount() { return this.children.length; }
+    get scrollHeight() { return 100; }
+    get clientHeight() { return 50; }
+    get scrollTop() { return 0; }
+    set scrollTop(v) {}
+    set title(v) { this.attrs.title = v; }
+    get title() { return this.attrs.title; }
+    text() { return this.textContent + this.children.map((c) => (c.text ? c.text() : String(c))).join(''); }
+    find(fn, acc = []) { if (fn(this)) acc.push(this); this.children.forEach((c) => c.find && c.find(fn, acc)); return acc; }
+  }
+  const ids = {};
+  const document = {
+    createElement: (t) => new El(t),
+    createTextNode: (t) => ({ text: () => t }),
+    getElementById: (id) => (ids[id] = ids[id] || new El('div')),
+    addEventListener() {},
+    body: new El('body'),
+  };
+  const posts = [];
+  let receber;
+  const window = { aidlc: { post: (m) => posts.push(JSON.parse(JSON.stringify(m))), onMessage: (f) => { receber = f; } }, addEventListener() {} };
+  return { document, window, posts, ids, enviar: (m) => receber(m) };
+}
+
+test('status.js: pede statusReady, mostra o texto e o tooltip, e os botões mandam comandos', () => {
+  const d = dom();
+  vm.runInNewContext(ler('status.js'), { document: d.document, window: d.window, setTimeout, clearTimeout });
+  assert.deepEqual(d.posts, [{ type: 'host', command: 'statusReady' }]);
+  d.enviar({ type: 'status', text: 'AI-DLC: só nesta máquina', tooltip: 'dica', kind: 'local', transient: false, folderMissing: false });
+  assert.equal(d.ids.status.textContent, 'AI-DLC: só nesta máquina');
+  assert.equal(d.ids.status.attrs.title, 'dica');
+  assert.equal(d.ids.pasta.hidden, true);
+  d.enviar({ type: 'status', text: 'x', tooltip: '', kind: 'local', transient: false, folderMissing: true });
+  assert.equal(d.ids.pasta.hidden, false);
+  assert.match(d.ids.pasta.text(), /pasta não encontrada/);
+  for (const [id, command] of [['btn-log', 'openLog'], ['btn-prefs', 'openPrefs'], ['btn-pasta', 'chooseFolder'], ['btn-outra', 'chooseFolder']]) {
+    d.ids[id].listeners.click[0]();
+    assert.deepEqual(d.posts.at(-1), { type: 'host', command });
+  }
+});
+
+test('log.js: pede logReady, mostra linhas, acrescenta ao vivo e troca de canal', () => {
+  const d = dom();
+  vm.runInNewContext(ler('log.js'), { document: d.document, window: d.window, Date, setTimeout });
+  assert.deepEqual(d.posts, [{ type: 'host', command: 'logReady' }]);
+  d.enviar({ type: 'log', channel: 'git', lines: [{ at: '2026-12-18T10:00:00.000Z', channel: 'git', text: 'um' }] });
+  assert.equal(d.ids.canal.value, 'git');
+  assert.match(d.ids.linhas.text(), /um/);
+  d.enviar({ type: 'log.line', line: { at: '2026-12-18T10:00:01.000Z', channel: 'git', text: 'dois' } });
+  assert.match(d.ids.linhas.text(), /dois/);
+  d.ids.canal.value = 'teams';
+  d.ids.canal.listeners.change[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'logChannel', channel: 'teams' });
+});
+
+test('prefs.js: monta 5 campos, mostra problemas e salva ao mudar', () => {
+  const d = dom();
+  vm.runInNewContext(ler('prefs.js'), { document: d.document, window: d.window });
+  assert.deepEqual(d.posts, [{ type: 'host', command: 'prefsReady' }]);
+  const schema = {
+    copilotGeneration: { type: 'boolean', default: true, label: 'Geração com IA', description: 'a' },
+    model: { type: 'string', default: 'auto', min: 1, max: 60, label: 'Modelo', description: 'b' },
+    parallelApps: { type: 'integer', default: 3, min: 1, max: 6, label: 'Aplicações em paralelo', description: 'c' },
+    chatDetail: { type: 'enum', default: 'resumo', values: ['resumo', 'completo'], label: 'Detalhe da execução', description: 'd' },
+    runInChat: { type: 'boolean', default: true, label: 'Executar com acompanhamento', description: 'e' },
+  };
+  const values = { copilotGeneration: true, model: 'auto', parallelApps: 3, chatDetail: 'resumo', runInChat: true };
+  d.enviar({ type: 'prefs', schema, values, problems: ['Aplicações em paralelo: valor inválido, usando o padrão (3).'], folder: { path: '/x/y', exists: true } });
+  const campos = d.ids.campos.find((e) => e.dataset && e.dataset.key);
+  assert.equal(campos.length, 5);
+  assert.match(d.ids.problemas.text(), /valor inválido/);
+  assert.match(d.ids.pasta.text(), /\/x\/y/);
+  assert.match(d.ids.aviso.text(), /passam a valer quando a execução das fases chegar ao app/);
+  const num = campos.find((e) => e.dataset.key === 'parallelApps');
+  num.value = '4';
+  num.listeners.change[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'prefsSave', key: 'parallelApps', value: 4 });
+  d.enviar({ type: 'prefs.saved', key: 'parallelApps', error: 'Erro tal' });
+  assert.match(d.ids.campos.text(), /Erro tal/);
+});

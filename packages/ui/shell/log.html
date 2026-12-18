@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src app:; style-src app:; img-src app: data:; font-src app:">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="../media/styles.css">
+<link rel="stylesheet" href="shell.css">
+<title>Log do AI-DLC Workbench</title>
+</head>
+<body class="log">
+<header class="barra">
+  <label for="canal">Canal</label>
+  <select id="canal">
+    <option value="app">Aplicativo</option>
+    <option value="git">Git</option>
+    <option value="execucao">Execução</option>
+    <option value="teams">Teams</option>
+    <option value="todos">Todos</option>
+  </select>
+</header>
+<pre id="linhas" class="linhas" tabindex="0"></pre>
+<script src="log.js"></script>
+</body>
+</html>

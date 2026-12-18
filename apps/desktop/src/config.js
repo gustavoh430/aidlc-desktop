@@ -12,7 +12,7 @@ function squadKey(workspace) {
 
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-function createConfig(store) {
+function createConfig(store, { onError } = {}) {
   let lido;
   let ilegivel = false;
   try {
@@ -27,7 +27,13 @@ function createConfig(store) {
   const problems = normal.problems;
   if (ilegivel) problems.unshift('config.json ilegível — usando os padrões (cópia guardada como config.json.corrompido).');
 
-  const gravar = () => store.write({ settings: brutas, folders });
+  // store.write é assíncrono: uma falha de gravação não pode virar rejeição sem dono.
+  const gravar = () => {
+    const falha = (e) => { if (onError) onError(e); };
+    try {
+      Promise.resolve(store.write({ settings: brutas, folders })).catch(falha);
+    } catch (e) { falha(e); }
+  };
 
   function setSetting(key, value) {
     const erro = validateSetting(key, value);

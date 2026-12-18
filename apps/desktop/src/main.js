@@ -1,5 +1,6 @@
 'use strict';
-// Cola com o Electron: janela com duas WebContentsView, protocolo app://, IPC validado, segurança e instância única.
+// Cola com o Electron: janela com três WebContentsView (barra lateral, painel, barra de status), janelas de log e de Configurações,
+// protocolo app://, IPC validado por registro de páginas, segurança e instância única.
 // A lógica (motor, tours, roteamento) fica em host.js, que não conhece o Electron.
 const path = require('node:path');
 const fs = require('node:fs');
@@ -26,6 +27,9 @@ const { resolveAppUrl, contentType } = require('./app-protocol');
 const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
 const { createConfig } = require('./config');
+const { createLogHub } = require('./log-hub');
+const { SETTINGS } = require('@aidlc/engine/src/host');
+const elog = require('electron-log/main');
 
 const UI_ROOT = path.dirname(require.resolve('@aidlc/ui/package.json'));
 const TITULO = 'AI-DLC Workbench';
@@ -37,6 +41,14 @@ const SMOKE_LIMITE_MS = (() => {
   return Number.isInteger(n) && n > 0 ? n : 30_000;
 })();
 const KINDS = ['sidebar', 'panel'];
+const ALTURA_STATUS = 24;
+const CANAIS_LOG = ['app', 'git', 'execucao', 'teams', 'todos'];
+// Ruling P11: cada tipo de página só manda os comandos desta tabela (msg.type === 'host', nunca `action`).
+const COMANDOS = {
+  status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder']),
+  log: new Set(['logReady', 'logChannel']),
+  prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder']), // chooseFolder: o botão "Escolher…" da seção de pasta
+};
 
 const dados = app.getPath('userData');
 const stateStore = createJsonStore(path.join(dados, 'state.json'));
@@ -44,13 +56,24 @@ const prefsStore = createJsonStore(path.join(dados, 'prefs.json'));
 const configStore = createJsonStore(path.join(dados, 'config.json'));
 const windowStore = createJsonStore(path.join(dados, 'window.json')); // só writeSync
 
-const log = (channel, text) => console.log('[aidlc]', `[${channel}]`, text);
+// Ruling P13: o arquivo de log fica na pasta de dados (o padrão do macOS, ~/Library/Logs, fugiria do isolamento do e2e).
+elog.transports.file.resolvePathFn = () => path.join(dados, 'logs', 'main.log');
+const hub = createLogHub({ write: (linha) => elog.info(linha) }); // o hub mascara segredos antes de gravar
+const log = hub.log;
 
 let win = null;
 let host = null;
+let config = null;
 let hostPronto = null;
-const views = { sidebar: null, panel: null };
-const pronta = { sidebar: false, panel: false }; // a tela já mandou o primeiro `ready`
+let ui = null;
+const views = { sidebar: null, panel: null, status: null };
+const secundarias = { log: null, prefs: null }; // { win, view, canal? }: uma janela de cada
+const paginas = new Map(); // webContents.id -> { kind }: quem pode falar pelo IPC (Ruling P11)
+// sidebar/panel: a tela já mandou o primeiro `ready`; status/log/prefs: já mandaram o `*Ready`
+const pronta = { sidebar: false, panel: false, status: false, log: false, prefs: false };
+let transitorio = null; // texto temporário da barra de status (ui.status)
+let timerStatus = null;
+let statusAgendado = false;
 const fila = { sidebar: [], panel: [] }; // mensagens guardadas até o `ready`
 const smoke = { sidebar: false, panel: false }; // recebeu o primeiro `state` depois do `ready`
 
@@ -69,6 +92,7 @@ function entregar(kind, msg) {
 }
 
 function send(kind, msg) {
+  if (msg && (msg.type === 'state' || msg.type === 'tour')) agendarStatus(); // onState e saída do tour
   for (const k of kind ? [kind] : KINDS) {
     if (pronta[k]) entregar(k, msg);
     else fila[k].push(msg);
@@ -81,18 +105,174 @@ function confirm(message, button = 'Restaurar') {
   return p.then((r) => r.response === 1);
 }
 
+// ui.confirm: o botão de ação vem primeiro e o padrão é "Cancelar".
+function confirmarUi(message, button = 'Confirmar') {
+  const opcoes = { type: 'warning', title: TITULO, message, buttons: [button, 'Cancelar'], defaultId: 1, cancelId: 1 };
+  const p = win && !win.isDestroyed() ? dialog.showMessageBox(win, opcoes) : dialog.showMessageBox(opcoes);
+  return p.then((r) => r.response === 0);
+}
+
+// ---------- Barra de status ----------
+function mensagemStatus() {
+  const s = host.statusNow();
+  const f = host.folderNow();
+  return { type: 'status', text: s.text, tooltip: s.tooltip, kind: s.kind, transient: false, folderMissing: !!(f && f.exists === false) };
+}
+
+function enviarPara(kind, msg) {
+  const v = kind === 'log' || kind === 'prefs' ? secundarias[kind] && secundarias[kind].view : views[kind];
+  if (v && !v.webContents.isDestroyed()) v.webContents.send('aidlc:message', msg);
+}
+
+function atualizarStatus() {
+  if (transitorio || !pronta.status || !host) return;
+  try {
+    enviarPara('status', mensagemStatus());
+  } catch (e) {
+    log('app', `não foi possível atualizar a barra de status: ${e.message}`);
+  }
+}
+
+function agendarStatus() {
+  if (statusAgendado) return;
+  statusAgendado = true;
+  setImmediate(() => { statusAgendado = false; atualizarStatus(); });
+}
+
+function statusTemporario(text, ms) {
+  clearTimeout(timerStatus);
+  const dur = Number.isFinite(ms) && ms > 0 ? Math.min(ms, 60_000) : 3000;
+  transitorio = { type: 'status', text: String(text), tooltip: '', kind: 'info', transient: true, folderMissing: false };
+  enviarPara('status', transitorio);
+  timerStatus = setTimeout(() => { transitorio = null; atualizarStatus(); }, dur);
+}
+
+// ---------- Janela de log e de Configurações ----------
+function mensagemLog() {
+  const s = secundarias.log;
+  const lines = hub.lines(s.canal === 'todos' ? undefined : s.canal).slice(-2000);
+  return { type: 'log', lines, channel: s.canal };
+}
+
+function mensagemPrefs() {
+  return { type: 'prefs', schema: SETTINGS, values: config.settings(), problems: config.problems(), folder: host.folderNow() };
+}
+
+function mostrar(w) {
+  if (w.isMinimized()) w.restore();
+  w.show();
+  w.focus();
+}
+
+function criarShell(kind, { width, height, title }) {
+  const w = new BaseWindow({ width, height, title, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView(kind);
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  w.on('closed', () => {
+    pronta[kind] = false;
+    secundarias[kind] = null;
+    if (!v.webContents.isDestroyed()) v.webContents.close();
+  });
+  secundarias[kind] = { win: w, view: v, canal: 'app' };
+  w.show();
+  return secundarias[kind];
+}
+
+function abrirLog(canal) {
+  const c = CANAIS_LOG.includes(canal) ? canal : 'app';
+  const atual = secundarias.log;
+  if (atual && !atual.win.isDestroyed()) {
+    atual.canal = c;
+    mostrar(atual.win);
+    if (pronta.log) enviarPara('log', mensagemLog());
+    return;
+  }
+  criarShell('log', { width: 900, height: 600, title: `${TITULO}: log` }).canal = c;
+}
+
+function abrirPrefs() {
+  const atual = secundarias.prefs;
+  if (atual && !atual.win.isDestroyed()) {
+    mostrar(atual.win);
+    if (pronta.prefs) enviarPara('prefs', mensagemPrefs());
+    return;
+  }
+  criarShell('prefs', { width: 640, height: 560, title: `${TITULO}: Configurações` });
+}
+
+async function escolherPasta() {
+  const chave = host.squadKeyNow();
+  if (!chave) { ui.notify('warn', 'Ainda não há uma squad configurada para escolher a pasta de trabalho.'); return; }
+  const opcoes = { title: 'Pasta de trabalho', properties: ['openDirectory', 'createDirectory'] };
+  const r = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, opcoes) : await dialog.showOpenDialog(opcoes);
+  if (r.canceled || !r.filePaths || !r.filePaths[0]) return;
+  const erro = config.setFolder(chave, r.filePaths[0]);
+  if (erro) { ui.notify('warn', erro); return; }
+  log('app', `pasta de trabalho: ${r.filePaths[0]}`);
+  atualizarStatus();
+  if (secundarias.prefs && pronta.prefs) enviarPara('prefs', mensagemPrefs());
+}
+
 // ---------- IPC: um canal da tela para o principal ----------
+const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
+
+async function tratarShell(kind, msg) {
+  const cmd = simples(msg) && typeof msg.command === 'string' ? msg.command : null;
+  if (!simples(msg) || msg.type !== 'host' || 'action' in msg || !cmd || !COMANDOS[kind].has(cmd)) {
+    log('app', `mensagem ignorada da página ${kind}: ${String(cmd).slice(0, 40)}`);
+    return;
+  }
+  await hostPronto;
+  if (cmd === 'statusReady') {
+    pronta.status = true;
+    enviarPara('status', transitorio || mensagemStatus());
+  } else if (cmd === 'openLog') abrirLog('app');
+  else if (cmd === 'openPrefs') abrirPrefs();
+  else if (cmd === 'chooseFolder') await escolherPasta();
+  else if (cmd === 'logReady') {
+    if (!secundarias.log) return;
+    pronta.log = true;
+    enviarPara('log', mensagemLog());
+  } else if (cmd === 'logChannel') {
+    if (!secundarias.log || !CANAIS_LOG.includes(msg.channel)) { log('app', 'logChannel: canal desconhecido'); return; }
+    secundarias.log.canal = msg.channel;
+    enviarPara('log', mensagemLog());
+  } else if (cmd === 'prefsReady') {
+    if (!secundarias.prefs) return;
+    pronta.prefs = true;
+    enviarPara('prefs', mensagemPrefs());
+  } else if (cmd === 'prefsSave') {
+    if (typeof msg.key !== 'string') { log('app', 'prefsSave: chave inválida'); return; }
+    const erro = config.setSetting(msg.key, msg.value);
+    if (!erro) log('app', `configuração salva: ${msg.key}`);
+    enviarPara('prefs', { type: 'prefs.saved', key: msg.key, error: erro });
+  }
+}
+// Registro de páginas: a página é identificada pelo webContents e a URL do quadro tem de ser exatamente a dela.
 function remetente(event) {
-  const kind = KINDS.find((k) => views[k] && views[k].webContents === event.sender);
+  const info = paginas.get(event.sender.id);
   const frame = event.senderFrame;
-  if (!kind || !frame || frame !== event.sender.mainFrame) return null;
-  if (typeof frame.url !== 'string' || !frame.url.startsWith('app://ui/shell/')) return null;
-  return kind;
+  if (!info || !frame || frame !== event.sender.mainFrame) return null;
+  if (frame.url !== `app://ui/shell/${info.kind}.html`) return null;
+  return info.kind;
 }
 
 ipcMain.on('aidlc:post', (event, msg) => {
   const kind = remetente(event);
   if (!kind) { log('app', 'mensagem recusada: remetente desconhecido'); return; }
+  if (!KINDS.includes(kind)) {
+    tratarShell(kind, msg).catch((e) => log('app', `erro ao tratar mensagem de ${kind}: ${e && e.message ? e.message : e}`));
+    return;
+  }
+  // Só a barra lateral e o painel chegam ao host.handle, e nunca com type 'host'.
+  if (msg && typeof msg === 'object' && msg.type === 'host') { log('app', `mensagem recusada: ${kind} não aceita type host`); return; }
   // Forma, ações (ACTIONS do motor) e comandos `ui` são validados em host.handle, que roda aqui no principal.
   if (msg && msg.action === 'ready' && !pronta[kind]) {
     pronta[kind] = true;
@@ -124,12 +304,15 @@ async function servir(request) {
 }
 
 // ---------- Segurança em todo webContents ----------
-app.on('web-contents-created', (_e, wc) => {
+// Endurecimento de todo webContents (navegação, window.open, <webview>). As permissões são negadas na sessão (whenReady).
+function endurecer(wc) {
   wc.on('will-navigate', (e) => e.preventDefault());
+  wc.on('will-frame-navigate', (e) => e.preventDefault());
   wc.on('will-redirect', (e) => e.preventDefault());
   wc.on('will-attach-webview', (e) => e.preventDefault());
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
-});
+}
+app.on('web-contents-created', (_e, wc) => endurecer(wc));
 
 // ---------- Janela ----------
 function salvarJanela() {
@@ -145,10 +328,14 @@ function arranjar() {
   if (!win || win.isDestroyed()) return;
   const [w, h] = win.getContentSize();
   const ls = Math.min(LARGURA_SIDEBAR, w);
-  views.sidebar.setBounds({ x: 0, y: 0, width: ls, height: h });
-  views.panel.setBounds({ x: ls, y: 0, width: Math.max(0, w - ls), height: h });
+  const hs = Math.min(ALTURA_STATUS, h);
+  const hc = Math.max(0, h - hs);
+  views.sidebar.setBounds({ x: 0, y: 0, width: ls, height: hc });
+  views.panel.setBounds({ x: ls, y: 0, width: Math.max(0, w - ls), height: hc });
+  views.status.setBounds({ x: 0, y: hc, width: w, height: hs });
 }
 
+// Cria a view de uma página (registrada em `paginas`); quem chama a coloca numa janela.
 function criarView(kind) {
   const v = new WebContentsView({
     webPreferences: {
@@ -160,9 +347,17 @@ function criarView(kind) {
     },
   });
   v.setBackgroundColor(FUNDO);
+  const id = v.webContents.id;
+  paginas.set(id, { kind });
+  v.webContents.once('destroyed', () => paginas.delete(id));
+  v.webContents.loadURL(`app://ui/shell/${kind}.html`).catch((e) => log('app', `falha ao carregar ${kind}: ${e.message}`));
+  return v;
+}
+
+function criarViewPrincipal(kind) {
+  const v = criarView(kind);
   win.contentView.addChildView(v);
   views[kind] = v;
-  v.webContents.loadURL(`app://ui/shell/${kind}.html`).catch((e) => log('app', `falha ao carregar ${kind}: ${e.message}`));
 }
 
 function criarJanela() {
@@ -177,17 +372,20 @@ function criarJanela() {
     title: TITULO,
     backgroundColor: FUNDO,
   });
-  KINDS.forEach(criarView);
+  [...KINDS, 'status'].forEach(criarViewPrincipal);
   arranjar();
   win.on('resize', arranjar);
   win.on('close', salvarJanela);
+  win.on('focus', agendarStatus); // a pasta de trabalho pode ter sumido (Foco 5)
   win.on('closed', () => {
-    for (const k of KINDS) {
+    for (const k of [...KINDS, 'status']) {
       const v = views[k];
       if (v && !v.webContents.isDestroyed()) v.webContents.close();
       views[k] = null;
     }
+    pronta.status = false;
     win = null;
+    app.quit(); // fechar a janela principal encerra o app (Ruling P10)
   });
 }
 
@@ -195,7 +393,32 @@ function criarJanela() {
 function montarMenu() {
   const mac = process.platform === 'darwin';
   const modelo = [];
-  if (mac) modelo.push({ role: 'appMenu' });
+  const itens = (acelPrefs) => [
+    { id: 'prefs', label: 'Configurações…', accelerator: acelPrefs, click: () => abrirPrefs() },
+    { id: 'log', label: 'Mostrar log', click: () => abrirLog('app') },
+    { id: 'folder', label: 'Escolher pasta de trabalho…', click: () => { escolherPasta().catch((e) => log('app', `erro ao escolher a pasta: ${e.message}`)); } },
+  ];
+  if (mac) {
+    // `{ role: 'appMenu' }` não aceita itens extras: o submenu é montado à mão.
+    modelo.push({
+      label: TITULO,
+      submenu: [
+        { role: 'about', label: `Sobre o ${TITULO}` },
+        { type: 'separator' },
+        ...itens('Cmd+,'),
+        { type: 'separator' },
+        { role: 'services', label: 'Serviços' },
+        { type: 'separator' },
+        { role: 'hide', label: `Ocultar o ${TITULO}` },
+        { role: 'hideOthers', label: 'Ocultar outros' },
+        { role: 'unhide', label: 'Mostrar tudo' },
+        { type: 'separator' },
+        { role: 'quit', label: `Sair do ${TITULO}` },
+      ],
+    });
+  } else {
+    modelo.push({ label: 'Arquivo', submenu: [...itens('Ctrl+,'), { type: 'separator' }, { role: 'quit', label: 'Sair' }] });
+  }
   modelo.push({ role: 'editMenu' });
   if (!app.isPackaged) {
     modelo.push({
@@ -242,7 +465,7 @@ app.on('before-quit', (e) => {
   } catch (err) {
     log('app', `erro ao encerrar o motor: ${err.message}`);
   }
-  Promise.allSettled([stateStore.flush(), prefsStore.flush()]).then(() => app.exit(0));
+  Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush()]).then(() => app.exit(0));
 });
 
 app.whenReady().then(() => {
@@ -251,17 +474,21 @@ app.whenReady().then(() => {
   ses.setPermissionCheckHandler(() => false);
   protocol.handle('app', servir);
 
-  // Portas provisórias: a Task 4 troca por janelas, barra de status e editor reais.
-  const ui = {
-    notify: (level, text) => log('app', `[aviso ${level}] ${text}`),
-    confirm: (message, button) => confirm(message, button),
-    status: (text) => log('app', `[status] ${text}`),
+  config = createConfig(configStore, { onError: (e) => log('app', `não foi possível gravar config.json: ${e.message}`) });
+  // Portas `ui` reais. openDocument, showConflict e closeDocument ficam inertes até o editor (Tasks 5 e 6).
+  ui = {
+    notify: (level, text) => {
+      log('app', `[aviso ${level}] ${text}`);
+      send('panel', { type: 'notice', level, text });
+    },
+    confirm: (message, button) => confirmarUi(message, button),
+    status: statusTemporario,
     openDocument: () => {},
     showConflict: () => {},
     closeDocument: () => {},
-    openLog: () => {},
+    openLog: abrirLog,
   };
-  host = createHost({ stateStore, prefsStore, send, confirm, log, ui, config: createConfig(configStore) });
+  host = createHost({ stateStore, prefsStore, send, confirm, log, ui, config });
   hostPronto = host.init();
   hostPronto.catch((e) => {
     dialog.showErrorBox(TITULO, `Não foi possível ler os dados do app: ${e && e.message ? e.message : e}. Nada foi alterado.`);

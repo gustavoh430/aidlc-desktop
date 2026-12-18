@@ -90,3 +90,12 @@ test('config.json ilegível por erro de leitura também vira problema', () => {
   assert.equal(config.problems().length, 1);
   assert.match(config.problems()[0], /ilegível/);
 });
+
+test('falha ao gravar vai para onError em vez de rejeição sem dono', async () => {
+  const erros = [];
+  const store = { read: () => undefined, write: () => Promise.reject(new Error('disco cheio')) };
+  const config = createConfig(store, { onError: (e) => erros.push(e.message) });
+  assert.equal(config.setSetting('parallelApps', 2), null);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(erros, ['disco cheio']);
+});

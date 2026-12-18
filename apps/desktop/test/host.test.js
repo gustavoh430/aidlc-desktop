@@ -267,3 +267,23 @@ test('host: statusNow é local sem repositório e onDocument roteia release', as
     assert.equal(await t.host.onDocument('dm-pix-200|ph-quality', 'release', { dirty: false }), true);
   } finally { await t.limpar(); }
 });
+
+test('host: squadKeyNow e folderNow seguem a pasta escolhida (Foco 5)', async () => {
+  const t = montar();
+  try {
+    assert.equal(t.host.squadKeyNow(), null);
+    assert.equal(t.host.folderNow(), null);
+    await t.host.init();
+    const chave = t.host.squadKeyNow();
+    assert.equal(typeof chave, 'string');
+    assert.equal(t.host.folderNow(), null);
+    const pasta = path.join(t.pasta, 'trabalho');
+    fs.mkdirSync(pasta);
+    assert.equal(t.config.setFolder(chave, pasta), null);
+    assert.deepEqual(t.host.folderNow(), { path: pasta, exists: true });
+    assert.match(t.host.statusNow().tooltip, /Pasta de trabalho: /);
+    fs.rmdirSync(pasta);
+    assert.equal(t.host.folderNow().exists, false);
+    assert.match(t.host.statusNow().tooltip, /não encontrada/);
+  } finally { await t.limpar(); }
+});

@@ -83,9 +83,12 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config }) 
     return undefined;
   }
 
+  const workspaceNow = () => (engine.state && engine.state.workspace) || null;
+  const squadKeyNow = () => { const ws = workspaceNow(); return ws ? squadKey(ws) : null; };
+  const folderNow = () => { const k = squadKeyNow(); return k ? config.folderFor(k) : null; };
+
   function statusNow() {
-    const ws = engine.state && engine.state.workspace;
-    return statusOf(engine, { demo: tour.demo, folder: ws ? config.folderFor(squadKey(ws)) : null });
+    return statusOf(engine, { demo: tour.demo, folder: folderNow() });
   }
 
   async function onDocument(docId, op, payload) {
@@ -140,7 +143,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config }) 
     engine.dispose();
   }
 
-  return { init, handle, dispose, statusNow, onDocument, get focusedDemand() { return focusedDemand; } };
+  return { init, handle, dispose, statusNow, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
 }
 
 module.exports = { createHost };
