@@ -514,3 +514,35 @@ test('sem Git: comandos do repositório e o rebind pós-salvar só avisam e nunc
     assert.deepEqual(chamadas, []);
   } finally { await t.limpar(); }
 });
+
+test('sem Git e com clone antigo no disco: nada é ligado, a ação local funciona e repo.* só avisa (Q9)', async () => {
+  const t = montar();
+  try {
+    await configurar(t, { gitOk: true });
+    const repo = t.stateStore.read().workspace.repo || 'org/squad';
+    const st = t.stateStore.read(); st.workspace.repo = repo; await t.stateStore.write(st);
+    const { managedParents } = require('@aidlc/engine/src/git/repo');
+    const [pai] = managedParents(repo, { storageDir: path.join(path.dirname(t.pasta), 'dados'), platform: process.platform });
+    fs.mkdirSync(path.join(pai, 'squad', '.git'), { recursive: true }); // clone gerenciado antigo
+    const { Repo } = require('@aidlc/engine/src/git/repo');
+    const abertos = [];
+    const orig = Repo.prototype.check;
+    Repo.prototype.check = async function () { abertos.push('check'); return orig.apply(this, arguments); };
+    try {
+      await t.host.init({ gitOk: false, gitMessage: 'Instale o Git e abra o app de novo.' });
+      await t.host.settled();
+      assert.equal(t.host.engine.repo, null);
+      assert.equal(t.host.engine.o.requireRepo, false);
+      t.ui.calls.length = 0;
+      const rev = t.host.engine.revision;
+      await t.host.handle('panel', { requestId: 'c1', action: 'demand.create', payload: { title: 'Pix por biometria', workflowId: 'wf-padrao' }, stateRevision: rev });
+      assert.ok(!t.enviadas.some((e) => e.msg.type === 'error'), JSON.stringify(t.enviadas.filter((e) => e.msg.type === 'error')));
+      for (const action of ['repo.check', 'repo.connect', 'repo.init', 'repo.sync']) {
+        t.ui.calls.length = 0;
+        await t.host.handle('panel', { requestId: action, action, payload: {}, stateRevision: t.host.engine.revision });
+        assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'notify'), [['notify', 'warn', 'Instale o Git e abra o app de novo.']], action);
+      }
+      assert.deepEqual(abertos, []);
+    } finally { Repo.prototype.check = orig; }
+  } finally { await t.limpar(); }
+});

@@ -8,7 +8,8 @@ function resolveGit({ platform = process.platform, env = process.env, fs = nodeF
   const sep = win ? ';' : ':';
   const name = win ? 'git.exe' : 'git';
   const raw = (win ? env.Path || env.PATH : env.PATH) || '';
-  for (const dir of raw.split(sep)) {
+  for (const entrada of raw.split(sep)) {
+    const dir = win ? entrada.trim().replace(/^"(.*)"$/, '$1') : entrada; // no Windows, o PATH pode trazer entradas entre aspas
     if (!dir) continue;
     const p = (win ? path.win32 : path.posix).join(dir, name);
     try { fs.accessSync(p, fs.constants.X_OK); return p; } catch (e) { /* próximo */ }

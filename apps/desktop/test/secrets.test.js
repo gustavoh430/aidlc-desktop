@@ -69,4 +69,5 @@ test('cofre: falha ao gravar não deixa temporário nem guarda erro com o token'
   const s = createSecretStore({ safeStorage: falso({ encryptString: () => { throw new Error(`boom ${TOKEN}`); } }), file });
   assert.throws(() => s.set(TOKEN), (e) => !e.message.includes(TOKEN));
   assert.deepEqual(fs.readdirSync(dir), []);
+  assert.equal(s.get(), null, 'gravação falha: o token não pode continuar valendo só em memória');
 });

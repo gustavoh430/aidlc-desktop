@@ -75,7 +75,10 @@ function createRepoService({ engine, act, ui, log, storageDir, platform, getToke
   /** Clona url em parent/<nome do repo>; recusado por credencial, tenta uma vez com o token (só GitHub https). */
   async function cloneWithFallback(url, parent, branch) {
     const name = (String(url).replace(/[\\/]+$/, '').split(/[\\/:]/).pop() || 'repo').replace(/\.git$/, '') || 'repo';
+    // O nome vem da URL (e, nos clones de app, de dado compartilhado): nunca pode sair de `parent` nem ser o próprio `parent`.
+    if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) return { ok: false, error: 'Endereço do repositório inválido.' };
     const dir = path.join(parent, name);
+    if (path.dirname(path.resolve(dir)) !== path.resolve(parent)) return { ok: false, error: 'Endereço do repositório inválido.' };
     const win = plat === 'win32';
     const attempt = async (env) => {
       fs.mkdirSync(parent, { recursive: true });

@@ -31,13 +31,14 @@ function createSecretStore({ safeStorage, file, fs = nodeFs }) {
 
   function set(token) {
     loaded = true;
-    cache = String(token);
-    if (!persistent) return;
+    const novo = String(token);
+    if (!persistent) { cache = novo; return; }
     const tmp = `${file}.${process.pid}.tmp`;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(tmp, safeStorage.encryptString(cache), { mode: 0o600 });
+      fs.writeFileSync(tmp, safeStorage.encryptString(novo), { mode: 0o600 });
       fs.renameSync(tmp, file);
+      cache = novo; // só depois de gravar: se falhar, a interface diz que o login falhou e o token não pode valer escondido
     } catch (e) {
       try { fs.rmSync(tmp, { force: true }); } catch (e2) { /* ok */ }
       throw new Error('Não foi possível guardar o login no cofre do sistema.');

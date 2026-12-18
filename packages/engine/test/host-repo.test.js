@@ -298,3 +298,20 @@ test('tokenEnv usa o próximo índice e preserva o longpaths do Windows', () => 
 });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+test('cloneWithFallback: nome "." ou ".." na URL é recusado sem tocar o disco nem apagar clones irmãos', async (t) => {
+  const git = fakeGit('https://github.com/acme/sq.git');
+  const { e, svc } = await setup('acme/sq', { git, getToken: async () => TOKEN });
+  t.after(() => e.dispose());
+  const pai = path.join(tmp, 'pai-traversal');
+  const irmao = path.join(pai, 'outro-clone');
+  fs.mkdirSync(path.join(irmao, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(irmao, 'commit-local.txt'), 'não publicado');
+  for (const url of ['https://github.com/org/..', 'https://github.com/org/.', 'org/..']) {
+    const antes = git.calls.length;
+    const r = await svc.cloneWithFallback(url, pai);
+    assert.equal(r.ok, false, url);
+    assert.equal(git.calls.length, antes, `${url}: git não deve ser chamado`);
+  }
+  assert.ok(fs.existsSync(path.join(irmao, 'commit-local.txt')), 'o clone irmão continua intacto');
+});

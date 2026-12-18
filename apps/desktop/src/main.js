@@ -32,7 +32,7 @@ const { SETTINGS, createGithubAuth, safeGithubUrl, messageOf } = require('@aidlc
 const { createSecretStore } = require('./secrets');
 const { loginShellPath, mergePath } = require('./shell-env');
 const { checkGit } = require('./git-check');
-const { execFile } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const oauth = require('./github-oauth.json');
 const { parseE2eGithubBase } = require('./e2e-github');
 const elog = require('electron-log/main');
@@ -821,7 +821,19 @@ app.on('before-quit', (e) => {
 });
 
 const execP = (file, args, opts) => new Promise((resolve, reject) => {
-  execFile(file, args, { timeout: opts && opts.timeout, encoding: 'utf8', ...(opts && opts.stdio ? { stdio: opts.stdio } : {}) }, (err, stdout) => (err ? reject(err) : resolve({ stdout })));
+  // spawn (e não execFile): stdin fechado e conclusão no 'exit', sem esperar um daemon que herdou a saída.
+  const filho = spawn(file, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+  let stdout = '';
+  let fim = false;
+  const encerrar = (fn, v) => { if (fim) return; fim = true; clearTimeout(t); fn(v); };
+  const t = setTimeout(() => { try { filho.kill('SIGKILL'); } catch (e) { /* já saiu */ } encerrar(reject, new Error('tempo esgotado')); }, (opts && opts.timeout) || 5000);
+  filho.stdout.setEncoding('utf8');
+  filho.stdout.on('data', (d) => { stdout += d; });
+  filho.on('error', (e) => encerrar(reject, e));
+  filho.on('exit', (code) => {
+    const pronto = () => encerrar(code === 0 ? resolve : reject, code === 0 ? { stdout } : new Error(`saiu com ${code}`));
+    if (filho.stdout.readableEnded) pronto(); else { filho.stdout.once('end', pronto); setTimeout(pronto, 300); } // dá um instante para esvaziar o cano
+  });
 });
 
 /** Ruling Q9: no macOS, o PATH do shell de login entra na frente do atual. */

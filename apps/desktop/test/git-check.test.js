@@ -19,6 +19,11 @@ test('resolveGit: primeiro executável do PATH, sem abrir processo', () => {
   assert.equal(resolveGit({ platform: 'win32', env: { Path: 'C:\\Git\\cmd;C:\\x' }, fs: fsCom(['C:\\Git\\cmd\\git.exe']) }), 'C:\\Git\\cmd\\git.exe');
 });
 
+test('resolveGit: no Windows, entradas do PATH entre aspas valem', () => {
+  const f = fsCom(['C:\\Program Files\\Git\\cmd\\git.exe']);
+  assert.equal(resolveGit({ platform: 'win32', env: { Path: '"C:\\Program Files\\Git\\cmd";C:\\x' }, fs: f }), 'C:\\Program Files\\Git\\cmd\\git.exe');
+});
+
 test('resolveGit: acha um executável de verdade numa pasta temporária', { skip: process.platform === 'win32' }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-gitbin-'));
   fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\n', { mode: 0o755 });

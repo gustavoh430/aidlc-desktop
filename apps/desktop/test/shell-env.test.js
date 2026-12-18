@@ -43,3 +43,10 @@ test('mergePath: o shell de login vem primeiro, sem repetir', () => {
   assert.equal(mergePath('', '/a:/b', ':'), '/a:/b');
   assert.equal(mergePath('/x::/y', '/y:/z', ':'), '/x:/y:/z');
 });
+
+test('loginShellPath: exec que nunca conclui (daemon do .zshrc segurando a saída) dá null dentro do limite', async () => {
+  const exec = () => new Promise(() => {});
+  const t0 = Date.now();
+  assert.equal(await loginShellPath({ platform: 'darwin', env: { SHELL: '/bin/zsh' }, exec, limiteMs: 50 }), null);
+  assert.ok(Date.now() - t0 < 1000);
+});

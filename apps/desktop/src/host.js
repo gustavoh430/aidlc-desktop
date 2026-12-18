@@ -105,7 +105,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     }
     // Configuração inválida: avisa uma vez e segue com o padrão da chave.
     for (const p of config.problems()) { log('app', `config.json: ${p}`); ui.notify('warn', p); }
-    repoService.bindFromState();
+    if (gitOk) repoService.bindFromState(); // sem Git, nenhum repositório é ligado: modo local, o git nunca é aberto (Q9)
     if (secrets) secrets.get(); // decifra agora: um cofre ilegível só é detectado na primeira leitura
     if (secrets && secrets.takeLost()) ui.notify('warn', 'Sessão do GitHub perdida neste computador. Entre de novo.');
     if (!gitOk) {
@@ -267,6 +267,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       }
       msg.stateRevision = engine.revision;
     }
+    if (msg.action.startsWith('repo.') && semGit()) return undefined; // Q9: repo.* abriria o git
     if (msg.action === 'repo.connect') await guardLocalDemands();
     const r = await engine.handle(msg);
     if (!r.ok) send(kind, r.error);
