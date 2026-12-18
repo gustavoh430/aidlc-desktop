@@ -11,12 +11,14 @@
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
-    "electron": "45.8.2"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
   },
   "scripts": {
     "start": "node scripts/electron.js .",
     "test": "node --test \"test/*.test.js\"",
     "e2e": "playwright test",
-    "icons": "node scripts/electron.js scripts/render-icon.js && node scripts/make-ico.js && node scripts/make-icns.js"
+    "icons": "node scripts/electron.js scripts/render-icon.js && node scripts/make-ico.js && node scripts/make-icns.js",
+    "dist": "electron-builder --publish never"
   }
 }

@@ -1,31 +1,64 @@
 # AI-DLC Workbench Desktop
 
-App desktop do AI-DLC Workbench. Este é o incremento 0 (fundação): um monorepo com o motor e as telas copiados literalmente da v2 0.14.4, testes verdes e CI para Windows e macOS. Nenhum código novo de produto. O desenho completo está no spec: [docs/superpowers/specs/2026-12-18-aidlc-desktop-design.md](docs/superpowers/specs/2026-12-18-aidlc-desktop-design.md). O plano deste incremento fica em [docs/superpowers/plans/](docs/superpowers/plans/).
+App desktop (Electron) do AI-DLC Workbench. Este é o incremento 1 (casca desktop): o app abre a barra lateral e o painel atuais com o motor no processo principal, guarda o estado em arquivo, tem o modo demonstração e os tours, e gera instaladores `.exe` (Windows x64) e `.dmg` (macOS universal) **sem assinatura**. O desenho completo está no spec: [docs/superpowers/specs/2026-12-18-aidlc-desktop-design.md](docs/superpowers/specs/2026-12-18-aidlc-desktop-design.md). Os planos ficam em [docs/superpowers/plans/](docs/superpowers/plans/).
 
 ## Estrutura
 
-- `packages/engine`: `@aidlc/engine`, o motor (`src/`) e seus 86 testes (`test/`). Veja o README do pacote para a origem da cópia.
-- `packages/ui`: `@aidlc/ui`, as telas (`media/`).
-- `apps/desktop`: `@aidlc/desktop`, o app. Por ora só declara `@aidlc/engine` e `@aidlc/ui` como dependências.
+- `packages/engine`: `@aidlc/engine`, o motor (`src/`) e seus testes (`test/`). Veja o README do pacote para a origem da cópia.
+- `packages/ui`: `@aidlc/ui`, as telas (`media/`) e as páginas do app com CSP e o adaptador de canal (`shell/`).
+- `apps/desktop`: `@aidlc/desktop`, o app Electron. Veja [apps/desktop/README.md](apps/desktop/README.md).
 
-## Como rodar
-
-Requer Node 24 (veja `.nvmrc`; o mínimo é Node 22).
+Requer Node 24 (veja `.nvmrc`, o mesmo major do Node embutido no Electron). Antes de tudo:
 
 ```bash
 npm ci
-npm test
 ```
+
+## Rodar o app
+
+```bash
+npm start -w @aidlc/desktop
+```
+
+## Testes
+
+```bash
+npm test                          # testes de unidade (motor e app), sem abrir o Electron
+npm run e2e -w @aidlc/desktop     # teste de fumaça com Playwright (abre o Electron)
+```
+
+## Gerar instaladores
+
+```bash
+npm run dist -w @aidlc/desktop
+```
+
+Os arquivos saem em `apps/desktop/release/`. O `.dmg` (`AI-DLC-Workbench-<versão>-universal.dmg`) só é gerado no macOS e o `.exe` (`AI-DLC-Workbench-<versão>-x64.exe`) só no Windows. O CI gera os dois e guarda cada um como artefato por 7 dias. Nada é publicado.
+
+## Instalar sem assinatura
+
+Os instaladores não têm certificado de desenvolvedor. No macOS, o app tem só assinatura ad-hoc (necessária para rodar no Apple Silicon); por isso o sistema avisa na primeira abertura.
+
+- **macOS 15 ou mais novo:** arraste o app para Aplicativos e tente abri-lo. Quando o aviso aparecer, vá em **Ajustes do Sistema › Privacidade e Segurança** e clique em **"Abrir Mesmo Assim"**. Alternativa para quem sabe o que faz:
+
+  ```bash
+  xattr -dr com.apple.quarantine "/Applications/AI-DLC Workbench.app"
+  ```
+
+- **Windows (SmartScreen):** na tela "O Windows protegeu o computador", clique em **"Mais informações"** e depois em **"Executar assim mesmo"**. O instalador deixa escolher a pasta e instala só para o usuário atual.
+
+## Problemas comuns
+
+- **O app abre como Node (erro com `require('electron')`, sem janela):** remova `ELECTRON_RUN_AS_NODE` do ambiente. O terminal do VS Code define essa variável. `npm start` já a remove; se chamar o binário direto, use `env -u ELECTRON_RUN_AS_NODE ...` (macOS) ou `Remove-Item Env:ELECTRON_RUN_AS_NODE` (PowerShell).
+
+## O que o app ainda não faz
+
+- Repositório real (clonar, abrir, publicar).
+- Git da squad.
+- Execução com IA e conversa.
+
+Isso vem nos incrementos 2 a 4. Os comandos correspondentes mostram um aviso na tela em vez de agir.
 
 ## Avisos
 
-- **O CI (Windows e macOS) só roda no GitHub, depois do push** para o repositório privado; até o primeiro push, o Windows não foi verificado.
-- **O Windows não foi verificado localmente.** Tudo foi testado apenas no macOS.
-- A versão do Node do CI (`.nvmrc`) deve acompanhar a do Node embutido no Electron. A conferência fica para o incremento 1.
-- Caminhos com espaço já são cobertos localmente. Caminhos com acento ficam para um teste do incremento 1.
-
-## Fica para o incremento 1
-
-- Electron e o app em `apps/desktop`.
-- Jobs `e2e` e `instaladores` no CI, com `needs: testes`.
-- Cache do npm (`cache: npm`) e atualização das ações do GitHub.
+- **O CI (Windows e macOS) só roda no GitHub, depois do push** para o repositório privado. Até lá, o Windows (app, e2e e instalador NSIS) não foi verificado; tudo foi testado apenas no macOS.
