@@ -61,6 +61,7 @@ const COMANDOS = {
   log: new Set(['logReady', 'logChannel']),
   prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
   editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
+  changes: new Set(['changesReady']), // a chave da janela vem do registro
 };
 
 const dados = app.getPath('userData');
@@ -88,6 +89,7 @@ const views = { sidebar: null, panel: null, status: null };
 const secundarias = { log: null, prefs: null }; // { win, view, canal? }: uma janela de cada
 const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode falar pelo IPC (Ruling P11)
 const editores = new Map(); // docId -> { win, view, doc, pronto, dirty, liberado, perguntando, publicando, conflito }: uma janela de editor por documento
+const mudancas = new Map(); // `demandId|phaseId` -> { win, view, payload, pronto }: uma janela de mudanças de código por fase
 let saindo = false; // a saída já foi decidida: nada mais a perguntar
 let encerrando = false; // a pergunta de saída está em andamento
 let paiDialogo = null; // janela que serve de pai do ui.confirm (a do editor que pergunta)
@@ -418,6 +420,46 @@ function abrirDocumento(doc) {
   w.show();
 }
 
+// ---------- Mudanças de código (só leitura) ----------
+function enviarMudancas(m) {
+  const wc = wcVivo(m.view);
+  if (wc) wc.send('aidlc:message', { type: 'changes', title: m.payload.title, files: m.payload.files });
+}
+
+function abrirMudancas(c) {
+  if (!c || typeof c.demandId !== 'string' || typeof c.phaseId !== 'string' || !Array.isArray(c.files)) return;
+  const chave = `${c.demandId}|${c.phaseId}`;
+  const payload = {
+    title: String(c.title || 'Mudanças de código'),
+    files: c.files.map((f) => ({ path: String(f.path || ''), label: String(f.label || f.path || ''), before: String(f.before || ''), after: String(f.after || ''), action: String(f.action || '') })),
+  };
+  const atual = mudancas.get(chave);
+  if (atual && !atual.win.isDestroyed()) {
+    atual.payload = payload;
+    atual.win.setTitle(payload.title);
+    if (atual.pronto) enviarMudancas(atual);
+    mostrar(atual.win);
+    return;
+  }
+  const w = new BaseWindow({ width: 1100, height: 760, title: payload.title, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView('changes', { chave });
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  const m = { win: w, view: v, payload, pronto: false };
+  mudancas.set(chave, m);
+  w.on('closed', () => {
+    if (mudancas.get(chave) === m) mudancas.delete(chave);
+    fecharView(v);
+  });
+  w.show();
+}
+
 // Pede ao motor para liberar a trava. Com alterações, o motor pergunta (ui.confirm) com a janela do editor como pai.
 // Devolve true se liberou (o motor já fechou o documento por ui.closeDocument) e false se a pessoa cancelou.
 async function liberarEditor(ed, dirtyExtra = false) {
@@ -478,6 +520,13 @@ async function tratarShell(kind, msg, info) {
     return;
   }
   await hostPronto;
+  if (cmd === 'changesReady') {
+    const m = info && info.chave ? mudancas.get(info.chave) : null;
+    if (!m || !wcVivo(m.view)) return;
+    m.pronto = true;
+    enviarMudancas(m);
+    return;
+  }
   if (cmd === 'docReady') {
     // O docId vem do registro, nunca da mensagem (Ruling P11).
     const ed = info && info.docId ? editores.get(info.docId) : null;
@@ -828,8 +877,7 @@ app.whenReady().then(() => {
     openExternal: (url) => { const u = safeGithubUrl(url); if (u) shell.openExternal(u); },
     openSalvaged: abrirSalvos,
     showRepoFlow: () => send('panel', { type: 'repoFlow' }),
-    // Provisória: a janela de mudanças de código chega na Task 7.
-    showChanges: (c) => log('app', `[mudanças de código] ${c && c.title}`),
+    showChanges: abrirMudancas,
     accountChanged: () => enviarConta(),
   };
   // Só no e2e e fora do pacote: deixa o teste chamar as portas `ui` (por exemplo, um aviso com ação) sem montar uma entrega inteira.

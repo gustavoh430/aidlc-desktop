@@ -330,6 +330,7 @@ test('changesOf: criar, alterar e remover trazem before e after certos', async (
   assert.deepEqual(seen.notify, []);
   await svc.showChanges(d.id, impl.id);
   assert.equal(seen.shown.length, 1);
+  assert.deepEqual([seen.shown[0].demandId, seen.shown[0].phaseId], [d.id, impl.id]);
 });
 
 test('changesOf: com a base da branch aplicada, o antes vem do git show; sem pasta, compara com vazio e avisa no título', async () => {

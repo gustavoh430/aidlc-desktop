@@ -260,7 +260,7 @@ function createDeliveryService({ engine, act, ui, log, storageDir, platform, get
 
   async function showChanges(demandId, phaseId) {
     const c = await changesOf(demandId, phaseId);
-    if (c) ui.showChanges(c);
+    if (c) ui.showChanges(Object.assign({ demandId, phaseId }, c)); // a janela é uma por demanda e fase
     return c;
   }
 

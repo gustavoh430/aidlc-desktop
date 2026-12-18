@@ -42,3 +42,11 @@ body.editor .barra { display: flex; align-items: center; gap: var(--s8); padding
 .editor-area[hidden] { display: none; }
 body.editor #aviso-trava { flex: 1; }
 body.editor .barra[hidden] { display: none; }
+
+body.changes { background: var(--bg); color: var(--fg); display: flex; height: 100vh; overflow: hidden; }
+.changes-lista { width: 300px; flex: none; overflow-y: auto; border-right: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; }
+.changes-lista button { text-align: left; background: none; border: 0; border-bottom: 1px solid var(--border); color: var(--fg); padding: var(--s8) var(--s12); cursor: pointer; font: inherit; display: flex; flex-direction: column; gap: 2px; }
+.changes-lista button[aria-current="true"] { background: var(--bg); box-shadow: inset 3px 0 0 currentColor; }
+.changes-lista .nome { word-break: break-all; }
+.changes-lista .acao { font-size: 12px; opacity: .7; }
+.changes-diff { flex: 1; min-width: 0; }

@@ -263,6 +263,28 @@ test('editor.js: configura o loader, pt-br, sem MonacoEnvironment, sem innerHTML
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/.test(j));
 });
 
+test('changes.html: mesma CSP do editor, scripts externos e sem código embutido', () => {
+  const h = ler('changes.html');
+  assert.ok(h.includes(`<meta http-equiv="Content-Security-Policy" content="${CSP_EDITOR}">`));
+  assert.equal((h.match(/Content-Security-Policy/g) || []).length, 1);
+  assert.ok(!/nonce/i.test(h));
+  assert.ok(h.includes('<html lang="pt-BR">'));
+  const srcs = [...h.matchAll(/<script\b([^>]*)>/g)].map((m) => /src="([^"]+)"/.exec(m[1])[1]);
+  assert.deepEqual(srcs, ['../monaco/vs/nls/lang/pt-br.js', '../monaco/vs/loader.js', 'changes.js']);
+  assert.equal([...h.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].filter((m) => m[1].trim()).length, 0);
+  assert.ok(!/\son[a-z]+\s*=/i.test(h));
+});
+
+test('changes.js: Monaco só leitura, pt-br, sem MonacoEnvironment, sem innerHTML, manda só changesReady', () => {
+  const j = ler('changes.js');
+  assert.ok(j.includes("paths: { vs: '../monaco/vs' }"));
+  assert.ok(j.includes("require(['vs/editor/editor.main']"));
+  assert.ok(j.includes('createDiffEditor') && j.includes('readOnly: true'));
+  assert.ok(!/MonacoEnvironment\s*=/.test(j));
+  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/.test(j));
+  assert.deepEqual([...j.matchAll(/command: '(\w+)'/g)].map((m) => m[1]), ['changesReady']);
+});
+
 test('prefs.js: seção "Conta do GitHub" mostra cada estado e manda só comandos', () => {
   const d = dom();
   vm.runInNewContext(ler('prefs.js'), { document: d.document, window: d.window });
