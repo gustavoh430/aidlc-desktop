@@ -32,6 +32,9 @@ const { SETTINGS } = require('@aidlc/engine/src/host');
 const elog = require('electron-log/main');
 
 const UI_ROOT = path.dirname(require.resolve('@aidlc/ui/package.json'));
+// Ruling P9: a pasta `min/vs` do monaco-editor (require.resolve de 'monaco-editor/package.json' falha: o `exports` não o expõe).
+const MONACO_ROOT = path.dirname(path.dirname(require.resolve('monaco-editor', { paths: [UI_ROOT] })));
+const RAIZES = { monaco: MONACO_ROOT };
 const TITULO = 'AI-DLC Workbench';
 const FUNDO = '#0F172A';
 const LARGURA_SIDEBAR = 360;
@@ -48,6 +51,7 @@ const COMANDOS = {
   status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder']),
   log: new Set(['logReady', 'logChannel']),
   prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder']), // chooseFolder: o botão "Escolher…" da seção de pasta
+  editor: new Set(['docReady']), // Task 6 acrescenta publish/release
 };
 
 const dados = app.getPath('userData');
@@ -68,7 +72,8 @@ let hostPronto = null;
 let ui = null;
 const views = { sidebar: null, panel: null, status: null };
 const secundarias = { log: null, prefs: null }; // { win, view, canal? }: uma janela de cada
-const paginas = new Map(); // webContents.id -> { kind }: quem pode falar pelo IPC (Ruling P11)
+const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode falar pelo IPC (Ruling P11)
+const editores = new Map(); // docId -> { win, view, doc, pronto }: uma janela de editor por documento
 // sidebar/panel: a tela já mandou o primeiro `ready`; status/log/prefs: já mandaram o `*Ready`
 const pronta = { sidebar: false, panel: false, status: false, log: false, prefs: false };
 let transitorio = null; // texto temporário da barra de status (ui.status)
@@ -78,10 +83,22 @@ const fila = { sidebar: [], panel: [] }; // mensagens guardadas até o `ready`
 const smoke = { sidebar: false, panel: false }; // recebeu o primeiro `state` depois do `ready`
 
 // ---------- Envio para as telas ----------
+// Depois que a view é desmontada, `view.webContents` pode ser undefined: todo acesso passa por aqui.
+function wcVivo(v) {
+  const wc = v && v.webContents;
+  return wc && !wc.isDestroyed() ? wc : null;
+}
+
+function fecharView(v) {
+  const wc = wcVivo(v);
+  if (wc) wc.close();
+}
+
 function entregar(kind, msg) {
   const v = views[kind];
-  if (!v || v.webContents.isDestroyed()) return;
-  v.webContents.send('aidlc:message', msg);
+  const wc = wcVivo(v);
+  if (!wc) return;
+  wc.send('aidlc:message', msg);
   if (SMOKE && msg && msg.type === 'state' && !smoke[kind]) {
     smoke[kind] = true;
     if (KINDS.every((k) => smoke[k])) {
@@ -121,7 +138,8 @@ function mensagemStatus() {
 
 function enviarPara(kind, msg) {
   const v = kind === 'log' || kind === 'prefs' ? secundarias[kind] && secundarias[kind].view : views[kind];
-  if (v && !v.webContents.isDestroyed()) v.webContents.send('aidlc:message', msg);
+  const wc = wcVivo(v);
+  if (wc) wc.send('aidlc:message', msg);
 }
 
 function atualizarStatus() {
@@ -185,7 +203,7 @@ function criarShell(kind, { width, height, title }) {
   w.on('closed', () => {
     pronta[kind] = false;
     secundarias[kind] = null;
-    if (!v.webContents.isDestroyed()) v.webContents.close();
+    fecharView(v);
   });
   secundarias[kind] = { win: w, view: v, canal: 'app' };
   w.show();
@@ -227,17 +245,65 @@ async function escolherPasta() {
   if (secundarias.prefs && pronta.prefs) enviarPara('prefs', mensagemPrefs());
 }
 
+// ---------- Editor de documentos (Task 5: só leitura) ----------
+function enviarDoc(ed) {
+  const d = ed.doc;
+  const msg = { type: 'doc', docId: d.docId, title: d.title, language: d.language || 'markdown', content: d.content, readOnly: true, lock: d.lock || null };
+  const wc = wcVivo(ed.view);
+  if (wc) wc.send('aidlc:message', msg);
+}
+
+function abrirDocumento(doc) {
+  if (!doc || typeof doc.docId !== 'string' || !doc.docId) return;
+  const atual = editores.get(doc.docId);
+  if (atual && !atual.win.isDestroyed()) {
+    atual.doc = doc;
+    if (atual.pronto) enviarDoc(atual);
+    mostrar(atual.win);
+    return;
+  }
+  const title = String(doc.title || 'Documento');
+  const w = new BaseWindow({ width: 1000, height: 720, title, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView('editor', { docId: doc.docId });
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  const ed = { win: w, view: v, doc, pronto: false };
+  editores.set(doc.docId, ed);
+  w.on('closed', () => {
+    if (editores.get(doc.docId) === ed) editores.delete(doc.docId);
+    fecharView(v);
+  });
+  w.show();
+}
+
+function fecharDocumento(docId) {
+  const ed = editores.get(docId);
+  if (ed && !ed.win.isDestroyed()) ed.win.close();
+}
+
 // ---------- IPC: um canal da tela para o principal ----------
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 
-async function tratarShell(kind, msg) {
+async function tratarShell(kind, msg, info) {
   const cmd = simples(msg) && typeof msg.command === 'string' ? msg.command : null;
   if (!simples(msg) || msg.type !== 'host' || 'action' in msg || !cmd || !(COMANDOS[kind] || new Set()).has(cmd)) {
     log('app', `mensagem ignorada da página ${kind}: ${String(cmd).slice(0, 40)}`);
     return;
   }
   await hostPronto;
-  if (cmd === 'statusReady') {
+  if (cmd === 'docReady') {
+    // O docId vem do registro, nunca da mensagem (Ruling P11).
+    const ed = info && info.docId ? editores.get(info.docId) : null;
+    if (!ed || !wcVivo(ed.view)) return;
+    ed.pronto = true;
+    enviarDoc(ed);
+  } else if (cmd === 'statusReady') {
     pronta.status = true;
     enviarPara('status', transitorio || mensagemStatus());
   } else if (cmd === 'openLog') abrirLog('app');
@@ -268,14 +334,15 @@ function remetente(event) {
   const frame = event.senderFrame;
   if (!info || !frame || frame !== event.sender.mainFrame) return null;
   if (frame.url !== `app://ui/shell/${info.kind}.html`) return null;
-  return info.kind;
+  return info;
 }
 
 ipcMain.on('aidlc:post', (event, msg) => {
-  const kind = remetente(event);
-  if (!kind) { log('app', 'mensagem recusada: remetente desconhecido'); return; }
+  const info = remetente(event);
+  if (!info) { log('app', 'mensagem recusada: remetente desconhecido'); return; }
+  const kind = info.kind;
   if (!KINDS.includes(kind)) {
-    tratarShell(kind, msg).catch((e) => log('app', `erro ao tratar mensagem de ${kind}: ${e && e.message ? e.message : e}`));
+    tratarShell(kind, msg, info).catch((e) => log('app', `erro ao tratar mensagem de ${kind}: ${e && e.message ? e.message : e}`));
     return;
   }
   // Só a barra lateral e o painel chegam ao host.handle, e nunca com type 'host'.
@@ -297,7 +364,7 @@ function naoAchado() {
 }
 
 async function servir(request) {
-  const arquivo = resolveAppUrl(request.url, UI_ROOT);
+  const arquivo = resolveAppUrl(request.url, UI_ROOT, RAIZES);
   if (!arquivo) return naoAchado();
   try {
     const corpo = await fs.promises.readFile(arquivo);
@@ -332,7 +399,7 @@ function salvarJanela() {
 }
 
 function arranjar() {
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed() || !views.sidebar || !views.panel || !views.status) return;
   const [w, h] = win.getContentSize();
   const ls = Math.min(LARGURA_SIDEBAR, w);
   const hs = Math.min(ALTURA_STATUS, h);
@@ -343,7 +410,7 @@ function arranjar() {
 }
 
 // Cria a view de uma página (registrada em `paginas`); quem chama a coloca numa janela.
-function criarView(kind) {
+function criarView(kind, extra = {}) {
   const v = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -355,7 +422,7 @@ function criarView(kind) {
   });
   v.setBackgroundColor(FUNDO);
   const id = v.webContents.id;
-  paginas.set(id, { kind });
+  paginas.set(id, { kind, ...extra });
   v.webContents.once('destroyed', () => paginas.delete(id));
   v.webContents.loadURL(`app://ui/shell/${kind}.html`).catch((e) => log('app', `falha ao carregar ${kind}: ${e.message}`));
   return v;
@@ -387,7 +454,7 @@ function criarJanela() {
   win.on('closed', () => {
     for (const k of [...KINDS, 'status']) {
       const v = views[k];
-      if (v && !v.webContents.isDestroyed()) v.webContents.close();
+      fecharView(v);
       views[k] = null;
     }
     pronta.status = false;
@@ -434,13 +501,13 @@ function montarMenu() {
         {
           label: 'Recarregar',
           accelerator: 'CmdOrCtrl+R',
-          click: () => KINDS.forEach((k) => views[k] && views[k].webContents.reload()),
+          click: () => KINDS.forEach((k) => wcVivo(views[k]) && views[k].webContents.reload()),
         },
         {
           label: 'Ferramentas do desenvolvedor',
           accelerator: mac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I',
           click: () => {
-            const wc = webContents.getFocusedWebContents() || (views.panel && views.panel.webContents);
+            const wc = webContents.getFocusedWebContents() || wcVivo(views.panel);
             if (wc) wc.toggleDevTools();
           },
         },
@@ -482,7 +549,7 @@ app.whenReady().then(() => {
   protocol.handle('app', servir);
 
   config = createConfig(configStore, { onError: (e) => log('app', `não foi possível gravar config.json: ${e.message}`) });
-  // Portas `ui` reais. openDocument, showConflict e closeDocument ficam inertes até o editor (Tasks 5 e 6).
+  // Portas `ui` reais. showConflict fica inerte até a Task 6.
   ui = {
     notify: (level, text) => {
       log('app', `[aviso ${level}] ${text}`);
@@ -490,9 +557,9 @@ app.whenReady().then(() => {
     },
     confirm: (message, button) => confirmarUi(message, button),
     status: statusTemporario,
-    openDocument: () => {},
-    showConflict: () => {},
-    closeDocument: () => {},
+    openDocument: abrirDocumento,
+    showConflict: () => {}, // Task 6
+    closeDocument: fecharDocumento,
     openLog: abrirLog,
   };
   host = createHost({ stateStore, prefsStore, send, confirm, log, ui, config });

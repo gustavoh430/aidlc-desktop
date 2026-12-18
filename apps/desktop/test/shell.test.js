@@ -212,3 +212,34 @@ test('prefs.js: monta 5 campos, mostra problemas e salva ao mudar', () => {
   d.enviar({ type: 'prefs.saved', key: 'parallelApps', error: 'Erro tal' });
   assert.match(d.ids.campos.text(), /Erro tal/);
 });
+
+// Rulings P7 e P8: editor.html tem a própria CSP (estática, sem nonce) e o MonacoEnvironment não é definido.
+const CSP_EDITOR = "default-src 'none'; script-src app:; style-src app: 'unsafe-inline'; img-src app: data:; font-src app: data:; worker-src blob:";
+
+test('editor.html: CSP exata do Ruling P7 e unsafe-inline só no style-src', () => {
+  const h = ler('editor.html');
+  assert.ok(h.includes(`<meta http-equiv="Content-Security-Policy" content="${CSP_EDITOR}">`));
+  assert.equal((h.match(/Content-Security-Policy/g) || []).length, 1);
+  const csp = /Content-Security-Policy" content="([^"]+)"/.exec(h)[1];
+  const diretivas = csp.split(';').map((d) => d.trim());
+  assert.deepEqual(diretivas.filter((d) => d.includes("'unsafe-")), ["style-src app: 'unsafe-inline'"]);
+  assert.ok(!/nonce/i.test(h));
+  assert.ok(h.includes('<html lang="pt-BR">'));
+});
+
+test('editor.html: scripts externos, loader do Monaco e sem código embutido', () => {
+  const h = ler('editor.html');
+  const srcs = [...h.matchAll(/<script\b([^>]*)>/g)].map((m) => /src="([^"]+)"/.exec(m[1])[1]);
+  assert.deepEqual(srcs, ['../monaco/vs/nls/lang/pt-br.js', '../monaco/vs/loader.js', 'editor.js']);
+  assert.equal([...h.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].filter((m) => m[1].trim()).length, 0);
+  assert.ok(!/\son[a-z]+\s*=/i.test(h));
+});
+
+test('editor.js: configura o loader, pt-br, sem MonacoEnvironment, sem innerHTML', () => {
+  const j = ler('editor.js');
+  assert.ok(j.includes("paths: { vs: '../monaco/vs' }"));
+  assert.ok(!j.includes('availableLanguages: {'), 'o plugin vs/nls travaria o require (pt-br.js não é módulo AMD)');
+  assert.ok(j.includes("require(['vs/editor/editor.main']"));
+  assert.ok(!/MonacoEnvironment\s*=/.test(j));
+  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/.test(j));
+});

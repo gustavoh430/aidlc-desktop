@@ -37,3 +37,16 @@ lado. Valores inválidos num `config.json` editado à mão voltam ao padrão da 
 quando a execução das fases chegar ao app. A seção "Pasta de trabalho" (também "Escolher pasta de trabalho…" no menu) guarda a
 pasta por squad. Cada tipo de página só aceita os seus comandos (`status`, `log`, `prefs`); a barra lateral e o painel nunca
 aceitam `type: 'host'`.
+
+## Editor de documentos (somente leitura)
+
+"Abrir arquivo" de um artefato, `artifact.open` e o log de falha abrem uma janela de 1000x720 por documento (`shell/editor.html`,
+Monaco 0.58.0). Abrir de novo o mesmo documento foca a janela. O Monaco é servido por `app://ui/monaco/vs/...`, que resolve dentro
+da pasta `min` do pacote (`resolveAppUrl(url, uiRoot, { monaco })`; qualquer `..` é recusado). A CSP do `editor.html` é a única
+com `'unsafe-inline'` (só em `style-src`), mais `font-src data:` (codicon embutido) e `worker-src blob:`; o worker padrão do Monaco
+é um `blob:` que importa `app://ui/monaco/vs/assets/editor.worker-*.js`. Os textos em pt-BR vêm de `vs/nls/lang/pt-br.js`, carregado por
+`<script>` (não é módulo AMD: usar `availableLanguages` no loader trava o `require`).
+
+Empacotamento: `electron-builder.yml` deixa só `monaco-editor/min` (sem `esm`, `dev`, `monaco.d.ts`, `marked`, `dompurify`,
+`@vscode/diff`). Depois de `npm run dist -w @aidlc/desktop`, `node apps/desktop/scripts/check-asar.js` confere o `app.asar`
+(loader presente e nenhum caminho `/esm/`); o CI roda esse passo nos dois sistemas.

@@ -3,5 +3,11 @@
   "private": true,
   "version": "0.0.0",
   "license": "UNLICENSED",
-  "files": ["media", "shell"]
+  "files": [
+    "media",
+    "shell"
+  ],
+  "dependencies": {
+    "monaco-editor": "0.58.0"
+  }
 }

@@ -173,3 +173,114 @@ test('captura da janela com a barra de status', async () => {
   await ctx.status.screenshot({ path: dest.replace(/\.png$/, '-status.png') });
   await ctx.panel.screenshot({ path: dest });
 });
+
+// ---------- Task 5: editor Monaco só para leitura (Rulings P7, P8 e P9) ----------
+const textoDoModelo = (pagina) => pagina.evaluate(() => window.monaco.editor.getModels().map((m) => m.getValue()));
+const mensagensDoEditor = (app) => app.evaluate(() => globalThis.__consoleEditor.slice());
+
+test.describe('editor Monaco (só leitura)', () => {
+  test.beforeAll(async () => {
+    // Antes de abrir qualquer editor: guarda as mensagens de console de todo webContents, atual e futuro.
+    await ctx.app.evaluate(({ app, webContents }) => {
+      globalThis.__consoleEditor = [];
+      const ligar = (wc) => wc.on('console-message', (e) => { globalThis.__consoleEditor.push(String(e.message)); });
+      app.on('web-contents-created', (_e, wc) => ligar(wc));
+      webContents.getAllWebContents().forEach(ligar);
+    });
+  });
+
+  test('openArtifactFile abre editor.html só para leitura com o texto da v1', async () => {
+    const antes = await janelas(ctx.app);
+    const ed = await abrirJanela(ctx.app, 'editor.html', () =>
+      ctx.sidebar.evaluate(() => window.aidlc.post({ type: 'ui', command: 'openArtifactFile', demandId: 'dm-pix-200', phaseId: 'ph-quality' })));
+    await expect.poll(() => janelas(ctx.app)).toBe(antes + 1);
+    await expect.poll(() => ed.evaluate(() => !!(window.monaco && window.monaco.editor.getModels().length)), { timeout: 30_000 }).toBe(true);
+    const [texto] = await textoDoModelo(ed);
+    expect(texto).toContain('# Quality · PIX-200');
+    expect(await ed.evaluate(() => window.monaco.editor.getEditors()[0].getOption(window.monaco.editor.EditorOption.readOnly))).toBe(true);
+    await expect(ed.locator('button')).toHaveCount(0);
+    expect(await ed.evaluate(() => window._VSCODE_NLS_LANGUAGE)).toBe('pt-br');
+    expect(await ed.title()).toContain('PIX-200');
+    // Abrir de novo o mesmo documento foca a janela existente.
+    await ctx.sidebar.evaluate(() => window.aidlc.post({ type: 'ui', command: 'openArtifactFile', demandId: 'dm-pix-200', phaseId: 'ph-quality' }));
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await janelas(ctx.app)).toBe(antes + 1);
+  });
+
+  test('artifact.open (efeito doc.open) abre outra janela só para leitura', async () => {
+    const antes = await janelas(ctx.app);
+    // As ações do motor pedem a squad cadastrada (RN-65) e a revisão atual (senão STALE_STATE).
+    const revisao = await ctx.panel.evaluate(() => new Promise((resolve) => {
+      const passos = ['setup.fillExample', 'setup.complete'];
+      window.aidlc.onMessage((m) => {
+        if (!m || m.type !== 'state') return;
+        if (passos.length) window.aidlc.post({ requestId: 'e2e-' + passos[0], action: passos.shift(), payload: {}, stateRevision: m.revision });
+        else resolve(m.revision);
+      });
+      window.aidlc.post({ requestId: 'e2e-rev', action: 'ready', payload: {}, stateRevision: 0 });
+    }));
+    const ed = await abrirJanela(ctx.app, 'editor.html', () =>
+      ctx.panel.evaluate((rev) => window.aidlc.post({ action: 'artifact.open', payload: { demandId: 'dm-pix-200', artifactId: 'art-PIX-200-discovery-1' }, requestId: 'e2e-open', stateRevision: rev }), revisao));
+    await expect.poll(() => janelas(ctx.app)).toBe(antes + 1);
+    await expect.poll(() => ed.evaluate(() => !!(window.monaco && window.monaco.editor.getModels().length)), { timeout: 30_000 }).toBe(true);
+    expect((await textoDoModelo(ed))[0]).toContain('# Discovery · PIX-200');
+    expect(await ed.evaluate(() => window.monaco.editor.getEditors()[0].getOption(window.monaco.editor.EditorOption.readOnly))).toBe(true);
+  });
+
+  test('o worker do Monaco sobe sem violar a CSP (Ruling P8)', async () => {
+    const ed = ctx.app.windows().filter((p) => p.url().endsWith('editor.html'))[0];
+    // O diff editor calcula as diferenças no worker padrão do Monaco (blob: com import de app://ui/monaco/...).
+    const mudancas = await ed.evaluate(async () => {
+      const mo = window.monaco;
+      const div = document.createElement('div');
+      div.style.height = '200px';
+      document.body.appendChild(div);
+      const de = mo.editor.createDiffEditor(div, {});
+      de.setModel({ original: mo.editor.createModel('a\nb\nc', 'markdown'), modified: mo.editor.createModel('a\nx\nc', 'markdown') });
+      for (let i = 0; i < 40 && !de.getLineChanges(); i++) await new Promise((r) => setTimeout(r, 100));
+      const r = de.getLineChanges();
+      de.dispose();
+      div.remove();
+      return r ? r.length : -1;
+    });
+    expect(mudancas).toBe(1);
+    await new Promise((r) => setTimeout(r, 1500));
+    const msgs = await mensagensDoEditor(ctx.app);
+    expect(msgs.filter((m) => /Content Security Policy|Could not create web worker/i.test(m))).toEqual([]);
+  });
+
+  test('o editor não aceita comandos de outras páginas nem action', async () => {
+    const ed = ctx.app.windows().filter((p) => p.url().endsWith('editor.html'))[0];
+    await ed.evaluate(() => {
+      window.aidlc.post({ type: 'host', command: 'openPrefs' });
+      window.aidlc.post({ type: 'host', command: 'openLog', action: 'ready' });
+      window.aidlc.post({ type: 'host', command: 'prefsSave', key: 'parallelApps', value: 1 });
+    });
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(ctx.app.windows().filter((p) => /(prefs|log)\.html$/.test(p.url())).length).toBe(0);
+  });
+});
+
+test.describe('fechar janelas secundárias sem exceção no principal', () => {
+  test('abrir e fechar log, Configurações e editor logo em seguida, duas vezes, não lança exceção', async () => {
+    await ctx.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'AI-DLC Workbench').forEach((w) => w.close()));
+    await expect.poll(() => janelas(ctx.app)).toBe(1);
+    await ctx.app.evaluate(() => {
+      globalThis.__excecoes = [];
+      process.on('uncaughtException', (e) => globalThis.__excecoes.push(String(e && e.message)));
+    });
+    for (let i = 0; i < 2; i++) {
+      await clicarMenu(ctx.app, 'log');
+      await clicarMenu(ctx.app, 'prefs');
+      await ctx.sidebar.evaluate(() => window.aidlc.post({ type: 'ui', command: 'openArtifactFile', demandId: 'dm-pix-200', phaseId: 'ph-quality' }));
+      // fecha duas vezes, sem esperar as páginas carregarem
+      await ctx.app.evaluate(({ BaseWindow }) => {
+        const ws = BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'AI-DLC Workbench');
+        ws.forEach((w) => { w.close(); if (!w.isDestroyed()) w.close(); });
+      });
+      await expect.poll(() => janelas(ctx.app)).toBe(1);
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await ctx.app.evaluate(() => globalThis.__excecoes)).toEqual([]);
+  });
+});

@@ -28,3 +28,7 @@ body.prefs { overflow: auto; }
 .campo input[type="text"], .campo input[type="number"], .campo select { background: var(--muted); border: 1px solid var(--border-strong); border-radius: var(--r4); padding: var(--s4) var(--s8); width: 100%; max-width: 280px; }
 .campo .erro { color: var(--danger); font-size: 11px; }
 .pasta-secao { margin-top: var(--s24); display: grid; gap: var(--s8); justify-items: start; }
+
+body.editor { background: var(--bg); color: var(--fg); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+body.editor .barra { display: flex; align-items: center; gap: var(--s8); padding: var(--s8) var(--s12); background: var(--surface); border-bottom: 1px solid var(--border); }
+.editor-area { flex: 1; min-height: 0; }
