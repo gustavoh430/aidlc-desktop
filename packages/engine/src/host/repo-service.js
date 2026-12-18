@@ -6,7 +6,7 @@ const path = require('path');
 const repoMod = require('../git/repo');
 const { checkPorts } = require('./ports');
 
-const { Repo, cloneUrlOf, managedParents, gitEnv } = repoMod;
+const { Repo, cloneUrlOf, managedParents, gitEnv, checkoutBranch } = repoMod;
 const AUTH_RE = /authentication|could not read username|terminal prompts disabled|permission denied|403|401|repository not found/i;
 const NET = new Set(['fetch', 'pull', 'push', 'ls-remote']);
 const isGithubHttps = (url) => /^https:\/\/github\.com\//i.test(String(url || '').trim());
@@ -91,14 +91,7 @@ function createRepoService({ engine, act, ui, log, storageDir, platform, getToke
       const token = await getToken();
       if (token) { say('  recusado pela credencial da máquina; tentando com o login do GitHub'); r = await attempt(tokenEnv(token, plat)); }
     }
-    if (r.ok && branch) {
-      const cur = await git(dir, ['rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 5000 });
-      if (!(cur.code === 0 && cur.stdout.trim() === branch)) {
-        const remote = await git(dir, ['rev-parse', '--verify', '--quiet', `origin/${branch}`], { timeout: 5000 });
-        if (remote.code === 0) await git(dir, ['checkout', '-q', '-B', branch, '--track', `origin/${branch}`]);
-        else await git(dir, ['checkout', '-q', '-B', branch]);
-      }
-    }
+    if (r.ok && branch) await checkoutBranch(dir, branch, git);
     return r;
   }
 

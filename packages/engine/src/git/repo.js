@@ -226,13 +226,13 @@ async function cloneInto(url, dir, branch) {
 }
 
 /** Usa a branch da squad no clone (rastreando a do remoto quando existe). */
-async function checkoutBranch(dir, branch) {
+async function checkoutBranch(dir, branch, g = git) {
   if (!branch) return;
-  const cur = await git(dir, ['rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 5000 });
+  const cur = await g(dir, ['rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 5000 });
   if (cur.code === 0 && cur.stdout.trim() === branch) return;
-  const remote = await git(dir, ['rev-parse', '--verify', '--quiet', `origin/${branch}`], { timeout: 5000 });
-  if (remote.code === 0) await git(dir, ['checkout', '-q', '-B', branch, '--track', `origin/${branch}`]);
-  else await git(dir, ['checkout', '-q', '-B', branch]);
+  const remote = await g(dir, ['rev-parse', '--verify', '--quiet', `origin/${branch}`], { timeout: 5000 });
+  if (remote.code === 0) await g(dir, ['checkout', '-q', '-B', branch, '--track', `origin/${branch}`]);
+  else await g(dir, ['checkout', '-q', '-B', branch]);
 }
 
 class Repo {

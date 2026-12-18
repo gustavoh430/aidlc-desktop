@@ -280,7 +280,7 @@ test('token: sem getToken é um Repo comum; origin local nunca usa o token', asy
   assert.equal(local.calls.filter((c) => c.args[0] === 'push').length, 1);
 });
 
-test('token: recusa sem login acrescenta o convite a entrar; com URL local não há segunda tentativa', async (t) => {
+test('token: recusa sem login acrescenta o convite a entrar e não há segunda tentativa sem token', async (t) => {
   const git = fakeGit('x');
   const { e, svc, seen } = await setup('https://github.com/acme/sq.git', { git });
   t.after(() => e.dispose());
