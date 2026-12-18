@@ -104,6 +104,9 @@ jobs:
     env:
       # Builds sem assinatura (no macOS, só a ad-hoc de electron-builder.yml).
       CSC_IDENTITY_AUTO_DISCOVERY: false
+      # Em pull request o electron-builder pula toda assinatura, inclusive a ad-hoc, e o
+      # .app sai sem assinatura nenhuma. A ad-hoc não usa certificado nem segredo, então é seguro.
+      CSC_FOR_PULL_REQUEST: true
     strategy:
       fail-fast: false
       matrix:
