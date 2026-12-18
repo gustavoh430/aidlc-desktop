@@ -1,2 +1,2 @@
 'use strict';
-module.exports = { ...require('./ports'), ...require('./act'), ...require('./status'), ...require('./settings') };
+module.exports = { ...require('./ports'), ...require('./act'), ...require('./status'), ...require('./settings'), ...require('./artifacts') };
