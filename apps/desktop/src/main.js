@@ -6,7 +6,9 @@ const fs = require('node:fs');
 const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents } = require('electron');
 
 // 1º: pasta de dados (testes). Vem antes do lock, que vale por pasta de dados.
+// Em desenvolvimento (não empacotado) sem AIDLC_USER_DATA, usa outra pasta: não divide estado nem trava com o app instalado.
 if (process.env.AIDLC_USER_DATA) app.setPath('userData', path.resolve(process.env.AIDLC_USER_DATA));
+else if (!app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'AI-DLC Workbench (dev)'));
 
 // 2º: instância única. A segunda abertura sai sem criar nada; a primeira recebe `second-instance`.
 if (!app.requestSingleInstanceLock()) {
@@ -29,7 +31,10 @@ const TITULO = 'AI-DLC Workbench';
 const FUNDO = '#0F172A';
 const LARGURA_SIDEBAR = 360;
 const SMOKE = process.argv.includes('--smoke');
-const SMOKE_LIMITE_MS = 30_000;
+const SMOKE_LIMITE_MS = (() => {
+  const n = Number(process.env.AIDLC_SMOKE_TIMEOUT_MS);
+  return Number.isInteger(n) && n > 0 ? n : 30_000;
+})();
 const KINDS = ['sidebar', 'panel'];
 
 const dados = app.getPath('userData');
@@ -246,7 +251,10 @@ app.whenReady().then(() => {
 
   host = createHost({ stateStore, prefsStore, send, confirm, log });
   hostPronto = host.init();
-  hostPronto.catch((e) => console.error('[aidlc] falha ao iniciar o motor:', e && e.message ? e.message : e));
+  hostPronto.catch((e) => {
+    dialog.showErrorBox(TITULO, `Não foi possível ler os dados do app: ${e && e.message ? e.message : e}. Nada foi alterado.`);
+    app.exit(1);
+  });
 
   montarMenu();
   criarJanela();

@@ -8,15 +8,53 @@ function tmpName(file) {
   return `${file}.${process.pid}.${contador}.tmp`;
 }
 
-function createJsonStore(filePath) {
+const TENTATIVAS = 10;
+const ERROS_TRANSITORIOS = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const espera = (n) => Math.min(100, 20 + (n - 1) * 10); // 20 → 100 ms
+
+function dormirSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function createJsonStore(filePath, opts = {}) {
+  const platform = opts.platform || process.platform;
+  const renameSync = opts.renameSync || fs.renameSync;
+  const renameAsync = opts.rename || fs.promises.rename;
+  // No Windows, antivírus e indexador seguram o arquivo por instantes: o rename tenta de novo.
+  const tenta = platform === 'win32';
+  const transitorio = (e) => tenta && e && ERROS_TRANSITORIOS.has(e.code);
+
+  function renameComRetrySync(de, para) {
+    for (let n = 1; ; n += 1) {
+      try {
+        return renameSync(de, para);
+      } catch (e) {
+        if (!transitorio(e) || n >= TENTATIVAS) throw e;
+        dormirSync(espera(n));
+      }
+    }
+  }
+
+  async function renameComRetry(de, para) {
+    for (let n = 1; ; n += 1) {
+      try {
+        return await renameAsync(de, para);
+      } catch (e) {
+        if (!transitorio(e) || n >= TENTATIVAS) throw e;
+        await new Promise((r) => setTimeout(r, espera(n)));
+      }
+    }
+  }
+
   let fila = Promise.resolve();
 
   function read() {
     let texto;
     try {
       texto = fs.readFileSync(filePath, 'utf8');
-    } catch {
-      return undefined;
+    } catch (e) {
+      if (e && e.code === 'ENOENT') return undefined;
+      throw e; // EACCES, EISDIR...: não é primeiro uso; o chamador não pode sobrescrever o estado
     }
     try {
       return JSON.parse(texto);
@@ -35,7 +73,7 @@ function createJsonStore(filePath) {
     try {
       fs.mkdirSync(require('node:path').dirname(filePath), { recursive: true });
       fs.writeFileSync(tmp, JSON.stringify(value));
-      fs.renameSync(tmp, filePath);
+      renameComRetrySync(tmp, filePath);
     } catch (e) {
       try {
         fs.rmSync(tmp, { force: true });
@@ -53,7 +91,7 @@ function createJsonStore(filePath) {
       try {
         await fs.promises.mkdir(require('node:path').dirname(filePath), { recursive: true });
         await fs.promises.writeFile(tmp, dados);
-        await fs.promises.rename(tmp, filePath);
+        await renameComRetry(tmp, filePath);
       } catch (e) {
         await fs.promises.rm(tmp, { force: true }).catch(() => {});
         throw e;
@@ -63,11 +101,24 @@ function createJsonStore(filePath) {
     return tarefa;
   }
 
+  /** Move o arquivo para `<arquivo><sufixo>`, sobrescrevendo um anterior. Devolve false se não havia arquivo. */
+  function quarantine(sufixo) {
+    const destino = filePath + sufixo;
+    try {
+      fs.rmSync(destino, { force: true });
+      renameComRetrySync(filePath, destino);
+      return true;
+    } catch (e) {
+      if (e && e.code === 'ENOENT') return false;
+      throw e;
+    }
+  }
+
   function flush() {
     return fila;
   }
 
-  return { read, write, writeSync, flush };
+  return { read, write, writeSync, quarantine, flush };
 }
 
 module.exports = { createJsonStore };

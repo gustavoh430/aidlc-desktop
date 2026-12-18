@@ -62,3 +62,69 @@ test('writeSync grava de forma atômica', () => {
   assert.deepEqual(s.read(), { b: 2 });
   assert.deepEqual(fs.readdirSync(dir), ['state.json']);
 });
+
+test('read com diretório no caminho (EISDIR) lança e não mexe no diretório', () => {
+  fs.mkdirSync(arquivo);
+  fs.writeFileSync(path.join(arquivo, 'x'), 'y');
+  assert.throws(() => createJsonStore(arquivo).read(), (e) => e.code === 'EISDIR');
+  assert.ok(fs.statSync(arquivo).isDirectory());
+  assert.equal(fs.readFileSync(path.join(arquivo, 'x'), 'utf8'), 'y');
+});
+
+test('quarantine move o arquivo e sobrescreve a anterior', () => {
+  const s = createJsonStore(arquivo);
+  fs.writeFileSync(arquivo, '{"a":1}');
+  fs.writeFileSync(arquivo + '.invalido', 'velho');
+  assert.equal(s.quarantine('.invalido'), true);
+  assert.equal(fs.readFileSync(arquivo + '.invalido', 'utf8'), '{"a":1}');
+  assert.equal(fs.existsSync(arquivo), false);
+  assert.equal(s.quarantine('.invalido'), false);
+});
+
+function renomeadorQueFalha(vezes, code) {
+  let n = 0;
+  const f = (de, para) => {
+    n += 1;
+    if (n <= vezes) { const e = new Error('x'); e.code = code; throw e; }
+    return fs.renameSync(de, para);
+  };
+  return { sync: f, async: async (de, para) => f(de, para), vezes: () => n };
+}
+
+test('win32: write tenta de novo após 2 EPERM e grava', async () => {
+  const r = renomeadorQueFalha(2, 'EPERM');
+  const s = createJsonStore(arquivo, { platform: 'win32', rename: r.async });
+  await s.write({ a: 1 });
+  assert.equal(r.vezes(), 3);
+  assert.deepEqual(s.read(), { a: 1 });
+});
+
+test('win32: writeSync tenta de novo após 2 EBUSY e grava', () => {
+  const r = renomeadorQueFalha(2, 'EBUSY');
+  const s = createJsonStore(arquivo, { platform: 'win32', renameSync: r.sync });
+  s.writeSync({ a: 2 });
+  assert.equal(r.vezes(), 3);
+  assert.deepEqual(s.read(), { a: 2 });
+});
+
+test('win32: write falha sempre rejeita após 10 tentativas e não deixa .tmp', async () => {
+  const r = renomeadorQueFalha(Infinity, 'EACCES');
+  const s = createJsonStore(arquivo, { platform: 'win32', rename: r.async });
+  await assert.rejects(s.write({ a: 1 }), (e) => e.code === 'EACCES');
+  assert.equal(r.vezes(), 10);
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('win32: writeSync falha sempre lança após 10 tentativas', () => {
+  const r = renomeadorQueFalha(Infinity, 'EPERM');
+  const s = createJsonStore(arquivo, { platform: 'win32', renameSync: r.sync });
+  assert.throws(() => s.writeSync({ a: 1 }), (e) => e.code === 'EPERM');
+  assert.equal(r.vezes(), 10);
+});
+
+test('fora do win32 não há retry', async () => {
+  const r = renomeadorQueFalha(1, 'EPERM');
+  const s = createJsonStore(arquivo, { platform: 'darwin', rename: r.async, renameSync: r.sync });
+  await assert.rejects(s.write({ a: 1 }), (e) => e.code === 'EPERM');
+  assert.equal(r.vezes(), 1);
+});

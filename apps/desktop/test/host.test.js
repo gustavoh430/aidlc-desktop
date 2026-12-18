@@ -158,3 +158,33 @@ for (const tour of TOURS) {
     } finally { await t.limpar(); }
   });
 }
+
+test('state.json que não é um estado válido: vai para state.json.invalido e recomeça pelo exemplo', async () => {
+  const t = montar();
+  try {
+    fs.writeFileSync(path.join(t.pasta, 'state.json'), '{"a":1}');
+    await t.host.init();
+    await ready(t.host);
+    await t.stateStore.flush();
+    assert.equal(fs.readFileSync(path.join(t.pasta, 'state.json.invalido'), 'utf8'), '{"a":1}');
+    const novo = JSON.parse(fs.readFileSync(path.join(t.pasta, 'state.json'), 'utf8'));
+    assert.notDeepEqual(novo, { a: 1 });
+    for (const kind of ['sidebar', 'panel']) {
+      const st = t.enviadas.find((e) => e.msg.type === 'state' && (e.kind === kind || e.kind === null));
+      assert.ok(st && st.msg.view, `${kind} recebeu state`);
+    }
+    assert.equal(t.logs.filter((l) => l.includes('state.json.invalido')).length, 1);
+  } finally { await t.limpar(); }
+});
+
+test('modo demo: ação desconhecida recebe erro e não chega ao tour', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'start', tourId: TOURS[0].id });
+    t.enviadas.length = 0;
+    await t.host.handle('panel', { requestId: 'z', action: 'nao.existe', payload: {} });
+    assert.deepEqual(t.enviadas, [{ kind: 'panel', msg: { type: 'error', requestId: 'z', message: 'Ação desconhecida.' } }]);
+  } finally { await t.limpar(); }
+});

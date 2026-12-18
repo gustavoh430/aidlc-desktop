@@ -21,7 +21,7 @@ mac:
   # Assinatura ad-hoc: sem ela, o Apple Silicon mata o binário modificado
   # (Killed: 9) e o Gatekeeper diz que o app está "danificado".
   identity: "-"
-  minimumSystemVersion: "12.0"
+  minimumSystemVersion: "13.0"
   icon: build/icon.icns
 win:
   target:

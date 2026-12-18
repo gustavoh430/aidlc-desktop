@@ -39,13 +39,14 @@ Os arquivos saem em `apps/desktop/release/`. O `.dmg` (`AI-DLC-Workbench-<versã
 
 Os instaladores não têm certificado de desenvolvedor. No macOS, o app tem só assinatura ad-hoc (necessária para rodar no Apple Silicon); por isso o sistema avisa na primeira abertura.
 
+- **macOS 13 ou 14:** o app exige macOS 13 (Ventura) ou mais novo. Arraste o app para Aplicativos, clique nele com o botão direito, escolha **Abrir** e confirme em **Abrir**.
 - **macOS 15 ou mais novo:** arraste o app para Aplicativos e tente abri-lo. Quando o aviso aparecer, vá em **Ajustes do Sistema › Privacidade e Segurança** e clique em **"Abrir Mesmo Assim"**. Alternativa para quem sabe o que faz:
 
   ```bash
   xattr -dr com.apple.quarantine "/Applications/AI-DLC Workbench.app"
   ```
 
-- **Windows (SmartScreen):** na tela "O Windows protegeu o computador", clique em **"Mais informações"** e depois em **"Executar assim mesmo"**. O instalador deixa escolher a pasta e instala só para o usuário atual.
+- **Windows (SmartScreen):** na tela "O Windows protegeu o computador", clique em **"Mais informações"** e depois em **"Executar assim mesmo"**. O instalador pergunta se a instalação é **"Somente para mim"** ou para **"Todos os usuários"** (esta exige permissão de administrador) e deixa escolher a pasta.
 
 ## Problemas comuns
 
@@ -61,4 +62,4 @@ Isso vem nos incrementos 2 a 4. Os comandos correspondentes mostram um aviso na 
 
 ## Avisos
 
-- **O CI (Windows e macOS) só roda no GitHub, depois do push** para o repositório privado. Até lá, o Windows (app, e2e e instalador NSIS) não foi verificado; tudo foi testado apenas no macOS.
+- **O CI (Windows e macOS) só roda no GitHub:** em pull requests, em pushes para `main` e manualmente (`workflow_dispatch`, disponível só depois que o `ci.yml` estiver na branch padrão). Enviar apenas uma branch de trabalho, sem abrir pull request, não executa nada. Até lá, o Windows (app, e2e e instalador NSIS) não foi verificado; tudo foi testado apenas no macOS.

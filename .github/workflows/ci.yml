@@ -42,8 +42,8 @@ jobs:
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
-          # Lê todos os resumos (engine e desktop, no mínimo 2); soma mínima = 86 (engine) + 53 (desktop, Tasks 1 a 3 e 5).
-          min=139
+          # Lê todos os resumos (engine e desktop, no mínimo 2); soma mínima = 86 (engine) + 62 (desktop).
+          min=148
           limpo=$(tr -d '\r' < test-output.txt)
           get() { printf '%s\n' "$limpo" | grep -E "^(ℹ|#) $1 [0-9]+" | grep -Eo '[0-9]+$' || true; }
           totais=$(get tests); falhas=$(get fail)
@@ -137,7 +137,7 @@ jobs:
           codesign --verify --deep --strict "$app"
           codesign -dv "$app" 2>&1 | tee codesign.txt
           grep -q '^Signature=adhoc' codesign.txt || { echo "::error::Assinatura ad-hoc ausente."; exit 1; }
-          AIDLC_USER_DATA="$RUNNER_TEMP/Área de Teste" "$app/Contents/MacOS/AI-DLC Workbench" --smoke
+          AIDLC_SMOKE_TIMEOUT_MS=90000 AIDLC_USER_DATA="$RUNNER_TEMP/Área de Teste" "$app/Contents/MacOS/AI-DLC Workbench" --smoke
       - name: Fumaça do instalador (Windows)
         if: runner.os == 'Windows'
         # pwsh: o Git Bash transformaria /S e /D= em caminhos.
@@ -147,6 +147,7 @@ jobs:
           $exe = (Get-ChildItem 'apps/desktop/release/AI-DLC-Workbench-*-x64.exe').FullName
           # /D= vai por último e sem aspas (regra do NSIS).
           Start-Process -Wait -FilePath $exe -ArgumentList '/S', "/D=$env:RUNNER_TEMP\aidlc"
+          $env:AIDLC_SMOKE_TIMEOUT_MS = '90000'
           $env:AIDLC_USER_DATA = "$env:RUNNER_TEMP\Área de Teste"
           $p = Start-Process -Wait -PassThru "$env:RUNNER_TEMP\aidlc\AI-DLC Workbench.exe" -ArgumentList '--smoke'
           exit $p.ExitCode

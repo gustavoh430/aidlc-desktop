@@ -46,7 +46,12 @@ function createHost({ stateStore, prefsStore, send, confirm, log }) {
   });
 
   async function init() {
-    await engine.init();
+    if ((await engine.init()) === 'invalid') {
+      // JSON válido, mas que não é um estado do app: guarda o original e recomeça pelo exemplo.
+      stateStore.quarantine('.invalido');
+      log('state.json inválido: guardado como state.json.invalido; recomeçando pelo exemplo.');
+      await engine.init(); // sem arquivo, o motor grava o estado de exemplo
+    }
     await engine.autoConnect();
   }
 
@@ -55,6 +60,9 @@ function createHost({ stateStore, prefsStore, send, confirm, log }) {
     if (msg.type === 'ui' && msg.command === 'tour') {
       await tour.command(strOuNull(msg.op) || '', strOuNull(msg.tourId), strOuNull(msg.chapterId));
       return;
+    }
+    if (msg.type !== 'ui' && (typeof msg.action !== 'string' || !ACOES.has(msg.action))) {
+      return send(kind, { type: 'error', requestId: msg.requestId ?? null, message: 'Ação desconhecida.' });
     }
     if (tour.demo && msg.type !== 'ui') {
       const r = await tour.handle(msg);
@@ -70,10 +78,6 @@ function createHost({ stateStore, prefsStore, send, confirm, log }) {
       if (ADIADOS.has(msg.command)) return aviso(kind, tour.demo ? AVISO_DEMO : AVISO_AINDA);
       log(`comando ui ignorado: ${String(msg.command)}`);
       return undefined;
-    }
-    // Aqui o tour não está em demo, então `tour.demo` é falso; o aviso de demo é só dos comandos ui acima.
-    if (typeof msg.action !== 'string' || !ACOES.has(msg.action)) {
-      return send(kind, { type: 'error', requestId: msg.requestId ?? null, message: 'Ação desconhecida.' });
     }
     if (msg.action === 'reset') {
       if (!(await confirm('Restaurar o exemplo? O app volta ao primeiro uso e o estado local é apagado.'))) {
