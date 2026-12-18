@@ -15,9 +15,11 @@ const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 function createConfig(store, { onError } = {}) {
   let lido;
   let ilegivel = false;
+  let guardada = false;
   try {
     lido = store.read();
     ilegivel = typeof store.wasCorrupt === 'function' && store.wasCorrupt();
+    guardada = ilegivel && typeof store.wasQuarantined === 'function' && store.wasQuarantined();
   } catch (e) { lido = undefined; ilegivel = true; }
   const data = simples(lido) ? lido : {};
   const brutas = simples(data.settings) ? { ...data.settings } : {};
@@ -25,7 +27,9 @@ function createConfig(store, { onError } = {}) {
   const normal = normalizeSettings(brutas);
   let values = normal.values;
   const problems = normal.problems;
-  if (ilegivel) problems.unshift('config.json ilegível — usando os padrões (cópia guardada como config.json.corrompido).');
+  if (ilegivel) {
+    problems.unshift('config.json ilegível — usando os padrões' + (guardada ? ' (cópia guardada como config.json.corrompido).' : '.'));
+  }
 
   // store.write é assíncrono: uma falha de gravação não pode virar rejeição sem dono.
   const gravar = () => {

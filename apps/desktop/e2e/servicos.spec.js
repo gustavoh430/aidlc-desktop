@@ -103,6 +103,9 @@ test('"Log" na barra de status abre a janela de log com linhas do canal app', as
   const antes = await janelas(ctx.app);
   await ctx.status.locator('#btn-log').click();
   await expect.poll(() => janelas(ctx.app)).toBe(antes);
+  // Linha NOVA aparece com a janela aberta, sem reabrir (log.line ao vivo).
+  await ctx.sidebar.evaluate(() => window.aidlc.post({ type: 'ui', command: 'linha-ao-vivo-e2e' }));
+  await expect(log.locator('#linhas')).toContainText('linha-ao-vivo-e2e', { timeout: 10_000 });
   await log.locator('#canal').selectOption('teams');
   await expect(log.locator('#canal')).toHaveValue('teams');
 });

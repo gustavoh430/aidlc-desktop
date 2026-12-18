@@ -66,3 +66,9 @@ test('texto comum e URL sem credenciais passam intactos', () => {
   hub.log('app', 'abrindo https://github.com/org/repo e mail a@b.com; token expirado');
   assert.equal(hub.lines().at(-1).text, 'abrindo https://github.com/org/repo e mail a@b.com; token expirado');
 });
+
+test('URL com "@" na senha: mascara até o último @ antes do host', () => {
+  const hub = createLogHub({});
+  hub.log('app', 'clone https://u:p@ss@host.com/x');
+  assert.equal(hub.lines().at(-1).text, 'clone https://***@host.com/x');
+});

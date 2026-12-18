@@ -99,3 +99,27 @@ test('falha ao gravar vai para onError em vez de rejeição sem dono', async () 
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(erros, ['disco cheio']);
 });
+
+test('mensagem de config ilegível: com a cláusula só se a cópia foi guardada', () => {
+  const com = createConfig({ read: () => undefined, wasCorrupt: () => true, wasQuarantined: () => true });
+  assert.deepEqual(com.problems(), ['config.json ilegível — usando os padrões (cópia guardada como config.json.corrompido).']);
+  const sem = createConfig({ read: () => undefined, wasCorrupt: () => true, wasQuarantined: () => false });
+  assert.deepEqual(sem.problems(), ['config.json ilegível — usando os padrões.']);
+  const lanca = createConfig({ read() { throw new Error('EACCES'); }, write() {} });
+  assert.deepEqual(lanca.problems(), ['config.json ilegível — usando os padrões.']);
+});
+
+test('store: rename para .corrompido falha, mas wasCorrupt continua verdadeiro', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-cfg-'));
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file, '{ruim');
+  fs.mkdirSync(file + '.corrompido');
+  fs.writeFileSync(path.join(file + '.corrompido', 'x'), 'x');
+  try {
+    const store = createJsonStore(file);
+    assert.equal(store.read(), undefined);
+    assert.equal(store.wasCorrupt(), true);
+    assert.equal(store.wasQuarantined(), false);
+    assert.deepEqual(createConfig(store).problems(), ['config.json ilegível — usando os padrões.']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

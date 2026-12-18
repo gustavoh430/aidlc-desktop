@@ -158,6 +158,13 @@ function mensagemPrefs() {
   return { type: 'prefs', schema: SETTINGS, values: config.settings(), problems: config.problems(), folder: host.folderNow() };
 }
 
+// Linhas novas do log chegam ao vivo à janela de log, se ela está pronta e o canal combina.
+hub.subscribe((line) => {
+  const s = secundarias.log;
+  if (!s || !pronta.log || s.win.isDestroyed()) return;
+  if (s.canal === 'todos' || s.canal === line.channel) enviarPara('log', { type: 'log.line', line });
+});
+
 function mostrar(w) {
   if (w.isMinimized()) w.restore();
   w.show();
@@ -225,7 +232,7 @@ const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) 
 
 async function tratarShell(kind, msg) {
   const cmd = simples(msg) && typeof msg.command === 'string' ? msg.command : null;
-  if (!simples(msg) || msg.type !== 'host' || 'action' in msg || !cmd || !COMANDOS[kind].has(cmd)) {
+  if (!simples(msg) || msg.type !== 'host' || 'action' in msg || !cmd || !(COMANDOS[kind] || new Set()).has(cmd)) {
     log('app', `mensagem ignorada da página ${kind}: ${String(cmd).slice(0, 40)}`);
     return;
   }

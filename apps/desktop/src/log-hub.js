@@ -5,7 +5,7 @@ const SEGREDOS = [
   [/gh[pousr]_[A-Za-z0-9]{20,}/g, '«segredo»'],
   [/github_pat_[A-Za-z0-9_]{20,}/g, '«segredo»'],
   [/sk-ant-[A-Za-z0-9_-]{10,}/g, '«segredo»'],
-  [/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@'], // URL com usuário:senha
+  [/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, '$1***@'], // URL com usuário:senha
   [/(Authorization\s*:\s*(?:(?:Basic|Token|Bearer|Digest|Negotiate)\s+)?)\S+/gi, '$1«segredo»'],
   [/Bearer\s+\S+/gi, 'Bearer «segredo»'],
   [/\btoken\s+(?:(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{20,})/gi, 'token «segredo»'], // valor com dígito, ou longo
