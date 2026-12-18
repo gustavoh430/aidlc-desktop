@@ -1,0 +1,7 @@
+{
+  "name": "@aidlc/desktop",
+  "private": true,
+  "version": "0.0.0",
+  "license": "UNLICENSED",
+  "dependencies": { "@aidlc/engine": "0.0.0", "@aidlc/ui": "0.0.0" }
+}
