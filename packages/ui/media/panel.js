@@ -975,14 +975,14 @@
   function repoCard() {
     const r = App.view.repo || {};
     const rows = [
-      ['Clone da extensão', r.root || 'ainda não clonado'],
+      ['Clone do app', r.root || 'ainda não clonado'],
       ['Remoto', r.remoteUrl || (r.connected ? 'sem remoto (só local)' : '—')],
       ['Branch', r.branch || '—'],
       ['Última sincronização', r.lastSync ? U.fmtDate(r.lastSync) : '—'],
     ];
     return h('div', { class: 'card col gap12' },
       h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Repositório Git'), U.repoBadge()),
-      h('p', { class: 'small' }, `Squad, workflows publicados, demandas, artefatos e travas ficam em .aidlc/ no repositório. Cada ação é um commit enviado ao remoto, e quem estiver conectado recebe o status das demandas a cada ${r.syncSeconds || 60}s. O clone fica numa pasta da extensão, separado da pasta aberta no VS Code, e usa as credenciais Git desta máquina; a extensão nunca pede senha ou token.`),
+      h('p', { class: 'small' }, `Squad, workflows publicados, demandas, artefatos e travas ficam em .aidlc/ no repositório. Cada ação é um commit enviado ao remoto, e quem estiver conectado recebe o status das demandas a cada ${r.syncSeconds || 60}s. O clone fica numa pasta do app, separado da pasta de trabalho, e usa as credenciais Git desta máquina; o app nunca pede senha ou token.`),
       h('div', { class: 'card prov' }, rows.flatMap(([k, v]) => [h('span', { class: 'muted' }, k), h('span', { class: 'mono small' }, v)])),
       r.lastError ? h('div', { class: 'note warn' }, r.lastError) : null,
       r.check && !r.connected ? U.checkList(r.check) : null,
@@ -994,10 +994,9 @@
         r.root ? h('button', { class: 'btn ghost', onclick: () => U.ui('recloneRepo') }, 'Clonar de novo') : null),
       r.root ? h('div', { class: 'col gap4' },
         h('span', { class: 'label' }, 'Ver os artefatos fora da barra lateral'),
-        h('p', { class: 'small muted' }, 'O clone não aparece no explorador. Para o Copilot Agent editar artefatos, ou para usar a busca e o histórico do Git, adicione-o ao workspace. A trava e a publicação continuam valendo.'),
+        h('p', { class: 'small muted' }, 'Use "Mostrar a pasta do clone" para ver os arquivos.'),
         h('div', { class: 'row wrap' },
-          h('button', { class: 'btn secondary', onclick: () => U.ui('addToWorkspace') }, 'Adicionar artefatos ao workspace'),
-          h('button', { class: 'btn ghost', onclick: () => U.ui('openConfigFolder') }, 'Abrir numa nova janela'))) : null);
+          h('button', { class: 'btn secondary', onclick: () => U.ui('openConfigFolder') }, 'Mostrar a pasta do clone'))) : null);
   }
 
   function settings() {

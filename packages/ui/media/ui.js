@@ -454,7 +454,7 @@
   function repoBadgeInner() {
     if (App.view && App.view.demo) return h('span', { class: 'repo-chip demo', title: 'Modo demo do tour: tudo fica só na memória e é descartado ao sair.' }, icon('play', 10), 'DEMO');
     const r = (App.view && App.view.repo) || {};
-    if (!r.connected) return h('span', { class: 'repo-chip off', title: r.root ? 'Repositório ainda não conectado: crie uma demanda ou conecte em Configurações.' : 'A extensão ainda não clonou o repositório da squad.' }, icon('git-branch', 10), 'sem repo');
+    if (!r.connected) return h('span', { class: 'repo-chip off', title: r.root ? 'Repositório ainda não conectado: crie uma demanda ou conecte em Configurações.' : 'O app ainda não clonou o repositório da squad.' }, icon('git-branch', 10), 'sem repo');
     const sync = h('button', { class: 'icon-btn', title: 'Sincronizar agora', 'aria-label': 'Sincronizar com o repositório agora', onclick: () => act('repo.sync', {}) }, icon('refresh', 16));
     const slug = (r.remoteUrl || '').replace(/\.git$/, '').split(/[/:]/).filter(Boolean).slice(-1)[0] || 'repo';
     if (r.lastError) return h('span', { class: 'row gap4' }, h('span', { class: 'repo-chip off', title: r.lastError }, icon('triangle-alert', 10), 'erro no Git'), sync);
@@ -477,14 +477,14 @@
   }
   async function repoFlowInner(check) {
     let chk = check;
-    const intro = h('p', { class: 'small' }, 'Demandas, artefatos, conversas e workflows publicados ficam versionados no repositório Git da squad. A extensão guarda o clone numa pasta própria: no VS Code você abre o repositório que quiser (ex.: o do código).');
+    const intro = h('p', { class: 'small' }, 'Demandas, artefatos, conversas e workflows publicados ficam versionados no repositório Git da squad. O app guarda o clone numa pasta própria: a pasta de trabalho pode ser o repositório que você quiser (ex.: o do código).');
     for (let i = 0; i < 5; i++) {
       if (!chk) { try { chk = (await send('repo.check', {})).check; } catch (e) { if (e.extra && e.extra.check) chk = e.extra.check; else { toast(e.message, true); return false; } } }
       if (chk.noFolder) {
         const v = await dialog({
           title: 'Conectar ao repositório da squad',
           body: h('div', { class: 'col' }, intro, checkList(chk),
-            h('p', { class: 'small' }, 'Clonar usa o Git do VS Code e as credenciais desta máquina (ex.: login do GitHub). A extensão nunca pede senha ou token. Ao terminar, a conexão continua aqui.')),
+            h('p', { class: 'small' }, 'Clonar usa o Git e as credenciais desta máquina, ou o login do GitHub em Configurações. O app nunca pede senha ou token. Ao terminar, a conexão continua aqui.')),
           okLabel: chk.expectedRepo ? `Clonar ${chk.expectedRepo}` : 'Clonar repositório',
         });
         if (v) ui('cloneRepo');
@@ -492,9 +492,9 @@
       }
       if (!chk.ok) {
         const v = await dialog({
-          title: 'O clone da extensão não passou na validação',
+          title: 'O clone do app não passou na validação',
           body: (vals) => h('div', { class: 'col' }, checkList(chk),
-            h('p', { class: 'small' }, 'O clone é só da extensão. Clonar de novo baixa o repositório outra vez; edições não publicadas abrem antes como documentos não salvos.'),
+            h('p', { class: 'small' }, 'O clone é só do app. Clonar de novo baixa o repositório outra vez; edições não publicadas abrem antes numa janela só leitura.'),
             h('div', { class: 'row gap4' }, h('button', { class: 'btn ghost', type: 'submit', onclick: () => { vals.reclone = true; } }, 'Clonar de novo'))),
           okLabel: 'Validar de novo',
         });

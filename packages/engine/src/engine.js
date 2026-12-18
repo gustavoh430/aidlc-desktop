@@ -166,7 +166,7 @@ class Engine {
           const changed = await this.pullAndReload();
           if (changed) {
             throw new ActionError('STALE_STATE', this.movedByOther
-              ? 'Outra janela do VS Code gravou neste repositório da squad. A tela foi atualizada com o que está lá; confira e tente de novo. Evite usar a extensão em duas janelas ao mesmo tempo.'
+              ? 'Outra cópia do app gravou neste repositório da squad. A tela foi atualizada com o que está lá; confira e tente de novo. Evite usar o app em duas janelas ao mesmo tempo.'
               : 'Chegaram mudanças da equipe pelo repositório. A tela foi atualizada; confira e tente de novo (RN-78).');
           }
         }
@@ -176,7 +176,7 @@ class Engine {
           const chk = await this.checkRepo();
           throw new ActionError('REPO_REQUIRED', chk.noFolder
             ? (this.o.managed
-              ? 'Demandas, artefatos e workflows são salvos no repositório Git da squad. Clone o repositório: a extensão guarda o clone numa pasta dela, sem mudar a pasta aberta.'
+              ? 'Demandas, artefatos e workflows são salvos no repositório Git da squad. Clone o repositório: o app guarda o clone numa pasta dele, sem mudar a pasta de trabalho.'
               : 'Demandas, artefatos e workflows são salvos no repositório Git da squad. Abra a pasta do clone ou clone o repositório.')
             : chk.ok
               ? (chk.hasStructure ? 'Repositório validado e estrutura .aidlc/ encontrada: confirme para reutilizá-la.' : 'Repositório validado. A estrutura .aidlc/ não existe: confirme para criá-la.')
@@ -203,7 +203,7 @@ class Engine {
 
   async repoAction(action, p) {
     if (action === 'repo.check' && !this.repo) return { check: await this.checkRepo() };
-    if (!this.repo) throw new ActionError('REPO_REQUIRED', this.o.managed ? 'Clone o repositório da squad para conectar.' : 'Abra no VS Code a pasta do clone do repositório da squad.', null, { check: await this.checkRepo() });
+    if (!this.repo) throw new ActionError('REPO_REQUIRED', this.o.managed ? 'Clone o repositório da squad para conectar.' : 'Clone o repositório da squad em Configurações e equipe.', null, { check: await this.checkRepo() });
     if (action === 'repo.check') {
       return { check: await this.checkRepo() };
     }
@@ -240,8 +240,8 @@ class Engine {
     if (!this.repo) {
       chk = { ok: false, isRepo: false, hasStructure: false, noFolder: true, managed: !!this.o.managed,
         checks: [this.o.managed
-          ? { key: 'folder', label: 'Clone do repositório da squad', status: 'error', detail: ws.repo ? `A extensão ainda não clonou ${ws.repo}. A pasta aberta no VS Code pode ser qualquer uma (ex.: o repositório do código).` : 'Cadastre o repositório de artefatos da squad.' }
-          : { key: 'folder', label: 'Pasta do repositório aberta no VS Code', status: 'error', detail: ws.repo ? `Clone ${ws.repo} e abra a pasta.` : 'Abra a pasta do clone do repositório da squad.' }] };
+          ? { key: 'folder', label: 'Clone do repositório da squad', status: 'error', detail: ws.repo ? `O app ainda não clonou ${ws.repo}. A pasta de trabalho pode ser qualquer uma (ex.: o repositório do código).` : 'Cadastre o repositório de artefatos da squad.' }
+          : { key: 'folder', label: 'Pasta de trabalho do repositório', status: 'error', detail: ws.repo ? `Clone ${ws.repo} e abra a pasta.` : 'Clone o repositório da squad em Configurações e equipe.' }] };
     } else {
       chk = await this.repo.check(ws.repo, ws.branch);
       this.info.mode = chk.isRepo ? 'git' : 'norepo';
@@ -455,7 +455,7 @@ class Engine {
       this.lastHead = head;
       await this.o.save(merged);
       this.revision += 1;
-      throw new ActionError('CONFLICT', 'Outra janela do VS Code gravou neste repositório da squad enquanto esta estava aberta. Atualizei o estado com o que está no repositório; confira e tente de novo. Evite abrir a extensão em duas janelas ao mesmo tempo.');
+      throw new ActionError('CONFLICT', 'Outra cópia do app gravou neste repositório da squad enquanto esta estava aberta. Atualizei o estado com o que está no repositório; confira e tente de novo. Evite abrir o app em duas janelas ao mesmo tempo.');
     }
     const files = serialize(next);
     const changed = repo.write(this.rewriteAll ? null : this.lastFiles, files);

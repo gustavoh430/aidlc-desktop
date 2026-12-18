@@ -254,16 +254,16 @@ class Repo {
     const add = (key, label, status, detail) => checks.push({ key, label, status, detail: detail || '' });
     const res = { checks, hasStructure: false, isRepo: false, hasRemote: false, remoteUrl: '', branch: '' };
     if (!this.root || !fs.existsSync(this.root)) {
-      add('folder', this.managed ? 'Clone do repositório da squad' : 'Pasta do repositório aberta no VS Code', 'error',
-        this.managed ? 'A extensão ainda não clonou o repositório da squad.' : 'Abra a pasta do clone do repositório da squad (Arquivo → Abrir Pasta).');
+      add('folder', this.managed ? 'Clone do repositório da squad' : 'Pasta de trabalho do repositório', 'error',
+        this.managed ? 'O app ainda não clonou o repositório da squad.' : 'Clone o repositório da squad em Configurações e equipe.');
       res.ok = false; return res;
     }
-    add('folder', this.managed ? 'Clone da extensão (independe da pasta aberta)' : 'Pasta aberta no VS Code', 'ok', this.managed ? this.root : path.basename(this.root));
+    add('folder', this.managed ? 'Clone do app (independe da pasta de trabalho)' : 'Pasta de trabalho', 'ok', this.managed ? this.root : path.basename(this.root));
     const ver = await git(this.root, ['--version'], { timeout: 5000 });
-    if (ver.code !== 0) { add('git', 'Git instalado', 'error', 'Instale o Git e reabra o VS Code.'); res.ok = false; return res; }
+    if (ver.code !== 0) { add('git', 'Git instalado', 'error', 'Instale o Git e reabra o app.'); res.ok = false; return res; }
     const inside = await this.run(['rev-parse', '--show-toplevel'], { timeout: 5000 });
     if (inside.code !== 0) {
-      add('repo', 'A pasta é um repositório Git', 'error', this.managed ? 'O clone da extensão está danificado. Use "Clonar de novo".' : 'Clone o repositório da squad nesta pasta ou use "Inicializar Git aqui" para testar localmente.');
+      add('repo', 'A pasta é um repositório Git', 'error', this.managed ? 'O clone do app está danificado. Use "Clonar de novo".' : 'Clone o repositório da squad nesta pasta ou use "Inicializar Git aqui" para testar localmente.');
       res.ok = false; return res;
     }
     res.isRepo = true;
@@ -276,14 +276,14 @@ class Repo {
     const br = await this.run(['rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 5000 });
     res.branch = br.code === 0 ? br.stdout.trim() : (await this.run(['symbolic-ref', '--short', 'HEAD'])).stdout.trim();
     this.branch = res.branch;
-    if (expectedBranch && res.branch && res.branch !== expectedBranch) add('branch', 'Branch configurada na squad', 'warn', `A branch atual é ${res.branch}; a squad usa ${expectedBranch}. A extensão usa a branch atual.`);
+    if (expectedBranch && res.branch && res.branch !== expectedBranch) add('branch', 'Branch configurada na squad', 'warn', `A branch atual é ${res.branch}; a squad usa ${expectedBranch}. O app usa a branch atual.`);
     const remote = await this.run(['remote', 'get-url', 'origin'], { timeout: 5000 });
     if (remote.code !== 0) {
       add('remote', 'Remoto origin', 'warn', 'Sem remoto: tudo fica só nesta máquina e não há sincronização com a equipe.');
     } else {
       res.remoteUrl = remote.stdout.trim();
       res.remoteSlug = slugOf(res.remoteUrl);
-      const where = this.managed ? 'O clone da extensão' : 'Pasta aberta';
+      const where = this.managed ? 'O clone do app' : 'Pasta de trabalho';
       if (expectedRepo && !sameRepo(res.remoteUrl, expectedRepo)) {
         res.mismatch = true;
         add('match', `${where} é o repositório da squad (${expectedRepo})`, 'error', this.managed

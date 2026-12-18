@@ -49,17 +49,17 @@ test('clone gerenciado: conecta sem pasta aberta, recupera conflito e clone dani
   assert.equal(bad.error.code, 'VALIDATION');
   await A.ok('settings.save', Object.assign({}, A.state.workspace, { repo: origin }));
 
-  // Sem clone: o motivo fala do clone da extensão, não da pasta aberta
+  // Sem clone: o motivo fala do clone do app, não da pasta aberta
   const r0 = await A.call('demand.create', { title: 'Pix por biometria', workflowId: 'wf-padrao' });
   assert.equal(r0.error.code, 'REPO_REQUIRED');
   assert.ok(r0.error.extra.check.noFolder && r0.error.extra.check.managed);
-  assert.match(r0.error.message, /pasta dela/);
+  assert.match(r0.error.message, /pasta dele/);
 
   // Clona na pasta da extensão e cria a estrutura
   A.setRepo(await managedClone('bruno'));
   const chk = (await A.ok('repo.check')).check;
   assert.ok(chk.ok, JSON.stringify(chk.checks));
-  assert.match(chk.checks[0].label, /Clone da extensão/);
+  assert.match(chk.checks[0].label, /Clone do app/);
   assert.equal((await A.ok('repo.connect', { includeLocal: true })).created, true);
   assert.match(g(origin, 'log', '--oneline', 'main'), /estrutura padrão/);
 

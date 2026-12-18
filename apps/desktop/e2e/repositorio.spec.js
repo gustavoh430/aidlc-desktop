@@ -130,6 +130,14 @@ test('origin vazio: clonar abre o diálogo; criar a estrutura conecta, sincroniz
   const r = await acao(ctx.panel, 'demand.create', { title: 'Pix por biometria', workflowId: 'wf-padrao' });
   expect(r.type).toBe('state');
   await expect.poll(() => commitsDoOrigin().length, { timeout: 30_000 }).toBeGreaterThan(antes);
+  // Q5: a tela Repositório fala a língua do app, sem "VS Code" nem "extensão".
+  await ctx.sidebar.getByRole('button', { name: 'Configurações da squad' }).click();
+  const tela = ctx.panel.locator('[data-tour="set-repo"]');
+  await expect(tela).toBeVisible();
+  await expect(tela).toContainText('Clone do app');
+  const texto = await tela.innerText();
+  expect(texto).not.toMatch(/VS Code/i);
+  expect(texto).not.toMatch(/extensão/i);
   // Nenhum segredo nem cabeçalho de autenticação fica na configuração do clone.
   const raiz = r.view.repo.root;
   expect(() => git(['config', '--get-all', 'http.https://github.com/.extraheader'], raiz)).toThrow(); // sem entradas: o git sai com 1
