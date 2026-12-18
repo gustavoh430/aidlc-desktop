@@ -1,13 +1,21 @@
 {
   "name": "@aidlc/desktop",
+  "productName": "AI-DLC Workbench",
   "private": true,
   "version": "0.0.0",
   "license": "UNLICENSED",
+  "main": "src/main.js",
   "dependencies": {
     "@aidlc/engine": "0.0.0",
     "@aidlc/ui": "0.0.0"
   },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "electron": "45.8.2"
+  },
   "scripts": {
-    "test": "node --test \"test/*.test.js\""
+    "start": "node scripts/electron.js .",
+    "test": "node --test \"test/*.test.js\"",
+    "e2e": "playwright test"
   }
 }
