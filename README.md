@@ -19,7 +19,7 @@ npm test
 
 ## Avisos
 
-- **O CI (Windows e macOS) só roda depois que o usuário fizer push** para o repositório privado. Nenhum push foi feito.
+- **O CI (Windows e macOS) só roda no GitHub, depois do push** para o repositório privado; até o primeiro push, o Windows não foi verificado.
 - **O Windows não foi verificado localmente.** Tudo foi testado apenas no macOS.
 - A versão do Node do CI (`.nvmrc`) deve acompanhar a do Node embutido no Electron. A conferência fica para o incremento 1.
 - Caminhos com espaço já são cobertos localmente. Caminhos com acento ficam para um teste do incremento 1.
