@@ -121,3 +121,43 @@ test('sem ui.showConflict lança Portas faltando', () => {
   const f = () => {};
   assert.throws(() => createArtifactService({ engine: {}, act: f, ui: { notify: f, confirm: f, status: f, openDocument: f, closeDocument: f } }), /Portas faltando/);
 });
+
+test('re-editar após a trava expirar não troca a base: publicar dá conflito', async () => {
+  const { e, svc, of } = await setup();
+  await svc.edit(D, P);
+  e.state.locks.forEach((l) => { l.expiresAt = new Date(Date.now() - 1000).toISOString(); });
+  await e.ok('artifact.lock', { demandId: D, phaseId: P });
+  await e.ok('artifact.saveVersion', { demandId: D, phaseId: P, content: 'v2 de outra pessoa', baseVersion: 1 });
+  await svc.edit(D, P);
+  const r = await svc.publish(docId, 'minha edição baseada na v1');
+  assert.equal(r.ok, false);
+  assert.equal(of('showConflict').length, 1);
+  assert.equal(last(e).version, 2);
+});
+
+test('publish sem base conhecida falha fechado', async () => {
+  const { e, svc, of } = await setup();
+  const r = await svc.publish(docId, 'texto sem origem');
+  assert.equal(r.ok, false);
+  assert.match(of('showConflict')[0][1].message, /Não sei de qual versão/);
+  assert.equal(of('showConflict')[0][1].theirs, last(e).content);
+  assert.equal(last(e).version, 1);
+});
+
+test('depois do conflito, publicar de novo é deliberado e grava a v3', async () => {
+  const { e, svc, of } = await setup();
+  await svc.edit(D, P);
+  await e.ok('artifact.saveVersion', { demandId: D, phaseId: P, content: 'conteúdo da v2', baseVersion: 1 });
+  assert.equal((await svc.publish(docId, 'minha edição')).ok, false);
+  assert.equal((await svc.publish(docId, 'minha edição')).ok, true);
+  assert.equal(last(e).version, 3); assert.equal(last(e).content, 'minha edição');
+  assert.equal(of('showConflict').length, 1);
+});
+
+test('docId sem barra: publish e release não chamam o motor', async () => {
+  const { e, svc } = await setup();
+  const rev = e.revision;
+  assert.deepEqual(await svc.publish('xyz', 'a'), { ok: false });
+  assert.equal(await svc.release('xyz', { dirty: false }), false);
+  assert.equal(e.revision, rev);
+});
