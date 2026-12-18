@@ -393,6 +393,7 @@ async function tratarShell(kind, msg, info) {
     await liberarEditor(ed, msg.dirty === true);
   } else if (cmd === 'statusReady') {
     pronta.status = true;
+    arranjar();
     enviarPara('status', transitorio || mensagemStatus());
   } else if (cmd === 'openLog') abrirLog('app');
   else if (cmd === 'openPrefs') abrirPrefs();
@@ -536,7 +537,10 @@ function criarJanela() {
   });
   [...KINDS, 'status'].forEach(criarViewPrincipal);
   arranjar();
-  win.on('resize', arranjar);
+  // No Windows a barra de menu entra depois da criação e encolhe a área útil sem emitir 'resize';
+  // por isso o layout é refeito também nesses eventos e quando a barra de status termina de carregar.
+  for (const ev of ['resize', 'resized', 'show', 'maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen']) win.on(ev, arranjar);
+  setImmediate(arranjar);
   win.on('close', salvarJanela);
   // Com um editor editável aberto, fechar a janela principal é "sair": passa pelo fluxo que pergunta e libera as travas.
   win.on('close', (e) => {

@@ -56,12 +56,15 @@ test('a barra de status mostra "AI-DLC: só nesta máquina" e o tooltip', async 
   await expect(ctx.status.locator('#status')).toHaveText('AI-DLC: só nesta máquina');
   await expect(ctx.status.locator('#status')).toHaveAttribute('title', /Sem repositório da squad/);
   await expect(ctx.status.locator('#pasta')).toBeHidden();
-  const b = await ctx.app.evaluate(({ BaseWindow }) => {
-    const w = BaseWindow.getAllWindows()[0];
-    return { content: w.getContentSize(), status: w.contentView.children.map((v) => v.getBounds()) };
-  });
-  const barra = b.status.find((r) => r.height === 24);
-  expect(barra).toMatchObject({ x: 0, width: b.content[0], y: b.content[1] - 24 });
+  // O layout pode se acomodar depois da criação (no Windows a barra de menu encolhe a área útil): espera estabilizar.
+  await expect.poll(async () => {
+    const b = await ctx.app.evaluate(({ BaseWindow }) => {
+      const w = BaseWindow.getAllWindows()[0];
+      return { content: w.getContentSize(), status: w.contentView.children.map((v) => v.getBounds()) };
+    });
+    const barra = b.status.find((r) => r.height === 24);
+    return barra && barra.x === 0 && barra.width === b.content[0] && barra.y === b.content[1] - 24;
+  }, { timeout: 5000 }).toBe(true);
 });
 
 test('o aviso de configuração inválida chega ao painel como toast (Foco 4)', async () => {
