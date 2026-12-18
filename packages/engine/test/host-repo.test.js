@@ -7,10 +7,11 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { Engine } = require('../src/engine');
 const { createAct, createRepoService, TokenRepo, tokenEnv } = require('../src/host');
+const { managedParents } = require('../src/git/repo');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-hostrepo-'));
 const gitconfig = path.join(tmp, 'gitconfig');
-fs.writeFileSync(gitconfig, '[user]\n\tname = Teste Fictício\n\temail = teste@exemplo.test\n[init]\n\tdefaultBranch = main\n');
+fs.writeFileSync(gitconfig, '[user]\n\tname = Teste Fictício\n\temail = teste@exemplo.test\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n');
 process.env.GIT_CONFIG_GLOBAL = gitconfig;
 const g = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString();
 const TOKEN = 'gho_falso123';
@@ -74,14 +75,15 @@ test('sem workspace.repo: aviso exato e nada é clonado', async () => {
 
 test('origin vazio: clone pede o diálogo; connect com includeLocal cria .aidlc/ no origin', async (t) => {
   const origin = bareOrigin();
-  const { e, ok, svc, seen } = await setup(origin);
+  const { e, ok, svc, seen, storageDir } = await setup(origin);
   t.after(() => e.dispose());
   const r = await svc.clone();
   assert.equal(r.ok, true);
   assert.equal(seen.flow, 1);
   assert.equal(e.connected, false);
   assert.equal(e.o.requireRepo, true);
-  assert.ok(svc.cloneRoot() && svc.cloneRoot().includes('Armazém'));
+  // No Windows o clone vai para o caminho curto em %LOCALAPPDATA%; nos outros, para dentro de storageDir.
+  assert.ok(svc.cloneRoot() && managedParents(origin, { storageDir }).some((p) => svc.cloneRoot().startsWith(p)));
   assert.equal((await ok('repo.connect', { includeLocal: true })).created, true);
   assert.match(g(origin, 'log', '--oneline', 'main'), /estrutura padrão/);
 });

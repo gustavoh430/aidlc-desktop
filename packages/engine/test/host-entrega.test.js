@@ -13,12 +13,12 @@ const { makeCtx } = require('../src/core/util');
 const lc = require('../src/core/lifecycle');
 const wf = require('../src/core/workflow');
 const appsMod = require('../src/core/apps');
-const { git, appCloneParent } = require('../src/git/repo');
+const { git, gitEnv, appCloneParent } = require('../src/git/repo');
 const { createDeliveryService } = require('../src/host');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-hostentrega-'));
 const gitconfig = path.join(tmp, 'gitconfig');
-fs.writeFileSync(gitconfig, '[user]\n\tname = Teste Fictício\n\temail = teste@exemplo.test\n[init]\n\tdefaultBranch = main\n');
+fs.writeFileSync(gitconfig, '[user]\n\tname = Teste Fictício\n\temail = teste@exemplo.test\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n');
 process.env.GIT_CONFIG_GLOBAL = gitconfig;
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const TOKEN = 'gho_falso123';
@@ -303,9 +303,11 @@ test('git de rede recusado por credencial: tenta de novo com o token só no ambi
   const fetches = calls.filter((c) => c.args[0] === 'fetch');
   assert.equal(fetches.length, 2);
   assert.equal(fetches[0].env, undefined);
-  assert.equal(fetches[1].env.GIT_CONFIG_KEY_0, 'http.https://github.com/.extraheader');
-  assert.equal(fetches[1].env.GIT_CONFIG_VALUE_0, `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`);
-  assert.equal(fetches[1].env.GIT_CONFIG_COUNT, '1');
+  // R8: o cabeçalho entra no próximo índice depois dos GIT_CONFIG_* do gitEnv (no Windows, o 0 é o core.longpaths).
+  const n = Number(gitEnv().GIT_CONFIG_COUNT) || 0;
+  assert.equal(fetches[1].env[`GIT_CONFIG_KEY_${n}`], 'http.https://github.com/.extraheader');
+  assert.equal(fetches[1].env[`GIT_CONFIG_VALUE_${n}`], `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`);
+  assert.equal(fetches[1].env.GIT_CONFIG_COUNT, String(n + 1));
   const everything = JSON.stringify(calls.map((c) => c.args)) + seen.logs.join('\n');
   assert.ok(!everything.includes(TOKEN));
   assert.ok(!everything.includes(Buffer.from(`x-access-token:${TOKEN}`).toString('base64')));
