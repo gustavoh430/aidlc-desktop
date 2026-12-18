@@ -40,7 +40,7 @@ As páginas novas (status, log, Configurações, editor) são estáticas, com CS
 - **Ruling P3: comandos que continuam adiados.** `cloneRepo`, `recloneRepo`, `addToWorkspace`, `openConfigFolder`, `openChat`, `codeDiff` e `openPr` continuam com o aviso "ainda não está disponível" (dependem dos incrementos 3 e 4). Saem do adiado: `editArtifact`, `openArtifactFile`, `publishArtifact`, `openFailureLog` e `showTeamsLog`.
 - **Ruling P4: as 5 configurações.** São as mesmas da v2, com os mesmos padrões e limites. Elas ficam salvas e visíveis em Configurações, mas só passam a ter efeito com os provedores (incremento 4). A tela diz isso numa linha.
 - **Ruling P5: estado inválido.** Continua como no incremento 1: o arquivo vai para `state.json.invalido` e o app recomeça pelo exemplo. Agora a pessoa também recebe um aviso na tela e uma linha no log `app`.
-- **Ruling P6: revisão Electron.** O agente `electron-pro` não está disponível nesta sessão. O plano foi revisado por um agente geral no modelo mais capaz, com o mesmo foco (Electron 45, segurança, Monaco, Playwright, electron-builder), e as correções entram como Rulings P7 em diante.
+- **Ruling P6: electron-pro.** Esta sessão não carrega agentes novos no meio do caminho. Por isso o `electron-pro` é despachado como agente geral, com a definição que o usuário forneceu (`~/Downloads/electron-pro.md`) colada como instruções de papel, e no modelo declarado nela (sonnet). Antes da execução, o plano foi revisado por um agente geral no modelo mais capaz, com o mesmo foco (Electron 45, segurança, Monaco, Playwright, electron-builder); as correções estão nos Rulings P7 a P15.
 - **Ruling P7: CSP do editor, estática.** O Monaco 0.58.0 não lê `csp-nonce`: o helper que cria `<style>` em `min/vs/editor-*.js` não usa nonce. O diff editor também usa o atributo `style`. Por isso o `editor.html` traz no `<meta>` a CSP `default-src 'none'; script-src app:; style-src app: 'unsafe-inline'; img-src app: data:; font-src app: data:; worker-src blob:`, sem cabeçalho e sem nonce. O `font-src data:` é necessário porque o codicon vem embutido como `data:` no `editor.main.css`. O `script-src` nunca ganha `unsafe-*`.
 - **Ruling P8: workers padrão do Monaco.** O `MonacoEnvironment` não é definido, porque o `editor.main.js` sobrescreve o que houver. O worker padrão é um `blob:` que faz `importScripts` de `app://ui/monaco/vs/assets/editor.worker-*.js`. O e2e falha se o console mostrar "Content Security Policy" ou "Could not create web worker".
 - **Ruling P9: raiz do Monaco.** É `path.dirname(require.resolve('monaco-editor', { paths: [UI_ROOT] }))`, que dá `…/min/vs`. `require.resolve('monaco-editor/package.json')` lança erro, porque o `exports` do pacote não expõe esse arquivo. A assinatura passa a ser `resolveAppUrl(url, uiRoot, roots = {})`, com `roots.monaco` apontando para a pasta `min`. A checagem `startsWith(raiz + sep)` vale contra essa raiz.
@@ -237,7 +237,7 @@ O `HH:MM` usa `toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' 
 
 ### Task 4 (Tarefa 4): barra de status, avisos, log, Configurações e pasta de trabalho (Electron)
 
-**Implementador:** agente geral no modelo mais capaz, com o foco em Electron do incremento 1 (o agente `electron-pro` não está disponível nesta sessão).
+**Implementador:** `electron-pro`, despachado como agente geral com a definição do usuário (`~/Downloads/electron-pro.md`) como instruções de papel (Ruling P6).
 
 **Files:**
 - Create: `packages/ui/shell/{status,log,prefs}.html`, `packages/ui/shell/{status,log,prefs}.js`, `packages/ui/shell/shell.css`
@@ -305,7 +305,7 @@ O que a Task faz:
 
 ### Task 5 (Tarefa 5): Monaco servido, empacotado e só para leitura (Electron)
 
-**Implementador:** agente geral no modelo mais capaz, com foco em Electron.
+**Implementador:** `electron-pro`, despachado como agente geral com a definição do usuário (`~/Downloads/electron-pro.md`) como instruções de papel (Ruling P6).
 
 **Files:**
 - Create: `packages/ui/shell/editor.html`, `packages/ui/shell/editor.js` (modo leitura), `apps/desktop/scripts/check-asar.js`
@@ -342,7 +342,7 @@ O que a Task faz:
 
 ### Task 6 (Tarefa 6): editar, publicar, conflito, fechar e sair (Electron)
 
-**Implementador:** agente geral no modelo mais capaz, com foco em Electron.
+**Implementador:** `electron-pro`, despachado como agente geral com a definição do usuário (`~/Downloads/electron-pro.md`) como instruções de papel (Ruling P6).
 
 **Files:**
 - Modify: `packages/ui/shell/editor.js`, `apps/desktop/src/main.js`, `packages/ui/media/sidebar.js` (só a condição do Ruling P15, se aprovada), `apps/desktop/README.md`
