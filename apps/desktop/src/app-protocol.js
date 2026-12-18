@@ -1,7 +1,8 @@
 'use strict';
 const path = require('node:path');
 
-const RAIZES = new Set(['shell', 'media']);
+// `monaco` não é uma pasta de uiRoot: vem de roots.monaco (a pasta `min` do monaco-editor, Ruling P9).
+const RAIZES = new Set(['shell', 'media', 'monaco']);
 const TIPOS = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -10,7 +11,7 @@ const TIPOS = {
   '.woff2': 'font/woff2',
 };
 
-function resolveAppUrl(url, uiRoot) {
+function resolveAppUrl(url, uiRoot, roots = {}) {
   if (typeof url !== 'string') return null;
   const m = /^app:\/\/([^/?#]*)(\/[^?#]*)?(?:[?#].*)?$/.exec(url);
   if (!m || m[1] !== 'ui' || !m[2]) return null;
@@ -27,8 +28,14 @@ function resolveAppUrl(url, uiRoot) {
     segmentos.push(seg);
   }
   if (segmentos.length < 2 || !RAIZES.has(segmentos[0])) return null;
-  const raiz = path.resolve(uiRoot);
-  const alvo = path.resolve(raiz, ...segmentos);
+  let raiz = path.resolve(uiRoot);
+  let resto = segmentos;
+  if (segmentos[0] === 'monaco') {
+    if (!roots || typeof roots.monaco !== 'string' || !roots.monaco) return null;
+    raiz = path.resolve(roots.monaco);
+    resto = segmentos.slice(1);
+  }
+  const alvo = path.resolve(raiz, ...resto);
   if (!alvo.startsWith(raiz + path.sep)) return null;
   return alvo;
 }

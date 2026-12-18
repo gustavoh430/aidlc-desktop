@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createJsonStore } = require('../src/store');
 const { createHost } = require('../src/host');
+const { createConfig } = require('../src/config');
 const { TOURS } = require('@aidlc/engine/src/core/tour');
 
 const AVISO_DEMO = 'AI-DLC: no modo demo isso fica desligado (nada vai para o repositório, o chat ou o editor). Saia do tour para usar.';
@@ -19,14 +20,26 @@ function montar(opts = {}) {
   const prefsStore = createJsonStore(path.join(pasta, 'prefs.json'));
   const enviadas = [];
   const logs = [];
+  const ui = {
+    calls: [],
+    notify(l, t) { this.calls.push(['notify', l, t]); },
+    confirm: async () => true,
+    status(t) { this.calls.push(['status', t]); },
+    openDocument(d) { this.calls.push(['openDocument', d]); },
+    showConflict(c) { this.calls.push(['showConflict', c]); },
+    closeDocument(id) { this.calls.push(['closeDocument', id]); },
+    openLog(c) { this.calls.push(['openLog', c]); },
+  };
+  const config = createConfig(createJsonStore(path.join(pasta, 'config.json')));
   const host = createHost({
     stateStore, prefsStore,
     send: (kind, msg) => enviadas.push({ kind, msg }),
     confirm: async () => (opts.confirm === undefined ? true : opts.confirm),
-    log: (l) => logs.push(l),
+    log: (c, l) => logs.push(l),
+    ui, config,
   });
   const limpar = async () => { host.dispose(); await stateStore.flush(); await prefsStore.flush(); fs.rmSync(dir, { recursive: true, force: true }); };
-  return { host, enviadas, logs, pasta, stateStore, limpar };
+  return { host, enviadas, logs, ui, config, pasta, stateStore, limpar };
 }
 const ready = (host) => host.handle('sidebar', { requestId: 'init', action: 'ready', payload: {}, stateRevision: 0 });
 const tipos = (env, kind) => env.filter((e) => kind === undefined || e.kind === null || e.kind === kind).map((e) => e.msg.type);
@@ -186,5 +199,91 @@ test('modo demo: ação desconhecida recebe erro e não chega ao tour', async ()
     t.enviadas.length = 0;
     await t.host.handle('panel', { requestId: 'z', action: 'nao.existe', payload: {} });
     assert.deepEqual(t.enviadas, [{ kind: 'panel', msg: { type: 'error', requestId: 'z', message: 'Ação desconhecida.' } }]);
+  } finally { await t.limpar(); }
+});
+
+async function configurar(t) {
+  await t.host.init();
+  await ready(t.host);
+  for (const action of ['setup.fillExample', 'setup.complete', 'settings.save']) {
+    await t.stateStore.flush();
+    const payload = action === 'settings.save' ? { ...t.stateStore.read().workspace, currentMemberId: 'mb-diego' } : {};
+    const rev = t.enviadas.filter((e) => e.msg.type === 'state').at(-1)?.msg.revision ?? 0;
+    await t.host.handle('panel', { requestId: action, action, payload, stateRevision: rev });
+  }
+}
+
+test('host: editArtifact abre o documento editável para a Diego', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    await t.host.handle('panel', { type: 'ui', command: 'editArtifact', demandId: 'dm-pix-200', phaseId: 'ph-quality' });
+    const abertura = t.ui.calls.find((c) => c[0] === 'openDocument');
+    assert.ok(abertura, JSON.stringify(t.ui.calls));
+    assert.equal(abertura[1].readOnly, false);
+    assert.equal(abertura[1].docId, 'dm-pix-200|ph-quality');
+  } finally { await t.limpar(); }
+});
+
+test('host: openFailureLog sem falha avisa com info', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    await t.host.handle('panel', { type: 'ui', command: 'openFailureLog', demandId: 'dm-pix-200', phaseId: 'ph-quality' });
+    assert.ok(t.ui.calls.some((c) => c[0] === 'notify' && c[1] === 'info'));
+  } finally { await t.limpar(); }
+});
+
+test('host: showTeamsLog abre o log teams', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await t.host.handle('panel', { type: 'ui', command: 'showTeamsLog' });
+    assert.deepEqual(t.ui.calls.find((c) => c[0] === 'openLog'), ['openLog', 'teams']);
+  } finally { await t.limpar(); }
+});
+
+test('host: no modo demo, editArtifact dá AVISO_DEMO e codeDiff segue AVISO_AINDA', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    await t.host.handle('panel', { type: 'ui', command: 'codeDiff' });
+    assert.equal(t.enviadas.at(-1).msg.message, AVISO_AINDA);
+    await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'start', tourId: TOURS.find((x) => !x.guide).id });
+    t.enviadas.length = 0;
+    await t.host.handle('panel', { type: 'ui', command: 'editArtifact', demandId: 'a', phaseId: 'b' });
+    assert.equal(t.enviadas.at(-1).msg.message, AVISO_DEMO);
+    assert.ok(!t.ui.calls.some((c) => c[0] === 'openDocument'));
+  } finally { await t.limpar(); }
+});
+
+test('host: statusNow é local sem repositório e onDocument roteia release', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    assert.equal(t.host.statusNow().kind, 'local');
+    await t.host.handle('panel', { type: 'ui', command: 'editArtifact', demandId: 'dm-pix-200', phaseId: 'ph-quality' });
+    assert.equal(await t.host.onDocument('dm-pix-200|ph-quality', 'release', { dirty: false }), true);
+  } finally { await t.limpar(); }
+});
+
+test('host: squadKeyNow e folderNow seguem a pasta escolhida (Foco 5)', async () => {
+  const t = montar();
+  try {
+    assert.equal(t.host.squadKeyNow(), null);
+    assert.equal(t.host.folderNow(), null);
+    await t.host.init();
+    const chave = t.host.squadKeyNow();
+    assert.equal(typeof chave, 'string');
+    assert.equal(t.host.folderNow(), null);
+    const pasta = path.join(t.pasta, 'trabalho');
+    fs.mkdirSync(pasta);
+    assert.equal(t.config.setFolder(chave, pasta), null);
+    assert.deepEqual(t.host.folderNow(), { path: pasta, exists: true });
+    assert.match(t.host.statusNow().tooltip, /Pasta de trabalho: /);
+    fs.rmdirSync(pasta);
+    assert.equal(t.host.folderNow().exists, false);
+    assert.match(t.host.statusNow().tooltip, /não encontrada/);
   } finally { await t.limpar(); }
 });

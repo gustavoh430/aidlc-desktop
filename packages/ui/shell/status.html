@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src app:; style-src app:; img-src app: data:; font-src app:">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="../media/styles.css">
+<link rel="stylesheet" href="shell.css">
+<title>AI-DLC Workbench</title>
+</head>
+<body class="status">
+<span id="status" class="status-texto" role="status"></span>
+<span id="pasta" class="status-pasta" hidden>
+  <button type="button" id="btn-outra" class="link">Escolher outra</button>
+</span>
+<span class="status-acoes">
+  <button type="button" id="btn-log" class="link">Log</button>
+  <button type="button" id="btn-prefs" class="link">Configurações</button>
+  <button type="button" id="btn-pasta" class="link">Pasta…</button>
+</span>
+<script src="status.js"></script>
+</body>
+</html>

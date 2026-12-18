@@ -50,3 +50,37 @@ test('contentType conhecidos e padrão', () => {
   assert.equal(contentType('a.woff2'), 'font/woff2');
   assert.equal(contentType('a.bin'), 'application/octet-stream');
 });
+
+test('resolve o Monaco dentro de roots.monaco', () => {
+  const monaco = path.join(raiz, 'node_modules', 'monaco-editor', 'min');
+  const roots = { monaco };
+  assert.equal(resolveAppUrl('app://ui/monaco/vs/loader.js', uiRoot, roots), path.join(monaco, 'vs', 'loader.js'));
+  assert.equal(
+    resolveAppUrl('app://ui/monaco/vs/assets/editor.worker-AbC.js?x=1', uiRoot, roots),
+    path.join(monaco, 'vs', 'assets', 'editor.worker-AbC.js')
+  );
+});
+
+test('monaco sem roots.monaco não resolve', () => {
+  assert.equal(resolveAppUrl('app://ui/monaco/vs/loader.js', uiRoot), null);
+  assert.equal(resolveAppUrl('app://ui/monaco/vs/loader.js', uiRoot, {}), null);
+});
+
+for (const url of [
+  'app://ui/monaco/../package.json',
+  'app://ui/monaco/vs/%2e%2e/%2e%2e/package.json',
+  'app://ui/monaco/vs/..%2f..%2fpackage.json',
+  'app://ui/monaco/vs/..\\..\\package.json',
+  'app://ui/monaco/',
+  'app://ui/monaco',
+]) {
+  test(`monaco rejeita ${url}`, () => {
+    assert.equal(resolveAppUrl(url, uiRoot, { monaco: path.join(raiz, 'm', 'min') }), null);
+  });
+}
+
+test('roots.monaco não abre as outras raízes nem permite raiz arbitrária', () => {
+  const roots = { monaco: path.join(raiz, 'm', 'min'), outra: '/etc' };
+  assert.equal(resolveAppUrl('app://ui/outra/passwd', uiRoot, roots), null);
+  assert.equal(resolveAppUrl('app://ui/shell/sidebar.html', uiRoot, roots), path.join(uiRoot, 'shell', 'sidebar.html'));
+});

@@ -1,5 +1,6 @@
 'use strict';
-// Cola com o Electron: janela com duas WebContentsView, protocolo app://, IPC validado, segurança e instância única.
+// Cola com o Electron: janela com três WebContentsView (barra lateral, painel, barra de status), janelas de log e de Configurações,
+// protocolo app://, IPC validado por registro de páginas, segurança e instância única.
 // A lógica (motor, tours, roteamento) fica em host.js, que não conhece o Electron.
 const path = require('node:path');
 const fs = require('node:fs');
@@ -25,8 +26,18 @@ const { createJsonStore } = require('./store');
 const { resolveAppUrl, contentType } = require('./app-protocol');
 const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
+const { createConfig } = require('./config');
+const { createLogHub } = require('./log-hub');
+const { SETTINGS } = require('@aidlc/engine/src/host');
+const elog = require('electron-log/main');
+// O electron-log registra um canal IPC próprio ao ser importado; ele não passa pelo registro de páginas nem pela máscara.
+ipcMain.removeAllListeners('__ELECTRON_LOG__');
+try { ipcMain.removeHandler('__ELECTRON_LOG__'); } catch { /* sem handler */ }
 
 const UI_ROOT = path.dirname(require.resolve('@aidlc/ui/package.json'));
+// Ruling P9: a pasta `min` do monaco-editor (require.resolve de 'monaco-editor/package.json' falha: o `exports` não o expõe).
+const MONACO_ROOT = path.dirname(path.dirname(require.resolve('monaco-editor', { paths: [UI_ROOT] })));
+const RAIZES = { monaco: MONACO_ROOT };
 const TITULO = 'AI-DLC Workbench';
 const FUNDO = '#0F172A';
 const LARGURA_SIDEBAR = 360;
@@ -36,61 +47,395 @@ const SMOKE_LIMITE_MS = (() => {
   return Number.isInteger(n) && n > 0 ? n : 30_000;
 })();
 const KINDS = ['sidebar', 'panel'];
+const ALTURA_STATUS = 24;
+const CANAIS_LOG = ['app', 'git', 'execucao', 'teams', 'todos'];
+// Ruling P11: cada tipo de página só manda os comandos desta tabela (msg.type === 'host', nunca `action`).
+const COMANDOS = {
+  status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder']),
+  log: new Set(['logReady', 'logChannel']),
+  prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder']), // chooseFolder: o botão "Escolher…" da seção de pasta
+  editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
+};
 
 const dados = app.getPath('userData');
 const stateStore = createJsonStore(path.join(dados, 'state.json'));
 const prefsStore = createJsonStore(path.join(dados, 'prefs.json'));
+const configStore = createJsonStore(path.join(dados, 'config.json'));
 const windowStore = createJsonStore(path.join(dados, 'window.json')); // só writeSync
 
-const log = (line) => console.log('[aidlc]', line);
+// Ruling P13: o arquivo de log fica na pasta de dados (o padrão do macOS, ~/Library/Logs, fugiria do isolamento do e2e).
+elog.transports.file.resolvePathFn = () => path.join(dados, 'logs', 'main.log');
+const hub = createLogHub({ write: (linha) => elog.info(linha) }); // o hub mascara segredos antes de gravar
+const log = hub.log;
 
 let win = null;
 let host = null;
+let config = null;
 let hostPronto = null;
-const views = { sidebar: null, panel: null };
-const pronta = { sidebar: false, panel: false }; // a tela já mandou o primeiro `ready`
+let ui = null;
+const views = { sidebar: null, panel: null, status: null };
+const secundarias = { log: null, prefs: null }; // { win, view, canal? }: uma janela de cada
+const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode falar pelo IPC (Ruling P11)
+const editores = new Map(); // docId -> { win, view, doc, pronto, dirty, liberado, perguntando, publicando, conflito }: uma janela de editor por documento
+let saindo = false; // a saída já foi decidida: nada mais a perguntar
+let encerrando = false; // a pergunta de saída está em andamento
+let paiDialogo = null; // janela que serve de pai do ui.confirm (a do editor que pergunta)
+// sidebar/panel: a tela já mandou o primeiro `ready`; status/log/prefs: já mandaram o `*Ready`
+const pronta = { sidebar: false, panel: false, status: false, log: false, prefs: false };
+let transitorio = null; // texto temporário da barra de status (ui.status)
+let timerStatus = null;
+let statusAgendado = false;
 const fila = { sidebar: [], panel: [] }; // mensagens guardadas até o `ready`
 const smoke = { sidebar: false, panel: false }; // recebeu o primeiro `state` depois do `ready`
 
 // ---------- Envio para as telas ----------
+// Depois que a view é desmontada, `view.webContents` pode ser undefined: todo acesso passa por aqui.
+function wcVivo(v) {
+  const wc = v && v.webContents;
+  return wc && !wc.isDestroyed() ? wc : null;
+}
+
+function fecharView(v) {
+  const wc = wcVivo(v);
+  if (wc) wc.close();
+}
+
 function entregar(kind, msg) {
   const v = views[kind];
-  if (!v || v.webContents.isDestroyed()) return;
-  v.webContents.send('aidlc:message', msg);
+  const wc = wcVivo(v);
+  if (!wc) return;
+  wc.send('aidlc:message', msg);
   if (SMOKE && msg && msg.type === 'state' && !smoke[kind]) {
     smoke[kind] = true;
     if (KINDS.every((k) => smoke[k])) {
-      log('smoke: as duas telas estão prontas e receberam o estado');
+      log('app', 'smoke: as duas telas estão prontas e receberam o estado');
       app.quit();
     }
   }
 }
 
 function send(kind, msg) {
+  if (msg && (msg.type === 'state' || msg.type === 'tour')) agendarStatus(); // onState e saída do tour
   for (const k of kind ? [kind] : KINDS) {
     if (pronta[k]) entregar(k, msg);
     else fila[k].push(msg);
   }
 }
 
-function confirm(message) {
-  const opcoes = { type: 'warning', title: TITULO, message, buttons: ['Cancelar', 'Restaurar'], defaultId: 0, cancelId: 0 };
+function confirm(message, button = 'Restaurar') {
+  const opcoes = { type: 'warning', title: TITULO, message, buttons: ['Cancelar', button], defaultId: 0, cancelId: 0 };
   const p = win && !win.isDestroyed() ? dialog.showMessageBox(win, opcoes) : dialog.showMessageBox(opcoes);
   return p.then((r) => r.response === 1);
 }
 
+// ui.confirm: o botão de ação vem primeiro e o padrão é "Cancelar".
+function confirmarUi(message, button = 'Confirmar') {
+  const opcoes = { type: 'warning', title: TITULO, message, buttons: [button, 'Cancelar'], defaultId: 1, cancelId: 1 };
+  const pai = paiDialogo && !paiDialogo.isDestroyed() ? paiDialogo : win && !win.isDestroyed() ? win : null;
+  const p = pai ? dialog.showMessageBox(pai, opcoes) : dialog.showMessageBox(opcoes);
+  return p.then((r) => r.response === 0);
+}
+
+// ---------- Barra de status ----------
+function mensagemStatus() {
+  const s = host.statusNow();
+  const f = host.folderNow();
+  return { type: 'status', text: s.text, tooltip: s.tooltip, kind: s.kind, transient: false, folderMissing: !!(f && f.exists === false) };
+}
+
+function enviarPara(kind, msg) {
+  const v = kind === 'log' || kind === 'prefs' ? secundarias[kind] && secundarias[kind].view : views[kind];
+  const wc = wcVivo(v);
+  if (wc) wc.send('aidlc:message', msg);
+}
+
+function atualizarStatus() {
+  if (transitorio || !pronta.status || !host) return;
+  try {
+    enviarPara('status', mensagemStatus());
+  } catch (e) {
+    log('app', `não foi possível atualizar a barra de status: ${e.message}`);
+  }
+}
+
+function agendarStatus() {
+  if (statusAgendado) return;
+  statusAgendado = true;
+  setImmediate(() => { statusAgendado = false; atualizarStatus(); });
+}
+
+function statusTemporario(text, ms) {
+  clearTimeout(timerStatus);
+  const dur = Number.isFinite(ms) && ms > 0 ? Math.min(ms, 60_000) : 3000;
+  transitorio = { type: 'status', text: String(text), tooltip: '', kind: 'info', transient: true, folderMissing: false };
+  enviarPara('status', transitorio);
+  timerStatus = setTimeout(() => { transitorio = null; atualizarStatus(); }, dur);
+}
+
+// ---------- Janela de log e de Configurações ----------
+function mensagemLog() {
+  const s = secundarias.log;
+  const lines = hub.lines(s.canal === 'todos' ? undefined : s.canal).slice(-2000);
+  return { type: 'log', lines, channel: s.canal };
+}
+
+function mensagemPrefs() {
+  return { type: 'prefs', schema: SETTINGS, values: config.settings(), problems: config.problems(), folder: host.folderNow() };
+}
+
+// Linhas novas do log chegam ao vivo à janela de log, se ela está pronta e o canal combina.
+hub.subscribe((line) => {
+  const s = secundarias.log;
+  if (!s || !pronta.log || s.win.isDestroyed()) return;
+  if (s.canal === 'todos' || s.canal === line.channel) enviarPara('log', { type: 'log.line', line });
+});
+
+function mostrar(w) {
+  if (w.isMinimized()) w.restore();
+  w.show();
+  w.focus();
+}
+
+function criarShell(kind, { width, height, title }) {
+  const w = new BaseWindow({ width, height, title, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView(kind);
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  w.on('closed', () => {
+    pronta[kind] = false;
+    secundarias[kind] = null;
+    fecharView(v);
+  });
+  secundarias[kind] = { win: w, view: v, canal: 'app' };
+  w.show();
+  return secundarias[kind];
+}
+
+function abrirLog(canal) {
+  const c = CANAIS_LOG.includes(canal) ? canal : 'app';
+  const atual = secundarias.log;
+  if (atual && !atual.win.isDestroyed()) {
+    atual.canal = c;
+    mostrar(atual.win);
+    if (pronta.log) enviarPara('log', mensagemLog());
+    return;
+  }
+  criarShell('log', { width: 900, height: 600, title: `${TITULO}: log` }).canal = c;
+}
+
+function abrirPrefs() {
+  const atual = secundarias.prefs;
+  if (atual && !atual.win.isDestroyed()) {
+    mostrar(atual.win);
+    if (pronta.prefs) enviarPara('prefs', mensagemPrefs());
+    return;
+  }
+  criarShell('prefs', { width: 640, height: 560, title: `${TITULO}: Configurações` });
+}
+
+async function escolherPasta() {
+  const chave = host.squadKeyNow();
+  if (!chave) { ui.notify('warn', 'Ainda não há uma squad configurada para escolher a pasta de trabalho.'); return; }
+  const opcoes = { title: 'Pasta de trabalho', properties: ['openDirectory', 'createDirectory'] };
+  const r = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, opcoes) : await dialog.showOpenDialog(opcoes);
+  if (r.canceled || !r.filePaths || !r.filePaths[0]) return;
+  const erro = config.setFolder(chave, r.filePaths[0]);
+  if (erro) { ui.notify('warn', erro); return; }
+  log('app', `pasta de trabalho: ${r.filePaths[0]}`);
+  atualizarStatus();
+  if (secundarias.prefs && pronta.prefs) enviarPara('prefs', mensagemPrefs());
+}
+
+// ---------- Editor de documentos (leitura e edição com trava) ----------
+const editavel = (ed) => ed.doc.readOnly === false;
+
+function enviarDoc(ed) {
+  const d = ed.doc;
+  const msg = { type: 'doc', docId: d.docId, title: d.title, language: d.language || 'markdown', content: d.content, readOnly: d.readOnly !== false, lock: d.lock || null };
+  const wc = wcVivo(ed.view);
+  if (wc) wc.send('aidlc:message', msg);
+}
+
+function enviarConflito(ed) {
+  const wc = wcVivo(ed.view);
+  if (wc && ed.conflito) wc.send('aidlc:message', { type: 'conflict', ...ed.conflito });
+}
+
+function abrirDocumento(doc) {
+  if (!doc || typeof doc.docId !== 'string' || !doc.docId) return;
+  const atual = editores.get(doc.docId);
+  if (atual && !atual.win.isDestroyed()) {
+    // Um documento editável nunca é trocado por um só de leitura (a trava vazaria), e uma janela editável já pronta
+    // só é focada: reenviar o documento apagaria o que a pessoa digitou.
+    if (!(editavel(atual) && (doc.readOnly !== false || atual.pronto))) {
+      atual.doc = doc;
+      atual.win.setTitle(String(doc.title || 'Documento'));
+      if (atual.pronto) enviarDoc(atual);
+    }
+    mostrar(atual.win);
+    return;
+  }
+  const title = String(doc.title || 'Documento');
+  const w = new BaseWindow({ width: 1000, height: 720, title, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView('editor', { docId: doc.docId });
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  const ed = { win: w, view: v, doc, pronto: false, dirty: false, liberado: false, perguntando: false, publicando: false, conflito: null };
+  editores.set(doc.docId, ed);
+  // Ruling P10: fechar um editor editável passa sempre pela liberação da trava (pergunta antes se há alterações).
+  w.on('close', (e) => {
+    if (!editavel(ed) || ed.liberado) return;
+    e.preventDefault();
+    if (ed.perguntando) return;
+    liberarEditor(ed).catch((err) => log('app', `erro ao liberar a trava de ${doc.docId}: ${err && err.message ? err.message : err}`));
+  });
+  w.on('closed', () => {
+    if (editores.get(doc.docId) === ed) editores.delete(doc.docId);
+    fecharView(v);
+  });
+  w.show();
+}
+
+// Pede ao motor para liberar a trava. Com alterações, o motor pergunta (ui.confirm) com a janela do editor como pai.
+// Devolve true se liberou (o motor já fechou o documento por ui.closeDocument) e false se a pessoa cancelou.
+async function liberarEditor(ed, dirtyExtra = false) {
+  if (ed.perguntando) return false;
+  ed.perguntando = true;
+  paiDialogo = ed.win;
+  try {
+    await hostPronto;
+    const ok = await host.onDocument(ed.doc.docId, 'release', { dirty: ed.dirty || dirtyExtra });
+    if (ok && !ed.win.isDestroyed()) { ed.liberado = true; ed.win.close(); }
+    return !!ok;
+  } finally {
+    ed.perguntando = false;
+    if (paiDialogo === ed.win) paiDialogo = null;
+  }
+}
+
+// ui.closeDocument: publicar ou liberar já resolveu a trava, então a janela fecha sem perguntar.
+function fecharDocumento(docId) {
+  const ed = editores.get(docId);
+  if (ed && !ed.win.isDestroyed()) {
+    ed.liberado = true;
+    ed.win.close();
+  }
+}
+
+// ui.showConflict: o editor troca para o diff (versão atual à esquerda, edição da pessoa à direita).
+function mostrarConflito(c) {
+  const ed = c && editores.get(c.docId);
+  if (!ed || ed.win.isDestroyed()) return;
+  ed.conflito = { docId: c.docId, title: c.title, theirs: c.theirs, mine: c.mine, message: c.message };
+  ed.dirty = true; // o texto só existe na janela até ser publicado
+  if (ed.pronto) enviarConflito(ed);
+  mostrar(ed.win);
+}
+
+function temEditorEditavel() {
+  return [...editores.values()].some((ed) => !ed.win.isDestroyed() && editavel(ed) && !ed.liberado);
+}
+
+// Antes de sair: libera a trava de cada editor editável, em sequência. Qualquer "Cancelar" cancela a saída.
+async function liberarEditores() {
+  for (const ed of [...editores.values()]) {
+    if (ed.win.isDestroyed() || !editavel(ed) || ed.liberado) continue;
+    mostrar(ed.win);
+    if (!(await liberarEditor(ed))) return false;
+  }
+  return true;
+}
+
 // ---------- IPC: um canal da tela para o principal ----------
+const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
+
+async function tratarShell(kind, msg, info) {
+  const cmd = simples(msg) && typeof msg.command === 'string' ? msg.command : null;
+  if (!simples(msg) || msg.type !== 'host' || 'action' in msg || !cmd || !(COMANDOS[kind] || new Set()).has(cmd)) {
+    log('app', `mensagem ignorada da página ${kind}: ${String(cmd).slice(0, 40)}`);
+    return;
+  }
+  await hostPronto;
+  if (cmd === 'docReady') {
+    // O docId vem do registro, nunca da mensagem (Ruling P11).
+    const ed = info && info.docId ? editores.get(info.docId) : null;
+    if (!ed || !wcVivo(ed.view)) return;
+    ed.pronto = true;
+    enviarDoc(ed);
+    enviarConflito(ed);
+  } else if (cmd === 'docDirty') {
+    const ed = info && info.docId ? editores.get(info.docId) : null;
+    if (ed && editavel(ed) && typeof msg.dirty === 'boolean') ed.dirty = ed.conflito ? true : msg.dirty;
+  } else if (cmd === 'docPublish') {
+    const ed = info && info.docId ? editores.get(info.docId) : null;
+    if (!ed || !wcVivo(ed.view) || !editavel(ed) || typeof msg.content !== 'string' || ed.publicando || ed.perguntando) return;
+    ed.publicando = true;
+    try {
+      await host.onDocument(info.docId, 'publish', { content: msg.content });
+    } finally {
+      ed.publicando = false;
+    }
+  } else if (cmd === 'docRelease') {
+    const ed = info && info.docId ? editores.get(info.docId) : null;
+    if (!ed || !wcVivo(ed.view) || !editavel(ed)) return;
+    await liberarEditor(ed, msg.dirty === true);
+  } else if (cmd === 'statusReady') {
+    pronta.status = true;
+    arranjar();
+    enviarPara('status', transitorio || mensagemStatus());
+  } else if (cmd === 'openLog') abrirLog('app');
+  else if (cmd === 'openPrefs') abrirPrefs();
+  else if (cmd === 'chooseFolder') await escolherPasta();
+  else if (cmd === 'logReady') {
+    if (!secundarias.log) return;
+    pronta.log = true;
+    enviarPara('log', mensagemLog());
+  } else if (cmd === 'logChannel') {
+    if (!secundarias.log || !CANAIS_LOG.includes(msg.channel)) { log('app', 'logChannel: canal desconhecido'); return; }
+    secundarias.log.canal = msg.channel;
+    enviarPara('log', mensagemLog());
+  } else if (cmd === 'prefsReady') {
+    if (!secundarias.prefs) return;
+    pronta.prefs = true;
+    enviarPara('prefs', mensagemPrefs());
+  } else if (cmd === 'prefsSave') {
+    if (typeof msg.key !== 'string') { log('app', 'prefsSave: chave inválida'); return; }
+    const erro = config.setSetting(msg.key, msg.value);
+    if (!erro) log('app', `configuração salva: ${msg.key}`);
+    enviarPara('prefs', { type: 'prefs.saved', key: msg.key, error: erro });
+  }
+}
+// Registro de páginas: a página é identificada pelo webContents e a URL do quadro tem de ser exatamente a dela.
 function remetente(event) {
-  const kind = KINDS.find((k) => views[k] && views[k].webContents === event.sender);
+  const info = paginas.get(event.sender.id);
   const frame = event.senderFrame;
-  if (!kind || !frame || frame !== event.sender.mainFrame) return null;
-  if (typeof frame.url !== 'string' || !frame.url.startsWith('app://ui/shell/')) return null;
-  return kind;
+  if (!info || !frame || frame !== event.sender.mainFrame) return null;
+  if (frame.url !== `app://ui/shell/${info.kind}.html`) return null;
+  return info;
 }
 
 ipcMain.on('aidlc:post', (event, msg) => {
-  const kind = remetente(event);
-  if (!kind) { log('mensagem recusada: remetente desconhecido'); return; }
+  const info = remetente(event);
+  if (!info) { log('app', 'mensagem recusada: remetente desconhecido'); return; }
+  const kind = info.kind;
+  if (!KINDS.includes(kind)) {
+    tratarShell(kind, msg, info).catch((e) => log('app', `erro ao tratar mensagem de ${kind}: ${e && e.message ? e.message : e}`));
+    return;
+  }
+  // Só a barra lateral e o painel chegam ao host.handle, e nunca com type 'host'.
+  if (msg && typeof msg === 'object' && msg.type === 'host') { log('app', `mensagem recusada: ${kind} não aceita type host`); return; }
   // Forma, ações (ACTIONS do motor) e comandos `ui` são validados em host.handle, que roda aqui no principal.
   if (msg && msg.action === 'ready' && !pronta[kind]) {
     pronta[kind] = true;
@@ -99,7 +444,7 @@ ipcMain.on('aidlc:post', (event, msg) => {
   }
   hostPronto
     .then(() => host.handle(kind, msg))
-    .catch((e) => log(`erro ao tratar mensagem de ${kind}: ${e && e.message ? e.message : e}`));
+    .catch((e) => log('app', `erro ao tratar mensagem de ${kind}: ${e && e.message ? e.message : e}`));
 });
 
 // ---------- Protocolo app:// ----------
@@ -108,7 +453,7 @@ function naoAchado() {
 }
 
 async function servir(request) {
-  const arquivo = resolveAppUrl(request.url, UI_ROOT);
+  const arquivo = resolveAppUrl(request.url, UI_ROOT, RAIZES);
   if (!arquivo) return naoAchado();
   try {
     const corpo = await fs.promises.readFile(arquivo);
@@ -122,12 +467,15 @@ async function servir(request) {
 }
 
 // ---------- Segurança em todo webContents ----------
-app.on('web-contents-created', (_e, wc) => {
+// Endurecimento de todo webContents (navegação, window.open, <webview>). As permissões são negadas na sessão (whenReady).
+function endurecer(wc) {
   wc.on('will-navigate', (e) => e.preventDefault());
+  wc.on('will-frame-navigate', (e) => e.preventDefault());
   wc.on('will-redirect', (e) => e.preventDefault());
   wc.on('will-attach-webview', (e) => e.preventDefault());
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
-});
+}
+app.on('web-contents-created', (_e, wc) => endurecer(wc));
 
 // ---------- Janela ----------
 function salvarJanela() {
@@ -135,19 +483,23 @@ function salvarJanela() {
   try {
     windowStore.writeSync(win.getNormalBounds());
   } catch (e) {
-    log(`não foi possível gravar window.json: ${e.message}`);
+    log('app', `não foi possível gravar window.json: ${e.message}`);
   }
 }
 
 function arranjar() {
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed() || !views.sidebar || !views.panel || !views.status) return;
   const [w, h] = win.getContentSize();
   const ls = Math.min(LARGURA_SIDEBAR, w);
-  views.sidebar.setBounds({ x: 0, y: 0, width: ls, height: h });
-  views.panel.setBounds({ x: ls, y: 0, width: Math.max(0, w - ls), height: h });
+  const hs = Math.min(ALTURA_STATUS, h);
+  const hc = Math.max(0, h - hs);
+  views.sidebar.setBounds({ x: 0, y: 0, width: ls, height: hc });
+  views.panel.setBounds({ x: ls, y: 0, width: Math.max(0, w - ls), height: hc });
+  views.status.setBounds({ x: 0, y: hc, width: w, height: hs });
 }
 
-function criarView(kind) {
+// Cria a view de uma página (registrada em `paginas`); quem chama a coloca numa janela.
+function criarView(kind, extra = {}) {
   const v = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -158,9 +510,17 @@ function criarView(kind) {
     },
   });
   v.setBackgroundColor(FUNDO);
+  const id = v.webContents.id;
+  paginas.set(id, { kind, ...extra });
+  v.webContents.once('destroyed', () => paginas.delete(id));
+  v.webContents.loadURL(`app://ui/shell/${kind}.html`).catch((e) => log('app', `falha ao carregar ${kind}: ${e.message}`));
+  return v;
+}
+
+function criarViewPrincipal(kind) {
+  const v = criarView(kind);
   win.contentView.addChildView(v);
   views[kind] = v;
-  v.webContents.loadURL(`app://ui/shell/${kind}.html`).catch((e) => log(`falha ao carregar ${kind}: ${e.message}`));
 }
 
 function criarJanela() {
@@ -175,17 +535,27 @@ function criarJanela() {
     title: TITULO,
     backgroundColor: FUNDO,
   });
-  KINDS.forEach(criarView);
+  [...KINDS, 'status'].forEach(criarViewPrincipal);
   arranjar();
-  win.on('resize', arranjar);
+  // No Windows a barra de menu entra depois da criação e encolhe a área útil sem emitir 'resize';
+  // por isso o layout é refeito também nesses eventos e quando a barra de status termina de carregar.
+  for (const ev of ['resize', 'resized', 'show', 'maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen']) win.on(ev, arranjar);
+  setImmediate(arranjar);
   win.on('close', salvarJanela);
+  // Com um editor editável aberto, fechar a janela principal é "sair": passa pelo fluxo que pergunta e libera as travas.
+  win.on('close', (e) => {
+    if (!saindo && temEditorEditavel()) { e.preventDefault(); app.quit(); }
+  });
+  win.on('focus', agendarStatus); // a pasta de trabalho pode ter sumido (Foco 5)
   win.on('closed', () => {
-    for (const k of KINDS) {
+    for (const k of [...KINDS, 'status']) {
       const v = views[k];
-      if (v && !v.webContents.isDestroyed()) v.webContents.close();
+      fecharView(v);
       views[k] = null;
     }
+    pronta.status = false;
     win = null;
+    app.quit(); // fechar a janela principal encerra o app (Ruling P10)
   });
 }
 
@@ -193,7 +563,32 @@ function criarJanela() {
 function montarMenu() {
   const mac = process.platform === 'darwin';
   const modelo = [];
-  if (mac) modelo.push({ role: 'appMenu' });
+  const itens = (acelPrefs) => [
+    { id: 'prefs', label: 'Configurações…', accelerator: acelPrefs, click: () => abrirPrefs() },
+    { id: 'log', label: 'Mostrar log', click: () => abrirLog('app') },
+    { id: 'folder', label: 'Escolher pasta de trabalho…', click: () => { escolherPasta().catch((e) => log('app', `erro ao escolher a pasta: ${e.message}`)); } },
+  ];
+  if (mac) {
+    // `{ role: 'appMenu' }` não aceita itens extras: o submenu é montado à mão.
+    modelo.push({
+      label: TITULO,
+      submenu: [
+        { role: 'about', label: `Sobre o ${TITULO}` },
+        { type: 'separator' },
+        ...itens('Cmd+,'),
+        { type: 'separator' },
+        { role: 'services', label: 'Serviços' },
+        { type: 'separator' },
+        { role: 'hide', label: `Ocultar o ${TITULO}` },
+        { role: 'hideOthers', label: 'Ocultar outros' },
+        { role: 'unhide', label: 'Mostrar tudo' },
+        { type: 'separator' },
+        { role: 'quit', label: `Sair do ${TITULO}` },
+      ],
+    });
+  } else {
+    modelo.push({ label: 'Arquivo', submenu: [...itens('Ctrl+,'), { type: 'separator' }, { role: 'quit', label: 'Sair' }] });
+  }
   modelo.push({ role: 'editMenu' });
   if (!app.isPackaged) {
     modelo.push({
@@ -202,13 +597,13 @@ function montarMenu() {
         {
           label: 'Recarregar',
           accelerator: 'CmdOrCtrl+R',
-          click: () => KINDS.forEach((k) => views[k] && views[k].webContents.reload()),
+          click: () => KINDS.forEach((k) => wcVivo(views[k]) && views[k].webContents.reload()),
         },
         {
           label: 'Ferramentas do desenvolvedor',
           accelerator: mac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I',
           click: () => {
-            const wc = webContents.getFocusedWebContents() || (views.panel && views.panel.webContents);
+            const wc = webContents.getFocusedWebContents() || wcVivo(views.panel);
             if (wc) wc.toggleDevTools();
           },
         },
@@ -229,18 +624,26 @@ app.on('second-instance', () => {
 
 app.on('window-all-closed', () => app.quit());
 
-let saindo = false;
 app.on('before-quit', (e) => {
   if (saindo) return;
   e.preventDefault();
-  saindo = true;
-  salvarJanela(); // app.exit não emite `close` na janela
-  try {
-    if (host) host.dispose();
-  } catch (err) {
-    log(`erro ao encerrar o motor: ${err.message}`);
-  }
-  Promise.allSettled([stateStore.flush(), prefsStore.flush()]).then(() => app.exit(0));
+  if (encerrando) return;
+  encerrando = true;
+  // Ruling P10: editores editáveis liberam a trava antes de sair; "Cancelar" em qualquer um cancela a saída.
+  liberarEditores()
+    .catch((err) => { log('app', `erro ao liberar travas na saída: ${err && err.message ? err.message : err}`); return false; })
+    .then((ok) => {
+      encerrando = false;
+      if (!ok) return;
+      saindo = true;
+      salvarJanela(); // app.exit não emite `close` na janela
+      try {
+        if (host) host.dispose();
+      } catch (err) {
+        log('app', `erro ao encerrar o motor: ${err.message}`);
+      }
+      Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush()]).then(() => app.exit(0));
+    });
 });
 
 app.whenReady().then(() => {
@@ -249,7 +652,21 @@ app.whenReady().then(() => {
   ses.setPermissionCheckHandler(() => false);
   protocol.handle('app', servir);
 
-  host = createHost({ stateStore, prefsStore, send, confirm, log });
+  config = createConfig(configStore, { onError: (e) => log('app', `não foi possível gravar config.json: ${e.message}`) });
+  // Portas `ui` reais.
+  ui = {
+    notify: (level, text) => {
+      log('app', `[aviso ${level}] ${text}`);
+      send('panel', { type: 'notice', level, text });
+    },
+    confirm: (message, button) => confirmarUi(message, button),
+    status: statusTemporario,
+    openDocument: abrirDocumento,
+    showConflict: mostrarConflito,
+    closeDocument: fecharDocumento,
+    openLog: abrirLog,
+  };
+  host = createHost({ stateStore, prefsStore, send, confirm, log, ui, config });
   hostPronto = host.init();
   hostPronto.catch((e) => {
     dialog.showErrorBox(TITULO, `Não foi possível ler os dados do app: ${e && e.message ? e.message : e}. Nada foi alterado.`);

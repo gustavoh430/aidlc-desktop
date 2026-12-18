@@ -10,6 +10,12 @@ files:
   - package.json
   - "!**/node_modules/@aidlc/*/test{,/**/*}"
   - "!**/node_modules/@aidlc/*/*.md"
+  # Ruling P14: só `min` do monaco-editor (17 MB) vai no pacote; esm (33 MB) e dev (31 MB) ficam de fora.
+  # marked, dompurify e @vscode/diff já vêm embutidos no `min`. LICENSE e ThirdPartyNotices.txt ficam.
+  - "!**/node_modules/monaco-editor/{esm,dev}{,/**/*}"
+  - "!**/node_modules/monaco-editor/{monaco.d.ts,CHANGELOG.md,README.md}"
+  - "!**/node_modules/{marked,dompurify}{,/**/*}"
+  - "!**/node_modules/@vscode/diff{,/**/*}"
 asar: true
 npmRebuild: false
 artifactName: AI-DLC-Workbench-${version}-${arch}.${ext}

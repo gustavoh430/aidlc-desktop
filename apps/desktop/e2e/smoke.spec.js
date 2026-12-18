@@ -21,8 +21,7 @@ function ambiente(userData) {
 async function abrir(userData) {
   const app = await _electron.launch({ args: ['.'], cwd: CWD, env: ambiente(userData) });
   const urls = () => app.windows().map((p) => p.url());
-  await expect.poll(() => app.windows().length, { timeout: 30_000 }).toBe(2);
-  await expect.poll(() => urls().filter((u) => /\/(sidebar|panel)\.html$/.test(u)).length, { timeout: 30_000 }).toBe(2);
+  await expect.poll(() => urls().filter((u) => /\/(sidebar|panel)\.html$/.test(u)).length, { timeout: 30_000 }).toBe(2); // a barra de status é a 3ª página
   const sidebar = app.windows().find((p) => p.url().endsWith('sidebar.html'));
   const panel = app.windows().find((p) => p.url().endsWith('panel.html'));
   return { app, sidebar, panel };

@@ -287,6 +287,7 @@
     const lock = U.lockOf(d.id, p.id);
     const mine = lock && lock.memberId === (U.me() || {}).id;
     const connected = App.view.repo && App.view.repo.connected;
+    const canEdit = connected || !(App.view.repo && App.view.repo.root); // Ruling P15: sem clone nenhum, edita com trava no estado
     const pe = U.can(d.id, p.id, 'execute'); // RN-86: executar, editar, conversar
     const pa = U.can(d.id, p.id, 'approve'); // RN-87: aprovar, rejeitar, devolver
     const ps = U.can(d.id, p.id, 'skip'); // RN-88: pular (executor ou aprovador)
@@ -314,7 +315,7 @@
     }
     if (active && inst.status === 'running') actions.push(U.gate(h('button', { class: 'btn small danger', onclick: () => act('phase.cancel', { demandId: d.id, phaseId: p.id }, 'Execução cancelada.') }, icon('stop', 12), 'Cancelar execução'), pe));
     if (inst.status === 'review') actions.push(h('button', { class: `btn small${pa.ok ? '' : ' secondary'}`, onclick: () => go('artifact', { phaseId: p.id, artifactId: last.id }) }, pa.ok ? 'Revisar artefato' : 'Ver artefato'));
-    if (connected && last && (inst.status === 'review' || (inst.status === 'ready' && last)) && active && !lock) actions.push(U.gate(h('button', { class: 'btn small ghost', onclick: () => U.ui('editArtifact', { demandId: d.id, phaseId: p.id }) }, icon('edit', 12), 'Editar'), pe));
+    if (canEdit && last && (inst.status === 'review' || (inst.status === 'ready' && last)) && active && !lock) actions.push(U.gate(h('button', { class: 'btn small ghost', onclick: () => U.ui('editArtifact', { demandId: d.id, phaseId: p.id }) }, icon('edit', 12), 'Editar'), pe));
     if (DONE(inst.status) && stageIdx <= curIdx) actions.push(U.gate(h('button', { class: 'btn small ghost', 'data-tour': `reopen-${p.key}`, onclick: () => reopenPhase(d, p, stageIdx) }, icon('undo', 12), 'Devolver'), pa));
     if ((inst.status === 'approved' || inst.status === 'ready') && last) actions.push(h('button', { class: 'btn small ghost', onclick: () => go('artifact', { phaseId: p.id, artifactId: last.id }) }, inst.status === 'approved' ? 'Ver artefato' : 'Histórico'));
     if (inst.status !== 'locked') actions.push(h('button', { class: 'btn small ghost', onclick: () => go('agent', { phaseId: p.id }) }, 'Agente da fase'));
@@ -543,6 +544,7 @@
     const lock = U.lockOf(d.id, p.def.id);
     const lockedByOther = lock && lock.memberId !== (U.me() || {}).id;
     const connected = App.view.repo && App.view.repo.connected;
+    const canEdit = connected || !(App.view.repo && App.view.repo.root); // Ruling P15
     const isLatest = inst.artifacts[inst.artifacts.length - 1].id === art.id;
     const origin = art.provenance.edited ? `Editado por ${art.provenance.editedBy}${art.provenance.via === 'copilot' ? ' com o Copilot' : ' no editor'}`
       : art.provenance.model === 'copilot' ? `Gerado pelo Copilot${art.provenance.modelName ? ` (${art.provenance.modelName})` : ''}${art.provenance.pipeline ? ` · ${art.provenance.pipeline.length} passo(s): ${art.provenance.pipeline.map((p) => p.name).join(' → ')}` : ''}` : 'Simulado (template, sem modelo)';
@@ -597,7 +599,7 @@
       h('pre', { class: 'artifact', tabindex: '0', 'data-tour': 'art-content', 'aria-label': 'Conteúdo do artefato' }, art.content),
       h('div', { class: 'row gap4' },
         h('button', { class: 'btn ghost', onclick: () => act('artifact.open', { demandId: d.id, artifactId: art.id }) }, icon('ext', 12), connected && isLatest ? 'Abrir arquivo' : 'Abrir no editor (não salvo)'),
-        connected && isLatest && !lock && d.status !== 'done' && ['review', 'ready'].includes(inst.status) ? U.gate(h('button', { class: 'btn ghost', onclick: () => U.ui('editArtifact', { demandId: d.id, phaseId: p.def.id }) }, icon('edit', 12), 'Editar com trava'), pe) : null),
+        canEdit && isLatest && !lock && d.status !== 'done' && ['review', 'ready'].includes(inst.status) ? U.gate(h('button', { class: 'btn ghost', onclick: () => U.ui('editArtifact', { demandId: d.id, phaseId: p.def.id }) }, icon('edit', 12), 'Editar com trava'), pe) : null),
       lock ? h('div', { class: `note small${lockedByOther ? ' warn' : ''}`, 'data-tour': 'art-lock' }, lockedByOther ? `${lock.memberName} está editando até ${U.hhmm(lock.expiresAt)}. Aprovar e rejeitar ficam bloqueados até a nova versão ser publicada ou a trava expirar.` : `Você está editando até ${U.hhmm(lock.expiresAt)}. Salve o arquivo (Ctrl+S) para publicar a nova versão.`) : null,
       canDecide && !pa.ok ? h('div', { class: 'note neutral small' }, `${pa.reason} A decisão fica com ${U.turnOf(d.id, p.def, inst).people.join(', ') || 'o aprovador'}.`) : null,
       canDecide && !lockedByOther && pa.ok ? h('div', { class: 'card col', 'data-tour': 'art-decision' },
