@@ -43,7 +43,7 @@ jobs:
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
           # Lê todos os resumos (engine e desktop, no mínimo 2); soma mínima = 86 (engine) + 62 (desktop).
-          min=148
+          min=149
           limpo=$(tr -d '\r' < test-output.txt)
           get() { printf '%s\n' "$limpo" | grep -E "^(ℹ|#) $1 [0-9]+" | grep -Eo '[0-9]+$' || true; }
           totais=$(get tests); falhas=$(get fail)
@@ -104,6 +104,9 @@ jobs:
     env:
       # Builds sem assinatura (no macOS, só a ad-hoc de electron-builder.yml).
       CSC_IDENTITY_AUTO_DISCOVERY: false
+      # Em pull request o electron-builder pula toda assinatura, inclusive a ad-hoc, e o
+      # .app sai sem assinatura nenhuma. A ad-hoc não usa certificado nem segredo, então é seguro.
+      CSC_FOR_PULL_REQUEST: true
     strategy:
       fail-fast: false
       matrix:

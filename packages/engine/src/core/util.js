@@ -16,8 +16,9 @@ const clone = (o) => (o === undefined ? undefined : JSON.parse(JSON.stringify(o)
 
 const KEY_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-// Repositório de artefatos: owner/repo (GitHub) ou URL de clone (https, ssh, git@, file://) ou caminho absoluto (teste local).
-const REPO_URL_RE = /^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+|https?:\/\/[^\s]+|ssh:\/\/[^\s]+|git@[^\s:]+:[^\s]+|file:\/\/[^\s]+|\/[^\0\n]+)$/;
+// Repositório de artefatos: owner/repo (GitHub) ou URL de clone (https, ssh, git@, file://) ou caminho absoluto
+// (teste local): /caminho, C:\caminho, C:/caminho ou \\servidor\pasta no Windows.
+const REPO_URL_RE = /^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+|https?:\/\/[^\s]+|ssh:\/\/[^\s]+|git@[^\s:]+:[^\s]+|file:\/\/[^\s]+|\/[^\0\n]+|[A-Za-z]:[\\/][^\0\n]+|\\\\[^\0\n]+)$/;
 const GIT_RE = /^[A-Za-z0-9-]{1,39}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]{1,100}$/;

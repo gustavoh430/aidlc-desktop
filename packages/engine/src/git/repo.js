@@ -76,7 +76,7 @@ function slugOf(url) {
 function cloneUrlOf(repo) {
   const r = String(repo || '').trim();
   if (!r) return '';
-  if (/^(https?:\/\/|git@|ssh:\/\/|file:\/\/|\/)/.test(r)) return r;
+  if (/^(https?:\/\/|git@|ssh:\/\/|file:\/\/|\/|[A-Za-z]:[\\/]|\\\\)/.test(r)) return r;
   return `https://github.com/${r.replace(/\.git$/, '')}.git`;
 }
 
