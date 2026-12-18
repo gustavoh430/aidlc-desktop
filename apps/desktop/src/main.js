@@ -34,6 +34,7 @@ const { loginShellPath, mergePath } = require('./shell-env');
 const { checkGit } = require('./git-check');
 const { execFile } = require('node:child_process');
 const oauth = require('./github-oauth.json');
+const { parseE2eGithubBase } = require('./e2e-github');
 const elog = require('electron-log/main');
 // O electron-log registra um canal IPC próprio ao ser importado; ele não passa pelo registro de páginas nem pela máscara.
 ipcMain.removeAllListeners('__ELECTRON_LOG__');
@@ -197,7 +198,7 @@ function mensagemPrefs() {
 function mensagemConta() {
   const a = host.account();
   const m = { type: 'account', configured: a.configured, persistent: a.persistent, login: a.login || null };
-  if (loginGithub) m.pending = { userCode: loginGithub.userCode, verificationUri: loginGithub.verificationUri, expiresAt: loginGithub.expiresAt };
+  if (loginGithub && loginGithub.userCode) m.pending = { userCode: loginGithub.userCode, verificationUri: loginGithub.verificationUri, expiresAt: loginGithub.expiresAt };
   if (erroConta) m.error = erroConta;
   else if (!a.configured) m.error = messageOf('NOT_CONFIGURED');
   if (focarConta) { m.focus = true; focarConta = false; }
@@ -235,6 +236,7 @@ function criarShell(kind, { width, height, title }) {
   w.on('closed', () => {
     pronta[kind] = false;
     secundarias[kind] = null;
+    if (kind === 'prefs' && loginGithub) { loginGithub.ctrl.abort(); loginGithub = null; } // fechar Configurações cancela o login
     fecharView(v);
   });
   secundarias[kind] = { win: w, view: v, canal: 'app' };
@@ -272,9 +274,12 @@ async function entrarGithub() {
   const a = host.account();
   if (!a.configured) { enviarConta(); return; }
   const ctrl = new AbortController();
+  const atual = { userCode: null, verificationUri: null, expiresAt: null, ctrl }; // o guarda vale já durante o `start`
+  loginGithub = atual;
   try {
     const s = await githubAuth.start();
-    loginGithub = { userCode: s.userCode, verificationUri: s.verificationUri, expiresAt: s.expiresAt, ctrl };
+    if (ctrl.signal.aborted) return;
+    Object.assign(atual, { userCode: s.userCode, verificationUri: s.verificationUri, expiresAt: s.expiresAt });
     enviarConta();
     const r = await s.poll(ctrl.signal);
     secrets.set(r.token); // o token nunca é registrado nem enviado a página nenhuma
@@ -285,7 +290,7 @@ async function entrarGithub() {
     erroConta = code === 'CANCELED' ? null : (e && e.code ? e.message : 'Não foi possível concluir o login do GitHub.');
     log('app', `login do GitHub não concluído: ${code || 'erro'}`);
   } finally {
-    loginGithub = null;
+    if (loginGithub === atual) loginGithub = null;
     enviarConta();
   }
 }
@@ -480,9 +485,9 @@ async function tratarShell(kind, msg, info) {
   } else if (cmd === 'githubCancel') {
     if (loginGithub) loginGithub.ctrl.abort();
   } else if (cmd === 'githubCopyCode') {
-    if (loginGithub) clipboard.writeText(loginGithub.userCode); // as permissões das páginas estão negadas (R7)
+    if (loginGithub && loginGithub.userCode) clipboard.writeText(loginGithub.userCode); // as permissões das páginas estão negadas (R7)
   } else if (cmd === 'githubOpen') {
-    if (loginGithub) ui.openExternal(loginGithub.verificationUri);
+    if (loginGithub && loginGithub.verificationUri) ui.openExternal(loginGithub.verificationUri);
   } else if (cmd === 'githubLogout') {
     if (secundarias.prefs && !loginGithub) await sairGithub();
   } else if (cmd === 'prefsSave') {
@@ -750,7 +755,8 @@ function criarGithub() {
     return net.fetch(url, { ...opts, signal: opts.signal ? AbortSignal.any([opts.signal, limite]) : limite });
   };
   const teste = !app.isPackaged;
-  const base = teste && process.env.AIDLC_E2E_GITHUB ? process.env.AIDLC_E2E_GITHUB.replace(/\/+$/, '') : null;
+  const base = teste ? parseE2eGithubBase(process.env.AIDLC_E2E_GITHUB) : null;
+  if (teste && process.env.AIDLC_E2E_GITHUB && !base) log('app', 'AIDLC_E2E_GITHUB ignorado: só vale http://127.0.0.1:<porta>');
   const clientId = (teste && process.env.AIDLC_E2E_GITHUB_CLIENT_ID !== undefined ? process.env.AIDLC_E2E_GITHUB_CLIENT_ID : oauth.clientId) || '';
   return { fetch, github: createGithubAuth({ fetch, clientId, ...(base ? { web: base, api: base } : {}) }) };
 }

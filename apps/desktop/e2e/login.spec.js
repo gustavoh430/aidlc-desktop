@@ -51,6 +51,14 @@ const lerGlobal = (a, nome) => a.evaluate((_e, n) => globalThis[n], nome);
 const arquivo = (nome) => path.join(userData, nome);
 const bytes = (f) => (fs.existsSync(f) ? fs.readFileSync(f) : Buffer.alloc(0));
 
+// Os polls do servidor falso (1 por segundo) não podem continuar crescendo depois de cancelar.
+async function esperarPollsParados() {
+  await new Promise((r) => setTimeout(r, 1500)); // deixa um poll em voo terminar
+  const antes = github.estado.polls;
+  await new Promise((r) => setTimeout(r, 2500));
+  expect(github.estado.polls).toBe(antes);
+}
+
 async function fechar() {
   if (app) await app.close().catch(() => {});
   app = null;
@@ -122,7 +130,26 @@ test('Cancelar durante a espera volta ao botão de entrar', async () => {
   await prefs.locator('#btn-cancelar-login').click();
   await expect(prefs.locator('#btn-entrar-github')).toBeVisible();
   await expect(prefs.locator('#conta-erro')).toHaveCount(0);
+  await esperarPollsParados();
   github.estado.pendentes = 2;
+});
+
+test('fechar Configurações no meio da espera cancela o login (nada de polls nem de github.bin)', async () => {
+  let prefs = achar(app, 'prefs.html');
+  github.reiniciarPolls();
+  github.estado.pendentes = 100;
+  await prefs.locator('#btn-entrar-github').click();
+  await expect(prefs.locator('#conta-codigo')).toHaveText(USER_CODE);
+  await expect.poll(() => github.estado.polls).toBeGreaterThan(0);
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((w) => w.getTitle().includes('Configurações')).close());
+  await expect.poll(() => app.windows().some((p) => p.url().endsWith('prefs.html'))).toBe(false);
+  await esperarPollsParados();
+  github.estado.pendentes = 0; // mesmo que o GitHub aprovasse agora, ninguém está esperando
+  await new Promise((r) => setTimeout(r, 2500));
+  expect(fs.existsSync(arquivo('github.bin'))).toBe(false);
+  github.estado.pendentes = 2;
+  prefs = await abrirConfig();
+  await expect(prefs.locator('#btn-entrar-github')).toBeVisible();
 });
 
 test('reabrir com /user em 401 apaga github.bin e avisa que a sessão expirou (Foco 4)', async () => {
@@ -148,6 +175,13 @@ test('reabrir com /user em 401 apaga github.bin e avisa que a sessão expirou (F
   await expect(prefs2.locator('#btn-entrar-github')).toBeVisible();
   await fechar();
   github.estado.userStatus = 200;
+});
+
+test('AIDLC_E2E_GITHUB fora de http://127.0.0.1:<porta> é ignorado e registrado (sem tocar a rede)', async () => {
+  await fechar();
+  await abrir({ AIDLC_E2E_GITHUB: 'http://localhost:1' });
+  await expect.poll(() => fs.readFileSync(arquivo(path.join('logs', 'main.log')), 'utf8')).toContain('AIDLC_E2E_GITHUB ignorado');
+  await fechar();
 });
 
 test('sem Client ID a seção mostra a mensagem NOT_CONFIGURED e nenhum botão', async () => {
