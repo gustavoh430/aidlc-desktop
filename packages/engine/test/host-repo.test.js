@@ -85,7 +85,9 @@ test('origin vazio: clone pede o diálogo; connect com includeLocal cria .aidlc/
   // No Windows o clone vai para o caminho curto em %LOCALAPPDATA%; nos outros, para dentro de storageDir.
   assert.ok(svc.cloneRoot() && managedParents(origin, { storageDir }).some((p) => svc.cloneRoot().startsWith(p)));
   assert.equal((await ok('repo.connect', { includeLocal: true })).created, true);
-  assert.match(g(origin, 'log', '--oneline', 'main'), /estrutura padrão/);
+  // O push tem de ter dado certo (se não, o motivo aparece aqui); a branch é a do clone, que no Windows pode não ser a main.
+  assert.ok(!e.info.pendingPush, `push pendente: ${e.info.lastError}`);
+  assert.match(g(origin, 'log', '--oneline', '--all'), /estrutura padrão/);
 });
 
 test('origin com estrutura e estado sem demandas locais: conecta sozinho e avisa', async (t) => {
