@@ -95,6 +95,19 @@ test('ação desconhecida: erro, sem chamar o motor', async () => {
   } finally { await t.limpar(); }
 });
 
+test('phase.deliver não está na lista de ações das páginas: só o serviço de integração a chama', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    for (const kind of ['panel', 'sidebar']) {
+      t.enviadas.length = 0;
+      await t.host.handle(kind, { requestId: 'd1', action: 'phase.deliver', payload: { demandId: 'dm-pix-123', phaseId: 'ph-solution', content: 'x' }, stateRevision: 0 });
+      assert.deepEqual(t.enviadas, [{ kind, msg: { type: 'error', requestId: 'd1', message: 'Ação desconhecida.' } }]);
+    }
+  } finally { await t.limpar(); }
+});
+
 test('mensagens que não são objeto simples são ignoradas', async () => {
   const t = montar();
   try {

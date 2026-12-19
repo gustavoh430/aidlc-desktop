@@ -16,7 +16,8 @@ const REPOSITORIO = new Set(['cloneRepo', 'recloneRepo', 'syncNow', 'addToWorksp
 // Comandos atendidos pelos serviços do host (no demo, ficam desligados).
 const SERVICOS = new Set(['editArtifact', 'openArtifactFile', 'publishArtifact', 'openFailureLog', 'showTeamsLog']);
 // Ações do motor que cuidam do repositório (não passam pelo despachante puro): com clone, o desktop as atende.
-const ACOES = new Set([...ACTIONS, 'repo.check', 'repo.init', 'repo.connect', 'repo.sync']);
+// 'phase.deliver' só o serviço de integração chama (agente externo); as telas nunca a mandam.
+const ACOES = new Set([...ACTIONS.filter((a) => a !== 'phase.deliver'), 'repo.check', 'repo.init', 'repo.connect', 'repo.sync']);
 
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 const strOuNull = (v) => (typeof v === 'string' ? v : null);
