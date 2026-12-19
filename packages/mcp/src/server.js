@@ -2,12 +2,7 @@
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
 const { TOOLS } = require('./tools');
-
-function textOf(result) {
-  if (typeof result === 'string') return result;
-  if (result && typeof result.texto === 'string') return result.texto;
-  return JSON.stringify(result ?? {}, null, 2);
-}
+const { formatResult } = require('./format');
 
 function createMcpServer({ client, version = '0.0.0' }) {
   const mcp = new McpServer({ name: 'aidlc', version });
@@ -20,7 +15,7 @@ function createMcpServer({ client, version = '0.0.0' }) {
         if (tool.method === 'deliver') params.cliente = mcp.server.getClientVersion()?.name || 'agente externo';
         try {
           const result = await client.call(tool.method, params);
-          const out = { content: [{ type: 'text', text: textOf(result) }] };
+          const out = { content: [{ type: 'text', text: formatResult(tool.method, result) }] };
           if (result && typeof result === 'object' && !Array.isArray(result)) out.structuredContent = result;
           return out;
         } catch (e) {

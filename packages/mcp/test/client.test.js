@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
@@ -11,10 +12,16 @@ const { createLineDecoder, encode } = require('../src/protocol');
 const MSG = 'O AI-DLC Workbench não está aberto. Abra o app e tente de novo.';
 const TOKEN = 'tok-secreto-1234567890';
 
+function ipcPath(dir, name) {
+  return process.platform === 'win32'
+    ? `\\\\.\\pipe\\aidlc-test-${crypto.randomBytes(6).toString('hex')}`
+    : path.join(dir, name);
+}
+
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-mcp-')); }
 
 function startServer(dir, handler) {
-  const sock = path.join(dir, 's.sock');
+  const sock = ipcPath(dir, 's.sock');
   const seen = [];
   const sockets = new Set();
   const server = net.createServer((c) => {
@@ -24,9 +31,9 @@ function startServer(dir, handler) {
     const dec = createLineDecoder((m) => { seen.push(m); handler && handler(m, (o) => c.write(encode(o)), c); });
     c.on('data', (d) => dec.push(d));
   });
-  return new Promise((resolve) => server.listen(sock, () => resolve({
+  return new Promise((resolve, reject) => { server.once('error', reject); server.listen(sock, () => resolve({
     sock, seen, close: () => { for (const s of sockets) s.destroy(); server.close(); },
-  })));
+  })); });
 }
 
 function writeControl(dir, sock) {
@@ -51,12 +58,14 @@ test('client: sem control.json, conexão recusada, servidor mudo e servidor que 
   // sem arquivo
   await expectClosed(createClient({ controlFile: path.join(dir, 'nao-existe.json') }));
   // arquivo velho: socket inexistente (ENOENT)
-  await expectClosed(createClient({ controlFile: writeControl(dir, path.join(dir, 'fantasma.sock')) }));
+  await expectClosed(createClient({ controlFile: writeControl(dir, ipcPath(dir, 'fantasma.sock')) }));
   // ECONNREFUSED: arquivo de socket sem ninguém escutando
-  const dead = path.join(dir, 'dead.sock');
-  await new Promise((r) => net.createServer().listen(dead, function () { this.close(r); }));
-  fs.writeFileSync(dead, '');
-  await expectClosed(createClient({ controlFile: writeControl(dir, dead) }));
+  if (process.platform !== 'win32') {
+    const dead = path.join(dir, 'dead.sock');
+    await new Promise((r) => net.createServer().listen(dead, function () { this.close(r); }));
+    fs.writeFileSync(dead, '');
+    await expectClosed(createClient({ controlFile: writeControl(dir, dead) }));
+  }
   // arquivo corrompido
   const bad = path.join(dir, 'bad.json');
   fs.writeFileSync(bad, '{nao');
