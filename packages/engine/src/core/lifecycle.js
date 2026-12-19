@@ -300,9 +300,11 @@ function completeRun(state, demandId, phaseId, ctx, generatedIn) {
 
 const EXTERNAL_MAX_BYTES = 200 * 1024; // 204 800 bytes UTF-8
 
-/** Texto de uma linha, sem caracteres de controle, até 60 caracteres; vazio vira "agente externo". */
+/** Texto de uma linha, sem controle nem formatação Unicode (bidi, largura zero), até 60 caracteres (sem partir emoji); vazio vira "agente externo". */
 function cleanSource(v) {
-  const t = typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim() : '';
+  const t = typeof v === 'string'
+    ? Array.from(v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim()).slice(0, 60).join('').trim()
+    : '';
   return t || 'agente externo';
 }
 
@@ -616,6 +618,6 @@ function demandProgress(demand) {
 
 module.exports = {
   retryPullRequest, setPullRequest,
-  DONE, SETTLED, markFailed, findDemand, context, phaseOf, createDemand, cancelDemand, canCancel, CANCEL_ROLES, startRun, assertRunnable, deliverExternal, cancelRun, interruptRuns, completeRun, failRun, approve, reject, skip,
+  DONE, SETTLED, markFailed, findDemand, context, phaseOf, createDemand, cancelDemand, canCancel, CANCEL_ROLES, startRun, assertRunnable, deliverExternal, cleanSource, cancelRun, interruptRuns, completeRun, failRun, approve, reject, skip,
   findArtifact, demandProgress, missingInputs, nextKey, roleLabel, transcript, recompute,
 };

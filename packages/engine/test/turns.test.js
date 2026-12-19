@@ -189,3 +189,12 @@ test('phase.deliver: é ação de execução e fica fora de LOCAL_ONLY', () => {
   assert.ok(ACTIONS.includes('phase.deliver'));
   assert.equal(require('../src/core/actions').LOCAL_ONLY.has('phase.deliver'), false);
 });
+
+test('cleanSource: remove formatação Unicode (bidi, largura zero) e corta em 60 pontos de código sem partir emoji', () => {
+  assert.equal(lc.cleanSource('Cla\u202Eude\u200B Code'), 'Claude Code');
+  assert.equal(lc.cleanSource('\u202E\u200B'), 'agente externo');
+  const cut = lc.cleanSource(`${'a'.repeat(59)}😀😀`);
+  assert.equal(cut, `${'a'.repeat(59)}😀`);
+  assert.equal(Array.from(cut).length, 60);
+  assert.doesNotMatch(cut, /[\ud800-\udbff](?![\udc00-\udfff])/);
+});
