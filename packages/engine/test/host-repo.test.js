@@ -294,8 +294,33 @@ test('token: recusa sem login acrescenta o convite a entrar e não há segunda t
   assert.equal(git.calls.filter((c) => c.args.includes('clone')).length, 1);
 });
 
+function windowsTokenEnv(entries) {
+  const original = process.env;
+  try {
+    process.env = { ...original, GIT_CONFIG_COUNT: String(entries.length) };
+    entries.forEach(([key, value], index) => {
+      process.env[`GIT_CONFIG_KEY_${index}`] = key;
+      process.env[`GIT_CONFIG_VALUE_${index}`] = value;
+    });
+    return tokenEnv(TOKEN, 'win32');
+  } finally {
+    process.env = original;
+  }
+}
+
+test('tokenEnv usa o próximo índice após entradas herdadas no Windows', () => {
+  const env = windowsTokenEnv([['demo.first', 'um'], ['demo.second', 'dois']]);
+  assert.equal(env.GIT_CONFIG_COUNT, '4');
+  assert.equal(env.GIT_CONFIG_KEY_0, 'demo.first');
+  assert.equal(env.GIT_CONFIG_VALUE_0, 'um');
+  assert.equal(env.GIT_CONFIG_KEY_1, 'demo.second');
+  assert.equal(env.GIT_CONFIG_VALUE_1, 'dois');
+  assert.equal(env.GIT_CONFIG_KEY_2, 'core.longpaths');
+  assert.equal(env.GIT_CONFIG_KEY_3, 'http.https://github.com/.extraheader');
+});
+
 test('tokenEnv usa o próximo índice e preserva o longpaths do Windows', () => {
-  const env = tokenEnv(TOKEN, 'win32');
+  const env = windowsTokenEnv([]);
   assert.equal(env.GIT_CONFIG_COUNT, '2');
   assert.equal(env.GIT_CONFIG_KEY_0, 'core.longpaths');
   assert.equal(env.GIT_CONFIG_KEY_1, 'http.https://github.com/.extraheader');
