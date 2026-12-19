@@ -180,7 +180,14 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
     const controller = new AbortController();
     const { signal } = controller;
     const isCanceled = () => signal.aborted || hooks.isCanceled();
-    const hooksFor = (llm, root, appRepo) => {
+    // Também protege a próxima execução contra branches injetadas em resultados ou checkpoints.
+    const branches = new Map();
+    const trusted = (repo, ws) => !ws?.branch || branches.get(repo)?.has(ws.branch);
+    const hooksFor = (llm, root, appRepo, x, steps) => {
+      const { local } = pipeline.workspaceContext(x, appRepo, steps);
+      const known = new Set(local.branch ? [local.branch] : []);
+      branches.set(appRepo, known);
+      let previous = local.branch ? { branch: local.branch, base: local.base } : null;
       const tag = appRepo ? `${appsMod.slugOfRepo(appRepo) || appRepo}` : '';
       const lg = (l) => lgRun(tag ? `[${tag}] ${l}` : l);
       const ev = (e) => emit(tag ? Object.assign({ app: tag }, e) : e);
@@ -203,7 +210,9 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
             if (isCanceled()) throw new Error('cancelada');
             return result;
           };
-          const r = await workspace.applyToWorkspace({ ...o, root }, { git: phaseGit, log: (l) => log('git', `  ${l}`) });
+          const r = await workspace.applyToWorkspace({ files: o.files, previous, demand: x.demand, root }, { git: phaseGit, log: (l) => log('git', `  ${l}`) });
+          known.add(r.branch);
+          previous = { branch: r.branch, base: r.base };
           lg(`${r.files.length} arquivo(s) aplicados em ${root} na branch ${r.branch}${r.created ? ` (criada a partir de ${r.base})` : ''}`);
           ev({ type: 'applied', branch: r.branch, base: r.base, created: r.created, files: o.files.map((f) => ({ path: f.path, action: f.action })) });
           return r;
@@ -248,17 +257,17 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
         apps: found.apps.map((a) => a.repo), appsSource: found.source,
         consumes: plan.caps.consumes.map((c) => c.key + (c.optional ? '?' : '')), produces: plan.caps.produces, applies: plan.caps.applies, pauses: plan.caps.pauses, pr: plan.caps.pr, commands: plan.caps.runsCommands });
       const scopes = new Map();
-      if (!found.apps.length) scopes.set(null, hooksFor(llm, root, null));
+      if (!found.apps.length) scopes.set(null, hooksFor(llm, root, null, xx, plan.steps));
       const commands = new Set(plan.steps.flatMap(st => [...st.commands, ...st.compile]));
       const r = await runPhaseJob({
         state, demandId, phaseId, root, apps: found.apps,
         concurrency: Math.max(1, Math.min(6, Number(settings.get('parallelApps')) || 3)),
       }, {
-        llm, controller, isCanceled, onStep: hooks.onStep, commands, fullText, applies: plan.caps.applies.length > 0, demand: xx.demand,
+        llm, controller, isCanceled, onStep: hooks.onStep, commands, fullText, applies: plan.caps.applies.length > 0,
         async resolveApp(repo) {
           const { root: dir, source } = await delivery.resolveApp(repo, xx.inst, signal);
           if (isCanceled()) throw new Error('cancelada');
-          scopes.set(repo, hooksFor(llm, dir, repo));
+          scopes.set(repo, hooksFor(llm, dir, repo, xx, plan.steps));
           return { root: dir, source };
         },
         hooksFor: repo => scopes.get(repo),
@@ -267,12 +276,17 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
           emit({ type: 'app', repo: appsMod.slugOfRepo(e.repo) || e.repo, status: e.status, source: e.source, root: e.root, error: e.error });
         },
       });
+      if (!trusted(null, r.workspace) || !trusted(null, r.checkpoint?.local)
+        || r.apps?.some(app => !trusted(app.repo, app.workspace))) {
+        throw new Error('O processo da fase devolveu uma branch inválida.');
+      }
       lgRun(`artefato gerado por ${r.model} (${r.content.length} caracteres).`);
       emit({ type: 'done', model: r.model, chars: r.content.length, validation: r.validation, reads: r.reads });
       if (r.failure) { lgRun(`falha em ${r.failure.step}: ${r.failure.reason}`); r.log = runLines.join('\n'); }
       return r;
     } catch (e0) {
       const e = e0 instanceof Error ? e0 : new Error(String(e0));
+      if (!trusted(null, e.checkpoint?.local)) delete e.checkpoint;
       e.message = semVsCode(e.message);
       lgRun(`falhou${e.step ? ` (${e.kind === 'agent' ? 'agente' : 'skill'} ${e.step})` : ''}: ${e.message}`);
       if (Array.isArray(e.problems)) for (const pb of e.problems) lgRun(`  - ${pb}`);

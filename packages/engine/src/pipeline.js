@@ -173,28 +173,15 @@ function buildSteps(state, x, env) {
 
 const stripFence = (t) => String(t || '').trim().replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/, '$1').trim();
 
-/**
- * Executa a fase. `llm` = { pickModel(family), stream(model, messages, onChars, isCanceled, timeoutMs, tools) }.
- * hooks: onStep, isCanceled, code { root, label, tree, exists(p), toolsFor(root, opts), runCommand(cmd) },
- *        applyLocal({ files, previous }) → { branch, base, files }, pause({ index, name, draft }) → { action, note, by }
- * Lança Error com mensagem legível quando não há modelo, a permissão foi negada, o tempo esgotou ou foi cancelada.
- */
-async function runPhase(llm, state, demandId, phaseId, hooks) {
-  const x = lc.phaseOf(state, demandId, phaseId);
-  const code = hooks.code || null;
-  const { steps, type, repair, repairCode, repairBuild, caps } = buildSteps(state, x, { code, app: hooks.app || null });
-  if (caps.writesCode && !code) throw new Error(`a fase ${x.def.name} aplica código ou abre um pull request no repositório da aplicação (definido em ${[...caps.applies, caps.pr ? 'pull-request' : ''].filter(Boolean).join(', ')}), mas nenhuma pasta com repositório Git está aberta nesta janela do VS Code. Abra a pasta do repositório da aplicação e rode a fase de novo`);
+// Mesma origem da retomada no principal e na pipeline, por demanda e aplicação.
+function workspaceContext(x, repo, steps) {
   // 0.14.3: retomar do passo que falhou (só numa aplicação): os passos anteriores valem como estavam.
-  const cp = !hooks.app && x.inst.run && x.inst.run.resume && x.inst.resume ? x.inst.resume : null;
+  const cp = !repo && x.inst.run && x.inst.run.resume && x.inst.resume ? x.inst.resume : null;
   const start = cp && cp.fromStep > 0 && cp.fromStep < steps.length && steps[cp.fromStep].name === cp.stepName ? cp.fromStep : 0;
-  steps.forEach((st, i) => hooks.onStep(i, i < start ? 'done' : i === start ? 'running' : 'queued', i < start ? 100 : 0));
-  const model = await llm.pickModel(steps[0].model);
-  if (!model) throw new Error('nenhum modelo do Copilot disponível nesta máquina. Entre no GitHub Copilot no VS Code ou desligue "aidlcFig.copilotGeneration" para usar o template simulado');
-
   // Mudanças aplicadas no repositório da máquina nesta execução (ou numa execução anterior da mesma fase).
-  // Com várias aplicações (hooks.app), vale a parte do repositório desta execução.
-  const appOf = (a) => (hooks.app && a.provenance && a.provenance.apps ? a.provenance.apps.find((p) => p.repo === hooks.app.repo) : null);
-  const wsOf = (a) => (hooks.app ? (appOf(a) || {}).workspace : a.provenance && a.provenance.workspace) || null;
+  // Com várias aplicações (repo), vale a parte do repositório desta execução.
+  const appOf = (a) => (repo && a.provenance && a.provenance.apps ? a.provenance.apps.find((p) => p.repo === repo) : null);
+  const wsOf = (a) => (repo ? (appOf(a) || {}).workspace : a.provenance && a.provenance.workspace) || null;
   const prevArt = x.inst.artifacts.filter((a) => wsOf(a)).pop() || null;
   // Fase que roda depois da Implementação e também grava código (testes automatizados, Tech Docs): continua na
   // branch que a demanda já usa nesta aplicação, para o commit entrar no mesmo PR em vez de abrir outra branch.
@@ -208,6 +195,29 @@ async function runPhase(llm, state, demandId, phaseId, hooks) {
   };
   const prevWs = prevArt ? wsOf(prevArt) : earlierWs();
   const local = { branch: prevWs ? prevWs.branch : null, base: prevWs ? prevWs.base : null, applied: {} };
+  if (start && cp.local) {
+    local.branch = cp.local.branch || local.branch;
+    local.base = cp.local.base || local.base;
+  }
+  return { cp, start, prevArt, prevWs, local };
+}
+
+/**
+ * Executa a fase. `llm` = { pickModel(family), stream(model, messages, onChars, isCanceled, timeoutMs, tools) }.
+ * hooks: onStep, isCanceled, code { root, label, tree, exists(p), toolsFor(root, opts), runCommand(cmd) },
+ *        applyLocal({ files, previous }) → { branch, base, files }, pause({ index, name, draft }) → { action, note, by }
+ * Lança Error com mensagem legível quando não há modelo, a permissão foi negada, o tempo esgotou ou foi cancelada.
+ */
+async function runPhase(llm, state, demandId, phaseId, hooks) {
+  const x = lc.phaseOf(state, demandId, phaseId);
+  const code = hooks.code || null;
+  const { steps, type, repair, repairCode, repairBuild, caps } = buildSteps(state, x, { code, app: hooks.app || null });
+  if (caps.writesCode && !code) throw new Error(`a fase ${x.def.name} aplica código ou abre um pull request no repositório da aplicação (definido em ${[...caps.applies, caps.pr ? 'pull-request' : ''].filter(Boolean).join(', ')}), mas nenhuma pasta com repositório Git está aberta nesta janela do VS Code. Abra a pasta do repositório da aplicação e rode a fase de novo`);
+  const { cp, start, prevArt, prevWs, local } = workspaceContext(x, hooks.app?.repo, steps);
+  steps.forEach((st, i) => hooks.onStep(i, i < start ? 'done' : i === start ? 'running' : 'queued', i < start ? 100 : 0));
+  const model = await llm.pickModel(steps[0].model);
+  if (!model) throw new Error('nenhum modelo do Copilot disponível nesta máquina. Entre no GitHub Copilot no VS Code ou desligue "aidlcFig.copilotGeneration" para usar o template simulado');
+
   if (prevArt) { // arquivos já gravados por uma execução anterior: valem as ações originais (criar continua sendo criar)
     const part = hooks.app ? (appsMod.splitParts(prevArt.content) || []).find((p) => p.repo === hooks.app.repo) : null;
     for (const f of changes.parseChanges(part ? part.content : prevArt.content).files) if (prevWs.files.includes(f.path)) local.applied[f.path] = f.action;
@@ -234,7 +244,7 @@ async function runPhase(llm, state, demandId, phaseId, hooks) {
     signals: signals.map((g) => Object.assign({}, g)), pauses: pauses.slice(), trace: trace.slice() });
   if (start) {
     draft = String(cp.draft || '');
-    if (cp.local) Object.assign(local, { branch: cp.local.branch || local.branch, base: cp.local.base || local.base, applied: Object.assign({}, local.applied, cp.local.applied || {}) });
+    if (cp.local) Object.assign(local.applied, cp.local.applied || {});
     for (const g of cp.signals || []) signals.push(g);
     for (const z of cp.pauses || []) pauses.push(z);
     for (const t of cp.trace || []) trace.push(t);
@@ -423,4 +433,4 @@ async function runPhase(llm, state, demandId, phaseId, hooks) {
   };
 }
 
-module.exports = { runPhase, buildSteps, phaseContext, stripFence, CODE_FORMAT, TOOLS };
+module.exports = { workspaceContext, runPhase, buildSteps, phaseContext, stripFence, CODE_FORMAT, TOOLS };

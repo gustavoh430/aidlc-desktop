@@ -77,8 +77,8 @@ function createPhaseBridge({ fork }) {
             return ports.resolveApp(repo).then(where => { resolved.add(repo); return where; });
           case 'pickModel':
             check(a == null || typeof a === 'string');
-            return ports.llm.pickModel(a).then(model => {
-              if (!model) return null;
+            return ports.llm.pickModel(a, ports.controller.signal).then(model => {
+              if (done || !model) return null;
               models.set(id, model);
               return { handle: id, id: model.id, name: model.name, family: model.family };
             });
@@ -102,8 +102,8 @@ function createPhaseBridge({ fork }) {
             check(h.runCommand && ports.applies && Array.isArray(a?.files) && a.files.length > 0 && a.files.length <= MAX_FILES);
             check(a.files.every(f => typeof f?.path === 'string' && !badPath(f.path.replaceAll('\\', '/'))
               && ['criar', 'alterar', 'remover'].includes(f.action) && typeof f.content === 'string'));
-            check(a.previous == null || (typeof a.previous.branch === 'string' && a.previous.branch.startsWith('aidlc/')));
-            return h.applyLocal({ files: a.files, previous: a.previous, demand: ports.demand });
+            check(!Object.hasOwn(a, 'previous'));
+            return h.applyLocal({ files: a.files });
           case 'pause':
             check(typeof a?.name === 'string' && strings(a.applied));
             return h.pause(a);

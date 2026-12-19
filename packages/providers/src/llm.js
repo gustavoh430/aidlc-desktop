@@ -6,17 +6,31 @@ const POLL_MS = 300;
 
 function asLlm(provider, { onFallback } = {}) {
   return {
-    async pickModel(family) {
-      if (!isAutoName(family)) {
-        let models = [];
-        try { models = (await provider.listModels()) || []; } catch (e) { models = []; }
-        if (models.length && !models.some((m) => m.id === family || m.name === family)) {
-          const escolhido = await provider.pickModel(null);
-          if (onFallback) onFallback(family, escolhido && escolhido.name);
-          return escolhido;
+    async pickModel(family, signal) {
+      // A consulta do SDK pode ser compartilhada. Só esta espera pertence à execução.
+      const check = () => { if (signal?.aborted) throw new Error('cancelada'); };
+      check();
+      let cancel;
+      const aborted = signal && new Promise((_, reject) => {
+        cancel = () => reject(new Error('cancelada'));
+        signal.addEventListener('abort', cancel, { once: true });
+      });
+      const wait = promise => signal ? Promise.race([promise, aborted]) : promise;
+      try {
+        let fallback = false;
+        if (!isAutoName(family)) {
+          let models;
+          try { models = await wait(provider.listModels()); } catch { models = []; }
+          check();
+          fallback = models?.length && !models.some(m => m.id === family || m.name === family);
         }
+        const model = await wait(provider.pickModel(fallback || isAutoName(family) ? null : family));
+        check();
+        if (fallback && onFallback) onFallback(family, model && model.name);
+        return model;
+      } finally {
+        signal?.removeEventListener('abort', cancel);
       }
-      return provider.pickModel(isAutoName(family) ? null : family);
     },
 
     async stream(model, messages, onChars, isCanceled, timeoutMs, tools, signal) {

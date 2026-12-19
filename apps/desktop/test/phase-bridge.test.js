@@ -127,3 +127,32 @@ test('bloqueia arquivo fora da raiz mesmo em aplicação resolvida', async t => 
   await assert.rejects(run, /inválid/);
   assert.equal(applied, false);
 });
+
+test('a ponte recusa branch anterior informada pelo filho', async () => {
+  const { start, children, bridge } = fixture();
+  let applied = false;
+  const run = start({ applies: true, hooksFor: () => ({
+    runCommand() {}, async applyLocal() { applied = true; },
+  }) });
+  const [child] = children;
+  child.emit('message', { job: child.sent.job, id: 1, type: 'applyLocal', repo: null,
+    args: [{ previous: { branch: 'aidlc/outra' }, files: [{ path: 'x', action: 'alterar', content: 'nova' }] }] });
+  bridge.dispose();
+  await assert.rejects(run, /inválid/);
+  assert.equal(applied, false);
+});
+
+test('queda cancela a seleção de modelo só do filho afetado', async () => {
+  const { start, children, bridge } = fixture();
+  const signals = [];
+  const llm = { async pickModel(_, signal) { signals.push(signal); return new Promise(() => {}); } };
+  const first = start({ llm });
+  const second = start({ llm });
+  for (const child of children) child.emit('message', { job: child.sent.job, id: 1, type: 'pickModel', args: ['x'] });
+  children[0].emit('exit', 1);
+  await assert.rejects(first, /processo da fase/);
+  const status = signals.map(s => s?.aborted);
+  bridge.dispose();
+  await assert.rejects(second, /cancelada/);
+  assert.deepEqual(status, [true, false]);
+});

@@ -50,7 +50,7 @@ function ports(fullText) {
         onStepDone: (i, st, tr) => event('onStepDone', repo)(i, null, { chars: tr.chars, ms: tr.ms }),
         pause: ({ name, applied }) => request('pause', repo, [{ name, applied }]),
         runCommand: cmd => request('runCommand', repo, [cmd]),
-        applyLocal: ({ files, previous }) => request('applyLocal', repo, [{ files, previous }]),
+        applyLocal: ({ files }) => request('applyLocal', repo, [{ files }]),
       };
     },
   };
