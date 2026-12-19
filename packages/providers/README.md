@@ -11,4 +11,5 @@ O prompt vai pelo stdin; o comando é editável em Configurações. Nenhuma pred
 |---|---|---|---|
 | `cursor` | `cursor-agent` | `--mode ask` | não |
 | `codex` | `codex` | `--sandbox read-only` | não |
-| `copilot-cli` | `copilot` | `--deny-tool shell --deny-tool write` (nunca `--allow-all-tools`) | não |
+
+Cursor: conferir no `cursor-agent --help` se o prompt é aceito pelo stdin (o `-p` pode esperá-lo como argumento). Não há predefinição para a Copilot CLI: ela só roda sem interação com `-p <prompt>` (prompt no argv, proibido); o provedor Copilot (SDK) cobre esse caso.

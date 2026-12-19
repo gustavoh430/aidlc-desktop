@@ -153,12 +153,13 @@ test('cli: no posix cancelar manda SIGTERM ao grupo e SIGKILL depois de 2 s', as
 });
 
 test('cli: cada predefinição tem {modelo} e a opção somente leitura registrada', () => {
-  assert.deepEqual(Object.keys(CLI_PRESETS).sort(), ['codex', 'copilot-cli', 'cursor']);
+  assert.deepEqual(Object.keys(CLI_PRESETS).sort(), ['codex', 'cursor']);
   for (const [nome, comando] of Object.entries(CLI_PRESETS)) {
     assert.ok(comando.includes('{modelo}'), nome);
     const info = CLI_PRESET_INFO[nome];
     assert.ok(info.readOnlyFlag && comando.includes(info.readOnlyFlag), nome);
     assert.equal(typeof info.verified, 'boolean');
+    assert.ok(!/(^|\s)(-p|--prompt)\s+\S*\{?prompt/i.test(comando), nome);
     assert.ok(!/allow-all|--yolo|--force|full-auto|dangerously/.test(comando), nome);
   }
 });
@@ -198,6 +199,19 @@ test('cli: a pasta temporária é apagada; cwdFor, quando dado, é usado e prese
   assert.equal(fs.existsSync(tmp), true);
   f.children[0].emit('close', 1);
   await assert.rejects(pr);
+  assert.equal(fs.existsSync(tmp), false);
+});
+
+test('cli: cancelar não apaga a pasta temporária antes do close do processo', async () => {
+  const f = fakeSpawn();
+  const p = createCliProvider({ command: 'meucli', platform: 'win32', env: { Path: '' }, spawn: f.spawn });
+  const ac = new AbortController();
+  const pr = p.complete({ id: '' }, 'x', { signal: ac.signal });
+  const tmp = f.calls[0].opts.cwd;
+  ac.abort();
+  await assert.rejects(pr, /cancelada/);
+  assert.equal(fs.existsSync(tmp), true);
+  f.children[0].emit('close', 1);
   assert.equal(fs.existsSync(tmp), false);
 });
 

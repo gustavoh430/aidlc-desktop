@@ -18,12 +18,10 @@ const MSG_TOOLS = 'o provedor CLI não usa as ferramentas do app; a CLI lê a pa
 const CLI_PRESETS = {
   cursor: 'cursor-agent -p --mode ask --output-format text --model {modelo}',
   codex: 'codex exec --sandbox read-only --skip-git-repo-check --model {modelo} -',
-  'copilot-cli': 'copilot -s --deny-tool shell --deny-tool write --model {modelo}',
 };
 const CLI_PRESET_INFO = {
-  cursor: { readOnlyFlag: '--mode ask', verified: false },
+  cursor: { readOnlyFlag: '--mode ask', verified: false, note: 'conferir no `cursor-agent --help` se o prompt é aceito pelo stdin (o -p pode esperá-lo como argumento)' },
   codex: { readOnlyFlag: '--sandbox read-only', verified: false },
-  'copilot-cli': { readOnlyFlag: '--deny-tool shell --deny-tool write', verified: false },
 };
 
 /** Parte o comando em tokens respeitando aspas simples e duplas (sem escapes de shell). */
@@ -107,6 +105,8 @@ function createCliProvider({ command, cwdFor, spawn = childProcess.spawn, platfo
     const found = locate();
     const viaShell = win && !(found && found.ext === '.exe');
     let child;
+    // A pasta temporária só é apagada depois que o processo termina (no Windows ele ainda a usa logo após o cancelamento).
+    const cleanup = () => { if (tmp) { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* já apagada */ } tmp = null; } };
     try {
       if (viaShell) {
         const line = `chcp 65001>nul && ${[exe, ...args].map(quoteCmd).join(' ')}`;
@@ -130,10 +130,11 @@ function createCliProvider({ command, cwdFor, spawn = childProcess.spawn, platfo
         });
         child.stderr.on('data', (d) => { err = (err + String(d)).slice(-8192); });
         child.stdin.on('error', () => {}); // EPIPE se a CLI sair antes de ler tudo
-        child.on('error', (e) => finish(reject, new Error(e && e.code === 'ENOENT'
+        child.on('error', (e) => { cleanup(); finish(reject, new Error(e && e.code === 'ENOENT'
           ? `CLI: o comando "${exeName}" não foi encontrado. Confira o caminho em Configurações.`
-          : `CLI: não foi possível iniciar "${exeName}" (${redact(String(e && e.message).split('\n')[0]).slice(0, 200)}).`)));
+          : `CLI: não foi possível iniciar "${exeName}" (${redact(String(e && e.message).split('\n')[0]).slice(0, 200)}).`)); });
         child.on('close', (code) => {
+          cleanup();
           const rest = decoder.end();
           if (rest) { out += rest; if (onChars) onChars(out.length, rest); }
           if (signal && signal.aborted) return finish(reject, new Error('cancelada'));
@@ -144,7 +145,7 @@ function createCliProvider({ command, cwdFor, spawn = childProcess.spawn, platfo
         child.stdin.end(String(prompt));
       });
     } finally {
-      if (tmp) { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* já apagada */ } }
+      if (!child) cleanup(); // o spawn nem chegou a abrir processo
     }
   }
 
