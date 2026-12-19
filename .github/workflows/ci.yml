@@ -39,6 +39,27 @@ jobs:
       - run: npm ci
       - name: npm test
         run: npm test 2>&1 | tee test-output.txt
+      - name: Lançador aidlc.cmd (só Windows)
+        if: runner.os == 'Windows'
+        run: |
+          # Gera o .cmd numa pasta com acento e espaço e roda `aidlc --version` por ele.
+          pasta="$RUNNER_TEMP/Pasta Ação"
+          mkdir -p "$pasta"
+          AIDLC_DEST="$pasta" node -e "
+            const { launcherFor } = require('./apps/desktop/src/cli-install');
+            const path = require('node:path');
+            const fs = require('node:fs');
+            const env = { ...process.env, LOCALAPPDATA: process.env.AIDLC_DEST };
+            const l = launcherFor({ platform: 'win32', env, nodePath: process.execPath, cliPath: path.resolve('apps/cli/src/cli.js'), controlFile: 'x', dev: false });
+            fs.mkdirSync(path.dirname(l.file), { recursive: true });
+            fs.writeFileSync(l.file, l.content);
+            fs.writeFileSync(process.env.AIDLC_DEST + '/arquivo.txt', l.file);
+          "
+          cmd=$(cat "$pasta/arquivo.txt")
+          versao=$(MSYS_NO_PATHCONV=1 cmd.exe /c "\"$(cygpath -w "$cmd")\" --version" | tr -d '\r')
+          esperado=$(node -p "require('./apps/cli/package.json').version")
+          echo "aidlc --version -> $versao (esperado $esperado)"
+          [ "$versao" = "$esperado" ]
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.

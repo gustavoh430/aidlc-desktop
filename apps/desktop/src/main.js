@@ -33,6 +33,7 @@ const { createRunEventSink } = require('./run-events');
 const { SETTINGS, createGithubAuth, safeGithubUrl, messageOf } = require('@aidlc/engine/src/host');
 const { createSecretStore } = require('./secrets');
 const { loginShellPath, mergePath } = require('./shell-env');
+const cliInstall = require('./cli-install');
 const { createProviderRegistry, cwdDoCodigo } = require('./providers');
 const { normalizarAcao, executarAcao } = require('./notice-action');
 const { checkGit } = require('./git-check');
@@ -937,6 +938,39 @@ function criarJanela() {
   });
 }
 
+// ---------- Comando aidlc e MCP ----------
+function opcoesCli() {
+  return {
+    platform: process.platform, env: process.env, exec: execP,
+    cliPath: cliInstall.resolveCliPath(), controlFile: path.join(dados, 'control.json'), dev: !app.isPackaged,
+  };
+}
+
+async function instalarComando() {
+  const pai = win && !win.isDestroyed() ? win : undefined;
+  const caixa = (o) => (pai ? dialog.showMessageBox(pai, o) : dialog.showMessageBox(o));
+  try {
+    const r = await cliInstall.installCli({ ...opcoesCli(), homedir: require('node:os').homedir(), fs, execPath: process.execPath });
+    const partes = [`Comando instalado em ${r.file}.`, `Ele usa o Node de ${r.nodePath}.`];
+    if (r.pathHint) partes.push(r.pathHint);
+    else partes.push('Abra um novo terminal e rode: aidlc status');
+    await caixa({ type: 'info', title: TITULO, message: 'Comando aidlc instalado', detail: partes.join('\n\n'), buttons: ['OK'] });
+  } catch (e) {
+    await caixa({ type: 'error', title: TITULO, message: 'Não foi possível instalar o comando aidlc', detail: e && e.message ? e.message : String(e), buttons: ['OK'] });
+  }
+}
+
+async function copiarMcp(flavor) {
+  const pai = win && !win.isDestroyed() ? win : undefined;
+  const caixa = (o) => (pai ? dialog.showMessageBox(pai, o) : dialog.showMessageBox(o));
+  try {
+    await cliInstall.copyMcpConfig({ ...opcoesCli(), flavor, fs, clipboard });
+    await caixa({ type: 'info', title: TITULO, message: 'Configuração do MCP copiada. Cole no arquivo de MCP do seu agente.', buttons: ['OK'] });
+  } catch (e) {
+    await caixa({ type: 'error', title: TITULO, message: 'Não foi possível copiar a configuração do MCP', detail: e && e.message ? e.message : String(e), buttons: ['OK'] });
+  }
+}
+
 // ---------- Menu ----------
 function montarMenu() {
   const mac = process.platform === 'darwin';
@@ -946,6 +980,10 @@ function montarMenu() {
     { id: 'github', label: 'Entrar no GitHub…', click: () => abrirPrefs('conta') },
     { id: 'log', label: 'Mostrar log', click: () => abrirLog('app') },
     { id: 'folder', label: 'Escolher pasta de trabalho…', click: () => { escolherPasta().catch((e) => log('app', `erro ao escolher a pasta: ${e.message}`)); } },
+    { type: 'separator' },
+    { id: 'cli', label: 'Instalar o comando aidlc no terminal…', click: () => { instalarComando().catch((e) => log('app', `erro ao instalar o comando: ${e && e.message}`)); } },
+    { id: 'mcp', label: 'Copiar configuração do MCP (Claude Code e Cursor)', click: () => { copiarMcp('mcpServers').catch((e) => log('app', `erro ao copiar o MCP: ${e && e.message}`)); } },
+    { id: 'mcp-vscode', label: 'Copiar configuração do MCP (VS Code)', click: () => { copiarMcp('servers').catch((e) => log('app', `erro ao copiar o MCP: ${e && e.message}`)); } },
   ];
   if (mac) {
     // `{ role: 'appMenu' }` não aceita itens extras: o submenu é montado à mão.
@@ -1033,7 +1071,7 @@ app.on('before-quit', (e) => {
 
 const execP = (file, args, opts) => new Promise((resolve, reject) => {
   // spawn (e não execFile): stdin fechado e conclusão no 'exit', sem esperar um daemon que herdou a saída.
-  const filho = spawn(file, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+  const filho = spawn(file, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, ...(opts && opts.env ? { env: opts.env } : {}) });
   let stdout = '';
   let fim = false;
   const encerrar = (fn, v) => { if (fim) return; fim = true; clearTimeout(t); fn(v); };
