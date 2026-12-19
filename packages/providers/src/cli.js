@@ -139,6 +139,8 @@ function createCliProvider({ command, cwdFor, spawn = childProcess.spawn, platfo
           if (rest) { out += rest; if (onChars) onChars(out.length, rest); }
           if (signal && signal.aborted) return finish(reject, new Error('cancelada'));
           if (code === 0) return finish(resolve, out);
+          // No Windows, pelo cmd.exe, um executável que não está no PATH não dá ENOENT: sai com código diferente de 0.
+          if (viaShell && !found) return finish(reject, new Error(`CLI: o comando "${exeName}" não foi encontrado. Confira o caminho em Configurações.`));
           finish(reject, new Error(`a CLI terminou com código ${code}: ${lastLine(err, 300)}`));
         });
         if (signal) signal.addEventListener('abort', onAbort, { once: true });

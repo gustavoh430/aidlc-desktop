@@ -170,6 +170,15 @@ test('cli: comando inexistente → motivo exato', async () => {
   await assert.rejects(p.complete({ id: '' }, 'x'), /não foi encontrado/);
 });
 
+test('cli: no win32, comando fora do PATH que o cmd.exe recusa (código ≠ 0) → motivo exato', async () => {
+  const f = fakeSpawn();
+  const p = createCliProvider({ command: 'comando-que-nao-existe-xyz', platform: 'win32', env: { Path: '' }, spawn: f.spawn });
+  const pr = p.complete({ id: '' }, 'x');
+  await new Promise((r) => setImmediate(r));
+  f.children[0].emit('close', 1);
+  await assert.rejects(pr, { message: 'CLI: o comando "comando-que-nao-existe-xyz" não foi encontrado. Confira o caminho em Configurações.' });
+});
+
 test('cli: available ok para o node e rótulo CLI: <executável>', async () => {
   const p = mk(`node ${AGENT}`);
   assert.deepEqual(await p.available(), { ok: true });
