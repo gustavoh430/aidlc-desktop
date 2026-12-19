@@ -208,7 +208,7 @@ jobs:
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            | (AIDLC_CONTROL_FILE="$RUNNER_TEMP/nao-existe.json" node "$cli" mcp & pid=$!; sleep 8; kill $pid 2>/dev/null; wait $pid 2>/dev/null) || true)
+            | AIDLC_CONTROL_FILE="$RUNNER_TEMP/nao-existe.json" node "$cli" mcp)
           for t in aidlc_status aidlc_proximo_passo aidlc_ler_artefato aidlc_entregar_passo aidlc_abrir; do
             echo "$saida" | grep -q "\"$t\"" || { echo "::error::Ferramenta MCP ausente no pacote: $t"; exit 1; }
           done
@@ -240,9 +240,14 @@ jobs:
           $proc.StandardInput.Flush()
           $saida = ''
           $fim = (Get-Date).AddSeconds(20)
+          $t = $null
           while ((Get-Date) -lt $fim -and $saida -notmatch '"id":2') {
-            $t = $proc.StandardOutput.ReadLineAsync()
-            if ($t.Wait(5000)) { $saida += $t.Result + "`n" }
+            if (-not $t) { $t = $proc.StandardOutput.ReadLineAsync() }
+            if ($t.Wait(1000)) {
+              if ($null -eq $t.Result) { break }
+              $saida += $t.Result + "`n"
+              $t = $null
+            }
           }
           $proc.Kill()
           foreach ($n in 'aidlc_status', 'aidlc_proximo_passo', 'aidlc_ler_artefato', 'aidlc_entregar_passo', 'aidlc_abrir') {
