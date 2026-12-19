@@ -7,6 +7,7 @@ const path = require('node:path');
 const { createJsonStore } = require('../src/store');
 const { createHost } = require('../src/host');
 const { createConfig } = require('../src/config');
+const { createFakeProvider } = require('@aidlc/providers');
 const { TOURS } = require('@aidlc/engine/src/core/tour');
 
 const AVISO_DEMO = 'AI-DLC: no modo demo isso fica desligado (nada vai para o repositório, o chat ou o editor). Saia do tour para usar.';
@@ -34,6 +35,10 @@ function montar(opts = {}) {
     showRepoFlow() { this.calls.push(['showRepoFlow']); },
     showChanges(c) { this.calls.push(['showChanges', c]); },
     accountChanged() { this.calls.push(['accountChanged']); },
+    runEvent(ev) { this.calls.push(['runEvent', ev]); },
+    confirmCommand: async (req) => { ui.calls.push(['confirmCommand', req]); return opts.confirmCommand === undefined ? false : opts.confirmCommand; },
+    askPause(p) { this.calls.push(['askPause', p]); },
+    closePause(id) { this.calls.push(['closePause', id]); },
   };
   const config = createConfig(createJsonStore(path.join(pasta, 'config.json')));
   const host = createHost({
@@ -44,6 +49,7 @@ function montar(opts = {}) {
     ui, config,
     secrets: opts.secrets, github: opts.github, reveal: (p) => { ui.calls.push(['reveal', p]); },
     storageDir: path.join(dir, 'dados'), platform: process.platform, fetch: opts.fetch || (async () => { throw new Error('sem rede'); }),
+    getProvider: opts.getProvider || (() => createFakeProvider()),
   });
   const limpar = async () => { host.dispose(); await stateStore.flush(); await prefsStore.flush(); fs.rmSync(dir, { recursive: true, force: true }); };
   return { host, enviadas, logs, ui, config, pasta, stateStore, limpar };
@@ -545,4 +551,94 @@ test('sem Git e com clone antigo no disco: nada é ligado, a ação local funcio
       assert.deepEqual(abertos, []);
     } finally { Repo.prototype.check = orig; }
   } finally { await t.limpar(); }
+});
+
+// ---------- Execução real com o provedor do registry (Task 7a) ----------
+const { dispatch } = require('@aidlc/engine/src/core/actions');
+const { buildFixture, MARKETPLACE } = require('@aidlc/engine/src/core/fixture');
+const { makeCtx } = require('@aidlc/engine/src/core/util');
+
+async function prontoParaExecutar(t) {
+  let s = buildFixture();
+  for (const a of ['setup.fillExample', 'setup.complete']) s = dispatch(s, a, {}, makeCtx({ listings: MARKETPLACE })).state;
+  s.workspace.currentMemberId = 'mb-bruno';
+  await t.stateStore.write(s);
+  await t.host.init({ gitOk: false });
+  await ready(t.host);
+}
+async function esperaFase(t, status, demandId = 'dm-pix-123', phaseId = 'ph-solution') {
+  for (let i = 0; i < 300; i++) {
+    const d = t.host.engine.state.demands.find((x) => x.id === demandId);
+    const inst = d.phases.find((p) => p.phaseId === phaseId);
+    if (inst.status === status) return inst;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`a fase não chegou a "${status}": ${JSON.stringify(t.host.engine.state.demands[0].phases.map((p) => p.status))}`);
+}
+const rodar = (t, id = 'ph-solution') => t.host.handle('panel', { requestId: 'run', action: 'phase.run', payload: { demandId: 'dm-pix-123', phaseId: id }, stateRevision: t.host.engine.revision });
+
+test('host: o pipeline usa o provedor do registry (falso) e a fase ganha o artefato', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    await rodar(t);
+    assert.ok(!t.enviadas.some((e) => e.msg.type === 'error'), JSON.stringify(t.enviadas.filter((e) => e.msg.type === 'error')));
+    const inst = await esperaFase(t, 'review');
+    const art = inst.artifacts[inst.artifacts.length - 1];
+    assert.ok(art.content.startsWith('# '));
+    assert.equal(art.provenance.simulated, false);
+    assert.ok(t.ui.calls.some((c) => c[0] === 'runEvent' && c[1].type === 'plan'), 'o plano da execução vai para a porta runEvent');
+    assert.ok(t.logs.some((l) => /pipeline com \d+ passo/.test(l)));
+  } finally { await t.limpar(); }
+});
+
+test('host: provedor que falha (getProvider lança, indisponível ou rejeita) deixa a fase "Falhou" com o motivo, sem rejeição não tratada', async () => {
+  const soltas = [];
+  const onRej = (e) => soltas.push(e);
+  process.on('unhandledRejection', onRej);
+  try {
+    const casos = [
+      ['getProvider lança', () => { throw new Error('SDK ausente'); }, /SDK ausente/],
+      ['indisponível', () => ({ available: async () => ({ ok: false, motivo: 'Claude: entre com "ant auth login"' }) }), /ant auth login/],
+      ['available rejeita', () => ({ available: async () => { throw new Error('queda de rede'); } }), /queda de rede/],
+    ];
+    for (const [nome, getProvider, motivo] of casos) {
+      const t = montar({ getProvider });
+      try {
+        await prontoParaExecutar(t);
+        await rodar(t);
+        const inst = await esperaFase(t, 'failed');
+        assert.match(inst.failure.reason, motivo, nome);
+        assert.ok(t.host.engine.state.events.some((ev) => ev.type === 'phase.failed' && motivo.test(ev.text)), nome);
+        assert.ok(t.ui.calls.some((c) => c[0] === 'notify' && c[1] === 'warn' && /a execução de PIX-123 · .* falhou/.test(c[2])), nome);
+        assert.ok(t.ui.calls.some((c) => c[0] === 'runEvent' && c[1].type === 'error'), nome);
+      } finally { await t.limpar(); }
+    }
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(soltas, []);
+  } finally { process.off('unhandledRejection', onRej); }
+});
+
+test('host: "Geração com IA" desligada não chama o provedor', async () => {
+  let chamado = 0;
+  const t = montar({ getProvider: () => { chamado += 1; return createFakeProvider(); } });
+  try {
+    t.config.setSetting('copilotGeneration', false);
+    await prontoParaExecutar(t);
+    await rodar(t);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(chamado, 0);
+  } finally { await t.limpar(); }
+});
+
+test('host: as portas novas da execução são conferidas na montagem', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-host-portas-'));
+  try {
+    const mk = (ui, getProvider) => () => createHost({
+      stateStore: createJsonStore(path.join(dir, 's.json')), prefsStore: createJsonStore(path.join(dir, 'p.json')), send() {}, confirm: async () => true, log() {},
+      ui, config: createConfig(createJsonStore(path.join(dir, 'c.json'))), storageDir: dir, platform: process.platform, getProvider,
+    });
+    assert.throws(mk({ notify() {} }, () => null), /Portas faltando: ui\.runEvent, ui\.confirmCommand, ui\.askPause, ui\.closePause/);
+    assert.throws(mk({ notify() {}, runEvent() {}, confirmCommand() {}, askPause() {}, closePause() {} }, undefined), /Portas faltando: getProvider/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

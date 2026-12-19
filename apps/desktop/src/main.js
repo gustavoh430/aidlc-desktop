@@ -31,6 +31,8 @@ const { createLogHub } = require('./log-hub');
 const { SETTINGS, createGithubAuth, safeGithubUrl, messageOf } = require('@aidlc/engine/src/host');
 const { createSecretStore } = require('./secrets');
 const { loginShellPath, mergePath } = require('./shell-env');
+const { createProviderRegistry } = require('./providers');
+const { normalizarAcao, executarAcao } = require('./notice-action');
 const { checkGit } = require('./git-check');
 const { spawn } = require('node:child_process');
 const oauth = require('./github-oauth.json');
@@ -59,7 +61,7 @@ const CANAIS_LOG = ['app', 'git', 'execucao', 'teams', 'todos'];
 const COMANDOS = {
   status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder', 'sync', 'noticeAction']),
   log: new Set(['logReady', 'logChannel']),
-  prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
+  prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout', 'listModels']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
   editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
   changes: new Set(['changesReady']), // a chave da janela vem do registro
 };
@@ -80,6 +82,7 @@ let host = null;
 let config = null;
 let hostPronto = null;
 let ui = null;
+let registry = null; // provedor ativo (apps/desktop/src/providers.js)
 let secrets = null;
 let githubAuth = null;
 let loginGithub = null; // { userCode, verificationUri, expiresAt, ctrl }: login por device flow em andamento (só no principal)
@@ -150,6 +153,18 @@ function confirmarUi(message, button = 'Confirmar') {
   return p.then((r) => r.response === 0);
 }
 
+// ui.confirmCommand: o comando vem da definição da skill/agente; só roda se a pessoa confirmar. Cancelar a execução fecha a caixa (signal).
+function confirmarComando({ label, command, root, signal }) {
+  const opcoes = {
+    type: 'warning', title: TITULO, buttons: ['Executar', 'Cancelar'], defaultId: 1, cancelId: 1, noLink: true, signal,
+    message: `AI-DLC · ${label} quer executar um comando na pasta da aplicação.`,
+    detail: `Comando: ${command}\nPasta: ${root}\n\nO comando foi declarado na definição da skill/agente (chave "comandos"). Ele roda com as permissões do seu usuário.`,
+  };
+  const pai = paiDialogo && !paiDialogo.isDestroyed() ? paiDialogo : win && !win.isDestroyed() ? win : null;
+  const p = pai ? dialog.showMessageBox(pai, opcoes) : dialog.showMessageBox(opcoes);
+  return p.then((r) => r.response === 0, () => false);
+}
+
 // ---------- Barra de status ----------
 function mensagemStatus() {
   const s = host.statusNow();
@@ -184,11 +199,11 @@ const DURACAO_ACAO_MS = 15_000;
 function mostrarAcao(action) {
   if (acaoAviso) clearTimeout(acaoAviso.timer);
   acaoAviso = null;
-  const url = action && typeof action.label === 'string' && action.label ? safeGithubUrl(action.url) : null;
-  if (url) {
+  const guardada = normalizarAcao(action, safeGithubUrl); // { label, url } ou { label, command: 'openFailureLog', demandId, phaseId }
+  if (guardada) {
     const timer = setTimeout(() => { acaoAviso = null; enviarPara('status', { type: 'statusAction', label: null }); }, DURACAO_ACAO_MS);
     timer.unref();
-    acaoAviso = { label: action.label, url, timer };
+    acaoAviso = { ...guardada, timer };
   }
   enviarPara('status', { type: 'statusAction', label: acaoAviso ? acaoAviso.label : null });
 }
@@ -199,8 +214,8 @@ function usarAcaoAviso() {
   clearTimeout(a.timer);
   acaoAviso = null;
   enviarPara('status', { type: 'statusAction', label: null });
-  const u = safeGithubUrl(a.url);
-  if (u) shell.openExternal(u);
+  executarAcao(a, { host, openExternal: (u) => shell.openExternal(u), safeUrl: safeGithubUrl })
+    .catch((e) => log('app', `erro na ação do aviso: ${e && e.message ? e.message : e}`));
 }
 
 // Itens não publicados: cada um abre numa janela só leitura própria (docId novo por item).
@@ -560,6 +575,11 @@ async function tratarShell(kind, msg, info) {
   else if (cmd === 'openLog') abrirLog('app');
   else if (cmd === 'openPrefs') abrirPrefs();
   else if (cmd === 'chooseFolder') await escolherPasta();
+  else if (cmd === 'listModels') {
+    if (!secundarias.prefs) return;
+    const models = await registry.listModels(); // erro vira lista vazia
+    enviarPara('prefs', { type: 'models', models });
+  }
   else if (cmd === 'logReady') {
     if (!secundarias.log) return;
     pronta.log = true;
@@ -816,6 +836,11 @@ app.on('before-quit', (e) => {
       } catch (err) {
         log('app', `erro ao encerrar o motor: ${err.message}`);
       }
+      try {
+        if (registry) registry.dispose(); // o runtime do Copilot, compartilhado entre execuções, só para aqui
+      } catch (err) {
+        log('app', `erro ao encerrar o provedor: ${err.message}`);
+      }
       Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush()]).then(() => app.exit(0));
     });
 });
@@ -891,13 +916,29 @@ app.whenReady().then(() => {
     showRepoFlow: () => send('panel', { type: 'repoFlow' }),
     showChanges: abrirMudancas,
     accountChanged: () => enviarConta(),
+    confirmCommand: confirmarComando,
+    runEvent: (ev) => {
+      // Com "Abrir o log da execução", o início de cada execução abre a janela de log no canal `execucao`.
+      if (ev && ev.type === 'plan' && config.settings().runInChat) abrirLog('execucao');
+    },
+    askPause: (p) => { log('execucao', `[pausa] ${p && p.name ? p.name : ''}: a janela de pausa chega na próxima etapa`); }, // Task 7b
+    closePause: (id) => { log('execucao', `[pausa] encerrada: ${String(id).slice(0, 36)}`); }, // Task 7b
   };
   // Só no e2e e fora do pacote: deixa o teste chamar as portas `ui` (por exemplo, um aviso com ação) sem montar uma entrega inteira.
   if (!app.isPackaged && process.env.AIDLC_E2E_UI === '1') globalThis.__aidlcUi = ui;
   secrets = criarCofre();
   const { github, fetch } = criarGithub();
   githubAuth = github;
+  // O provedor escolhido em Configurações; o env é lido ao criá-lo, com o PATH do shell de login já mesclado (aplicarPath).
+  registry = createProviderRegistry({
+    settings: { get: (k) => config.settings()[k] },
+    env: () => process.env,
+    net,
+    log: (l) => log('execucao', l),
+    e2e: !app.isPackaged && process.env.AIDLC_E2E_PROVIDER === 'falso' ? 'falso' : null,
+  });
   host = createHost({
+    getProvider: () => registry.current(),
     stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, fetch,
     openExternal: ui.openExternal, reveal: (p) => shell.openPath(p), storageDir: dados, platform: process.platform,
   });

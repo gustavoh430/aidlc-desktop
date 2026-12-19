@@ -84,7 +84,7 @@
   function montar(m) {
     schema = m.schema || {};
     problemas = Array.isArray(m.problems) ? m.problems.slice() : [];
-    avisoEl.textContent = 'Estas opções passam a valer quando a execução das fases chegar ao app.';
+    avisoEl.textContent = 'As opções valem para as próximas execuções de fase; trocar o provedor também atualiza a lista de modelos.';
     montarProblemas();
     erros = {};
     var linhas = Object.keys(schema).map(function (key) {

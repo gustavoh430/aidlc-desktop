@@ -239,7 +239,7 @@ test('prefs.js: monta 7 campos, mostra problemas e salva ao mudar', () => {
   assert.deepEqual(d.posts.slice(antes), [{ type: 'host', command: 'prefsSave', key: 'provider', value: 'claude' }, { type: 'host', command: 'listModels' }]);
   assert.match(d.ids.problemas.text(), /valor inválido/);
   assert.match(d.ids.pasta.text(), /\/x\/y/);
-  assert.match(d.ids.aviso.text(), /passam a valer quando a execução das fases chegar ao app/);
+  assert.match(d.ids.aviso.text(), /valem para as próximas execuções de fase/);
   const num = campos.find((e) => e.dataset.key === 'parallelApps');
   num.value = '4';
   num.listeners.change[0]();

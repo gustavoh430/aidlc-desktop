@@ -4,7 +4,8 @@
 const { Engine } = require('@aidlc/engine');
 const { Tour } = require('@aidlc/engine/src/tour');
 const { ACTIONS } = require('@aidlc/engine/src/core/actions');
-const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, messageOf } = require('@aidlc/engine/src/host');
+const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, createRunService, checkPorts, messageOf } = require('@aidlc/engine/src/host');
+const { asLlm } = require('@aidlc/providers');
 const lc = require('@aidlc/engine/src/core/lifecycle');
 const { squadKey } = require('./config');
 
@@ -22,7 +23,9 @@ const ACOES = new Set([...ACTIONS, 'repo.check', 'repo.init', 'repo.connect', 'r
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 const strOuNull = (v) => (typeof v === 'string' ? v : null);
 
-function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch }) {
+function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, spawnCommand }) {
+  // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
+  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause']);
   let focusedDemand = null;
   let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
   let gitMessage = null;
@@ -55,6 +58,10 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       ui.notify('info', `AI-DLC · equipe: ${msg}`);
     },
     onSalvage: (items, reason) => repoService.onSalvage(items, reason),
+    // Ligação tardia: o serviço de execução precisa do motor e do serviço de entrega, que vêm depois.
+    // `run` rejeita de propósito (provedor indisponível, falhas): o motor leva a rejeição à fase "Falhou", nunca ao principal.
+    pipeline: (...a) => runService.run(...a),
+    realRuns: () => runService.realRuns(),
   });
 
   const act = createAct(engine);
@@ -69,6 +76,10 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     onUnauthorized: () => { if (secrets) secrets.clear(); login = null; ui.notify('warn', messageOf('UNAUTHORIZED')); if (ui.accountChanged) ui.accountChanged(); },
     workFolder: () => { const f = folderNow(); return f && f.exists ? f.path : null; },
     cloneWithFallback: repoService.cloneWithFallback,
+  });
+  const runService = createRunService({
+    engine, asLlm, getProvider, ui, log, git, delivery, platform, spawnCommand,
+    settings: { get: (k) => config.settings()[k] },
   });
   let login = null;
   let background = Promise.resolve();
@@ -282,7 +293,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     engine.dispose();
   }
 
-  return { engine, init, handle, dispose, statusNow, account, refreshAccount, settled: () => background, repoService, delivery, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
+  return { engine, runService, init, handle, dispose, statusNow, account, refreshAccount, settled: () => background, repoService, delivery, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
 }
 
 module.exports = { createHost };
