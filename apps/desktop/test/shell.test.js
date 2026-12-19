@@ -206,21 +206,37 @@ test('log.js: pede logReady, mostra linhas, acrescenta ao vivo e troca de canal'
   assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'logChannel', channel: 'teams' });
 });
 
-test('prefs.js: monta 5 campos, mostra problemas e salva ao mudar', () => {
+test('prefs.js: monta 7 campos, mostra problemas e salva ao mudar', () => {
   const d = dom();
   vm.runInNewContext(ler('prefs.js'), { document: d.document, window: d.window });
   assert.deepEqual(d.posts, [{ type: 'host', command: 'prefsReady' }]);
   const schema = {
     copilotGeneration: { type: 'boolean', default: true, label: 'Geração com IA', description: 'a' },
     model: { type: 'string', default: 'auto', min: 1, max: 60, label: 'Modelo', description: 'b' },
+    provider: { type: 'enum', default: 'copilot', values: ['copilot', 'claude', 'cli'], label: 'Provedor de IA', description: 'p' },
+    cliCommand: { type: 'string', default: 'x', min: 1, max: 300, label: 'Comando da CLI', description: 'q' },
     parallelApps: { type: 'integer', default: 3, min: 1, max: 6, label: 'Aplicações em paralelo', description: 'c' },
     chatDetail: { type: 'enum', default: 'resumo', values: ['resumo', 'completo'], label: 'Detalhe da execução', description: 'd' },
     runInChat: { type: 'boolean', default: true, label: 'Executar com acompanhamento', description: 'e' },
   };
-  const values = { copilotGeneration: true, model: 'auto', parallelApps: 3, chatDetail: 'resumo', runInChat: true };
+  const values = { copilotGeneration: true, model: 'auto', provider: 'copilot', cliCommand: 'x', parallelApps: 3, chatDetail: 'resumo', runInChat: true };
   d.enviar({ type: 'prefs', schema, values, problems: ['Aplicações em paralelo: valor inválido, usando o padrão (3).'], folder: { path: '/x/y', exists: true } });
   const campos = d.ids.campos.find((e) => e.dataset && e.dataset.key);
-  assert.equal(campos.length, 5);
+  assert.equal(campos.length, 7);
+  // abrir a página pede os modelos; o datalist começa vazio e só a mensagem "models" o preenche
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'listModels' });
+  const lista = d.ids.campos.find((e) => e.tag === 'datalist');
+  assert.equal(lista.length, 1);
+  assert.equal(lista[0].children.length, 0);
+  const modelo = campos.find((e) => e.dataset.key === 'model');
+  assert.equal(modelo.attrs.list, lista[0].id);
+  d.enviar({ type: 'models', models: [{ id: 'gpt-4.1', name: 'GPT-4.1' }, { id: '<b>x</b>', name: '<b>x</b>' }] });
+  assert.deepEqual(lista[0].children.map((o) => [o.value, o.textContent]), [['gpt-4.1', 'GPT-4.1'], ['<b>x</b>', '<b>x</b>']]);
+  const prov = campos.find((e) => e.dataset.key === 'provider');
+  const antes = d.posts.length;
+  prov.value = 'claude';
+  prov.listeners.change[0]();
+  assert.deepEqual(d.posts.slice(antes), [{ type: 'host', command: 'prefsSave', key: 'provider', value: 'claude' }, { type: 'host', command: 'listModels' }]);
   assert.match(d.ids.problemas.text(), /valor inválido/);
   assert.match(d.ids.pasta.text(), /\/x\/y/);
   assert.match(d.ids.aviso.text(), /passam a valer quando a execução das fases chegar ao app/);
