@@ -6,6 +6,7 @@ const lc = require('../core/lifecycle');
 const caps = require('../core/capabilities');
 const { flatten } = require('../core/workflow');
 const { turnsFor } = require('../core/turns');
+const { check } = require('../core/permissions');
 
 const HOW = 'Gere o artefato em Markdown com as seções acima e chame aidlc_entregar_passo com demanda, fase e conteudo.';
 const fail = (code, message) => ({ ok: false, code, message });
@@ -66,10 +67,35 @@ function createIntegrationService({ engine, act, dispatch, makeCtx, confirmDeliv
     return { ok: true, squad: r.s.workspace.name, demands };
   }
 
+  /** turnsFor não dá vez a fase "falhou" (como a tela), mas o executor pode entregar nela: entra aqui na ordem da fase. */
+  function withFailed(s, turns) {
+    const out = [];
+    const roles = s.workspace.roles || [];
+    for (const d of s.demands || []) {
+      if (d.status === 'done' || d.status === 'canceled' || d.status === 'cancelled') continue;
+      const c = lc.context(s, d);
+      for (const f of c.flat) {
+        const inst = d.phases.find((i) => i.phaseId === f.def.id);
+        const t = turns.find((y) => y.demandId === d.id && y.phaseId === f.def.id);
+        if (t) { out.push(t); continue; }
+        if (!inst || inst.status !== 'failed') continue;
+        const k = check(s, f.def, 'execute');
+        if (!k.ok) continue;
+        const role = roles.find((q) => q.id === f.def.executorRoleId);
+        out.push({
+          demandId: d.id, demandKey: d.key, demandTitle: d.title, phaseId: f.def.id, phaseKey: f.def.key, phaseName: f.def.name,
+          kind: 'execute', mine: !k.unstaffed, open: !!k.unstaffed, roleKey: role ? role.key : '?',
+          people: (s.workspace.members || []).filter((m) => m.roleId === f.def.executorRoleId).map((m) => String(m.name).split(' ')[0]),
+        });
+      }
+    }
+    return out;
+  }
+
   async function nextStep(p) {
     const r = resolve(p);
     if (r.error) return r.error;
-    let turns = turnsFor(r.s);
+    let turns = withFailed(r.s, turnsFor(r.s));
     if (r.demand) turns = turns.filter((t) => t.demandId === r.demand.id);
     turns = turns.filter((t) => t.mine).concat(turns.filter((t) => !t.mine));
     const items = turns.map((t) => {

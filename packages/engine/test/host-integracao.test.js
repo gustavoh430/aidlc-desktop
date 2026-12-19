@@ -79,6 +79,18 @@ test('nextStep: minhas vezes primeiro; execute traz seções do tipo, entradas a
   assert.deepEqual(only.items.map((i) => i.demandKey), ['PIX-123']);
 });
 
+test('nextStep: fase que falhou, do executor, aparece com o payload e o how; de outro papel, não', async () => {
+  const { svc, e, ok } = await setup();
+  inst(e, 'PIX-123', SOL).status = 'failed';
+  let it = (await svc.nextStep({ demanda: 'PIX-123' })).items.find((i) => i.phaseKey === 'solution-design');
+  assert.equal(it.kind, 'execute'); assert.equal(it.mine, true);
+  assert.ok(it.artifact.sections.length); assert.ok(Array.isArray(it.inputs));
+  assert.match(it.how, /aidlc_entregar_passo/);
+  await ok('settings.save', Object.assign({}, e.state.workspace, { currentMemberId: 'mb-ana' }));
+  const r = await svc.nextStep({ demanda: 'PIX-123' });
+  assert.equal(r.items.some((i) => i.phaseKey === 'solution-design'), false);
+});
+
 test('nextStep: fase em execução aparece sem o how', async () => {
   const { svc, e } = await setup();
   inst(e, 'PIX-123', SOL).status = 'running';
