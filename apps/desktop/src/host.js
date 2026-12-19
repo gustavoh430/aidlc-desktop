@@ -7,6 +7,8 @@ const { ACTIONS } = require('@aidlc/engine/src/core/actions');
 const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, createRunService, createDiscoveryService, createIntegrationService, checkPorts, messageOf } = require('@aidlc/engine/src/host');
 const { asLlm } = require('@aidlc/providers');
 const { AsyncLocalStorage } = require('node:async_hooks');
+const { createTurnWatch } = require('@aidlc/engine/src/host/turn-watch');
+const { turnsFor } = require('@aidlc/engine/src/core/turns');
 const lc = require('@aidlc/engine/src/core/lifecycle');
 const { dispatch } = require('@aidlc/engine/src/core/actions');
 const { makeCtx } = require('@aidlc/engine/src/core/util');
@@ -26,11 +28,24 @@ const strOuNull = (v) => (typeof v === 'string' ? v : null);
 
 function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, acquireProvider, spawnCommand }) {
   // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
-  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery']);
+  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery', 'ui.turnsChanged']);
   let focusedDemand = null;
   let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
   let gitMessage = null;
   let syncing = false;
+  // "Sua vez" (bandeja e notificações): a primeira leitura depois do init, ou depois de um tour, é só a base.
+  const turnWatch = createTurnWatch();
+  let turnsReady = false;
+  let turnsBase = true;
+  const watchTurns = () => {
+    const st = engine.state;
+    if (!turnsReady || !st || !st.workspace || tour.active) { turnWatch.reset(); turnsBase = true; return; }
+    try {
+      const turns = turnsFor(st);
+      const { added, removed } = turnWatch.update(turns);
+      if (turnsBase || added.length || removed.length) { turnsBase = false; ui.turnsChanged({ added, removed, turns }); }
+    } catch (e) { log('app', `erro ao ler as vezes: ${e && e.message}`); }
+  };
   const aviso = (kind, message) => send(kind, { type: 'error', requestId: null, message });
 
   const engine = new Engine({
@@ -40,6 +55,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     onState: (view, revision, requestId, result) => {
       if (!tour.demo) send(null, { type: 'state', view, revision, requestId: requestId || null, result: result || null });
       tour.onRealState();
+      watchTurns();
     },
     onProgress: (m) => { if (!tour.demo) send(null, m); },
     onNotices: (evs, st) => {
@@ -155,6 +171,8 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       // Em segundo plano: a tela não espera a rede.
       background = connectInBackground().catch((e) => log('app', `erro ao conectar o repositório: ${e && e.message}`));
     }
+    turnsReady = true;
+    watchTurns(); // a base: nada é notificado ao abrir
     refreshAccount().catch(() => {});
   }
 

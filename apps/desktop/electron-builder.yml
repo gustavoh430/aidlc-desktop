@@ -7,6 +7,7 @@ directories:
   buildResources: build
 files:
   - src/**/*
+  - assets/**/*
   - package.json
   - "!**/node_modules/@aidlc/*/test{,/**/*}"
   - "!**/node_modules/@aidlc/*/*.md"

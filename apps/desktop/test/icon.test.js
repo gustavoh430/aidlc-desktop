@@ -70,3 +70,10 @@ test('icon.icns começa com "icns" e o tamanho do cabeçalho é o do arquivo', (
   assert.equal(icns.toString('latin1', 0, 4), 'icns');
   assert.equal(icns.readUInt32BE(4), icns.length);
 });
+
+test('assets/tray: PNGs da bandeja (colorido e Template do macOS) em 1x e 2x', () => {
+  const dir = path.join(__dirname, '..', 'assets', 'tray');
+  for (const [nome, lado] of [['tray.png', 16], ['tray@2x.png', 32], ['trayTemplate.png', 16], ['trayTemplate@2x.png', 32]]) {
+    assert.deepEqual(dimensoesPng(fs.readFileSync(path.join(dir, nome))), { w: lado, h: lado }, nome);
+  }
+});

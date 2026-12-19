@@ -206,7 +206,7 @@ test('log.js: pede logReady, mostra linhas, acrescenta ao vivo e troca de canal'
   assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'logChannel', channel: 'teams' });
 });
 
-test('prefs.js: monta 7 campos, mostra problemas e salva ao mudar', () => {
+test('prefs.js: monta 9 campos, mostra problemas e salva ao mudar', () => {
   const d = dom();
   vm.runInNewContext(ler('prefs.js'), { document: d.document, window: d.window });
   assert.deepEqual(d.posts, [{ type: 'host', command: 'prefsReady' }]);
@@ -218,11 +218,13 @@ test('prefs.js: monta 7 campos, mostra problemas e salva ao mudar', () => {
     parallelApps: { type: 'integer', default: 3, min: 1, max: 6, label: 'Aplicações em paralelo', description: 'c' },
     chatDetail: { type: 'enum', default: 'resumo', values: ['resumo', 'completo'], label: 'Detalhe da execução', description: 'd' },
     runInChat: { type: 'boolean', default: true, label: 'Executar com acompanhamento', description: 'e' },
+    notifyTurn: { type: 'boolean', default: true, label: 'Avisar quando for sua vez', description: 'f' },
+    closeToTray: { type: 'boolean', default: true, label: 'Manter na bandeja ao fechar', description: 'g' },
   };
-  const values = { copilotGeneration: true, model: 'auto', provider: 'copilot', cliCommand: 'x', parallelApps: 3, chatDetail: 'resumo', runInChat: true };
+  const values = { copilotGeneration: true, model: 'auto', provider: 'copilot', cliCommand: 'x', parallelApps: 3, chatDetail: 'resumo', runInChat: true, notifyTurn: true, closeToTray: true };
   d.enviar({ type: 'prefs', schema, values, problems: ['Aplicações em paralelo: valor inválido, usando o padrão (3).'], folder: { path: '/x/y', exists: true } });
   const campos = d.ids.campos.find((e) => e.dataset && e.dataset.key);
-  assert.equal(campos.length, 7);
+  assert.equal(campos.length, 9);
   // abrir a página pede os modelos; o datalist começa vazio e só a mensagem "models" o preenche
   assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'listModels' });
   const lista = d.ids.campos.find((e) => e.tag === 'datalist');

@@ -4,7 +4,7 @@
 // A lógica (motor, tours, roteamento) fica em host.js, que não conhece o Electron.
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents, safeStorage, shell, clipboard, net } = require('electron');
+const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents, safeStorage, shell, clipboard, net, Tray, nativeImage, Notification } = require('electron');
 
 // 1º: pasta de dados (testes). Vem antes do lock, que vale por pasta de dados.
 // Em desenvolvimento (não empacotado) sem AIDLC_USER_DATA, usa outra pasta: não divide estado nem trava com o app instalado.
@@ -27,6 +27,8 @@ const { resolveAppUrl, contentType } = require('./app-protocol');
 const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
 const { createControlServer } = require('./control-server');
+const { createTray } = require('./tray');
+const { planTurnNotices } = require('./turn-notices');
 const { parseDeepLink, createLinkQueue, linkDoArgv } = require('./deep-link');
 const { createConfig } = require('./config');
 const { createLogHub } = require('./log-hub');
@@ -108,6 +110,9 @@ const pausas = new Map(); // pauseId -> { win, view, info, pronto, encerrada }: 
 const conversas = new Map(); // demandId -> { win, view, pronto }: uma janela de conversa por demanda
 let saindo = false; // a saída já foi decidida: nada mais a perguntar
 let encerrando = false; // a pergunta de saída está em andamento
+let saindoJa = false; // a saída começou (before-quit, fim da sessão): fechar a janela não pode virar "esconder"
+let tray = null; // bandeja; sem ela (falha ao criar), fechar a janela encerra o app como antes
+const APP_ID = 'com.aidlc.workbench'; // o appId do electron-builder.yml: as notificações do Windows saem com o nome do app
 let paiDialogo = null; // janela que serve de pai do ui.confirm (a do editor que pergunta)
 // sidebar/panel: a tela já mandou o primeiro `ready`; status/log/prefs: já mandaram o `*Ready`
 const pronta = { sidebar: false, panel: false, status: false, log: false, prefs: false };
@@ -926,6 +931,12 @@ function criarJanela() {
   win.on('close', (e) => {
     if (!saindo && temEditorEditavel()) { e.preventDefault(); app.quit(); }
   });
+  // Manter na bandeja ao fechar: com a bandeja viva e a saída não iniciada, fechar só esconde (depois da regra do editor).
+  win.on('close', (e) => {
+    if (e.defaultPrevented || saindoJa || saindo || !tray || !config || !config.settings().closeToTray) return;
+    e.preventDefault();
+    win.hide();
+  });
   win.on('focus', agendarStatus); // a pasta de trabalho pode ter sumido (Foco 5)
   win.on('closed', () => {
     for (const k of [...KINDS, 'status']) {
@@ -1067,10 +1078,16 @@ app.on('second-instance', (_e, argv) => {
   win.focus();
 });
 
-app.on('window-all-closed', () => app.quit());
+// Com a bandeja viva a janela só se esconde; sem ela, fechar tudo encerra o app.
+app.on('window-all-closed', () => { if (!tray) app.quit(); });
+// macOS: clique no Dock traz a janela de volta.
+app.on('activate', () => mostrarJanela());
+// Windows: desligar o computador ou sair da sessão não pode ficar preso na janela escondida.
+app.on('session-end', () => { saindoJa = true; });
 
 app.on('before-quit', (e) => {
   if (saindo) return;
+  saindoJa = true;
   e.preventDefault();
   if (encerrando) return;
   encerrando = true;
@@ -1079,7 +1096,7 @@ app.on('before-quit', (e) => {
     .catch((err) => { log('app', `erro ao liberar travas na saída: ${err && err.message ? err.message : err}`); return false; })
     .then((ok) => {
       encerrando = false;
-      if (!ok) return;
+      if (!ok) { saindoJa = false; return; }
       saindo = true;
       salvarJanela(); // app.exit não emite `close` na janela
       try {
@@ -1092,6 +1109,7 @@ app.on('before-quit', (e) => {
       } catch (err) {
         log('app', `erro ao encerrar o provedor: ${err.message}`);
       }
+      if (tray) { tray.dispose(); tray = null; }
       // O canal de controle fecha (e apaga o control.json) antes do app.exit.
       Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush(), controlePronto.then(() => controle && controle.stop())]).then(() => app.exit(0));
     });
@@ -1144,6 +1162,7 @@ function criarGithub() {
 }
 
 app.whenReady().then(() => {
+  if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
@@ -1175,7 +1194,26 @@ app.whenReady().then(() => {
     closePause: fecharPausa,
     showWindow: mostrarJanela,
     confirmDelivery: confirmarEntrega,
+    // "Sua vez": a bandeja mostra as vezes minhas e as novas viram notificação (planejadas em turn-notices.js).
+    turnsChanged: ({ added, turns }) => {
+      if (!tray) return;
+      tray.update(turns);
+      tray.notify(planTurnNotices(added));
+    },
   };
+  try {
+    tray = createTray({
+      Tray, Menu, nativeImage, Notification, platform: process.platform,
+      iconDir: path.join(__dirname, '..', 'assets', 'tray'),
+      enabled: () => config.settings().notifyTurn,
+      onOpen: mostrarJanela,
+      onDemand: (demandId) => { Promise.resolve(host.integration.open({ demanda: demandId })).catch((e) => log('app', `erro ao abrir a demanda: ${e && e.message}`)); },
+      onQuit: () => app.quit(),
+    });
+  } catch (e) {
+    tray = null; // sem bandeja (por exemplo, Linux sem suporte): fechar a janela encerra o app
+    log('app', `bandeja indisponível: ${e && e.message}`);
+  }
   // Só no e2e e fora do pacote: deixa o teste chamar as portas `ui` (por exemplo, um aviso com ação) sem montar uma entrega inteira.
   if (!app.isPackaged && process.env.AIDLC_E2E_UI === '1') globalThis.__aidlcUi = ui;
   secrets = criarCofre();

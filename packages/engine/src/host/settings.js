@@ -14,6 +14,10 @@ const SETTINGS = Object.freeze({
     description: 'resumo: uma linha por passo; completo: também o texto gerado, no log da execução.' }),
   runInChat: Object.freeze({ type: 'boolean', default: true, label: 'Abrir o log da execução',
     description: 'Ao executar uma fase, abrir a janela de log no canal da execução.' }),
+  notifyTurn: Object.freeze({ type: 'boolean', default: true, label: 'Avisar quando for sua vez',
+    description: 'Mostra uma notificação do sistema quando uma fase passa a esperar por você (executar ou revisar).' }),
+  closeToTray: Object.freeze({ type: 'boolean', default: true, label: 'Manter na bandeja ao fechar',
+    description: 'Fechar a janela deixa o app na bandeja (Windows) ou na barra de menus (macOS) para avisar quando for sua vez. Use Sair para encerrar.' }),
 });
 
 function validateSetting(key, value) {

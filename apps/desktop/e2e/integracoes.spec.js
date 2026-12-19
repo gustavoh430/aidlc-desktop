@@ -164,6 +164,23 @@ test('integracoes: uma segunda abertura com aidlc://demanda/<chave do exemplo> n
   expect(await sidebar.evaluate(() => window.__nav.length)).toBe(1);
 });
 
+test('integracoes: com closeToTray, fechar a janela esconde e o app continua respondendo pelo canal; mostrar traz de volta', async () => {
+  const janela = () => app.evaluate(({ BaseWindow }) => {
+    const w = BaseWindow.getAllWindows().find((x) => x.title === 'AI-DLC Workbench') || BaseWindow.getAllWindows()[0];
+    return { visible: w.isVisible(), destroyed: w.isDestroyed(), total: BaseWindow.getAllWindows().length };
+  });
+  expect((await janela()).visible).toBe(true);
+  await app.evaluate(({ BaseWindow }) => { (BaseWindow.getAllWindows().find((x) => x.title === 'AI-DLC Workbench') || BaseWindow.getAllWindows()[0]).close(); });
+  await expect.poll(async () => (await janela()).visible).toBe(false);
+  expect((await janela()).destroyed).toBe(false);
+  expect((await client.call('ping')) || {}).toEqual({});
+  const st = await client.call('status', {});
+  expect(st.demands.map((d) => d.key)).toContain(semeado.key);
+  // `open` pelo canal mostra a janela de novo (é o que o clique na bandeja e na notificação faz).
+  await client.call('open', { demanda: semeado.key });
+  await expect.poll(async () => (await janela()).visible).toBe(true);
+});
+
 test('integracoes: ao sair, o app apaga o control.json que é dele', async () => {
   await fechar();
   expect(fs.existsSync(controlFile)).toBe(false);

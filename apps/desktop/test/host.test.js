@@ -41,6 +41,7 @@ function montar(opts = {}) {
     closePause(id) { this.calls.push(['closePause', id]); },
     showWindow() { this.calls.push(['showWindow']); },
     confirmDelivery: async (req) => { ui.calls.push(['confirmDelivery', req]); return opts.confirmDelivery === undefined ? false : opts.confirmDelivery; },
+    turnsChanged(c) { this.calls.push(['turnsChanged', c]); },
   };
   const config = createConfig(createJsonStore(path.join(pasta, 'config.json')));
   const host = createHost({
@@ -720,4 +721,36 @@ test('host: entrega externa recusada durante o tour (modo demonstração); sem s
       getProvider: () => createFakeProvider(),
     }), /Portas faltando: ui\.showWindow, ui\.confirmDelivery/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- Bandeja e "Sua vez" (Task 8) ----------
+const vezes = (t) => t.ui.calls.filter((c) => c[0] === 'turnsChanged').map((c) => c[1]);
+
+test('host: abrir o app não notifica (a primeira leitura é a base); a nova vez depois de uma ação chega uma vez', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    assert.ok(vezes(t).every((v) => v.added.length === 0), 'nada novo ao abrir');
+    t.ui.calls.length = 0;
+    await rodar(t);
+    await esperaFase(t, 'review');
+    await new Promise((r) => setTimeout(r, 100));
+    const novas = vezes(t).filter((v) => v.added.length);
+    assert.equal(novas.length, 1, JSON.stringify(vezes(t).map((v) => v.added.map((a) => a.phaseId + ':' + a.kind))));
+    assert.deepEqual(novas[0].added.map((a) => [a.phaseId, a.kind]), [['ph-solution', 'approve']]);
+    assert.ok(Array.isArray(novas[0].turns) && Array.isArray(novas[0].removed));
+  } finally { await t.limpar(); }
+});
+
+test('host: modo demonstração (tour) não emite vezes e a leitura seguinte é uma nova base', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'start', tourId: TOURS.find((x) => !x.guide).id });
+    t.ui.calls.length = 0;
+    await t.host.engine.handle({ requestId: 'r', action: 'phase.run', payload: { demandId: 'dm-pix-123', phaseId: 'ph-solution' }, stateRevision: t.host.engine.revision });
+    await esperaFase(t, 'review');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(vezes(t), []);
+  } finally { await t.limpar(); }
 });
