@@ -1,0 +1,19 @@
+{
+  "name": "@aidlc/cli",
+  "private": true,
+  "version": "0.0.0",
+  "license": "UNLICENSED",
+  "main": "src/cli.js",
+  "bin": {
+    "aidlc": "src/cli.js"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "@aidlc/mcp": "0.0.0"
+  }
+}

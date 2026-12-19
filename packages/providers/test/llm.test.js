@@ -53,3 +53,39 @@ test('asLlm: label usa o nome do modelo ou o do provedor', () => {
   assert.equal(llm.label({ name: 'm1' }), 'm1');
   assert.equal(llm.label(null), 'P');
 });
+
+test('cancelar a espera pela lista compartilhada impede fallback tardio e preserva a outra seleção', async () => {
+  const list = Promise.withResolvers();
+  let picks = 0, fallbacks = 0;
+  const llm = asLlm(provider({
+    listModels: () => list.promise,
+    async pickModel(name) { picks++; return { name }; },
+  }), { onFallback() { fallbacks++; } });
+  const ac = new AbortController();
+  const canceled = llm.pickModel('ausente', ac.signal);
+  const live = llm.pickModel('m1');
+  ac.abort();
+  setImmediate(() => list.resolve([{ id: 'm1' }]));
+  await assert.rejects(canceled, /cancelada/);
+  assert.deepEqual(await live, { name: 'm1' });
+  assert.equal(picks, 1);
+  assert.equal(fallbacks, 0);
+});
+
+test('aborto interrompe a espera de pickModel antes do retorno e não anuncia fallback', async () => {
+  const choice = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let fallbacks = 0;
+  const llm = asLlm(provider({
+    pickModel() { started.resolve(); return choice.promise; },
+  }), { onFallback() { fallbacks++; } });
+  const ac = new AbortController();
+  const run = llm.pickModel('ausente', ac.signal);
+  await started.promise;
+  ac.abort();
+  const result = await Promise.race([run.catch(e => e.message), new Promise(resolve => setImmediate(resolve))]);
+  choice.resolve({ name: 'auto' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(result, 'cancelada');
+  assert.equal(fallbacks, 0);
+});

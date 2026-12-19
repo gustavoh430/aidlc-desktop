@@ -8,6 +8,7 @@ const { ActionError } = require('./util');
 /** Ação do protocolo → tipo de permissão. */
 const ACTION_KIND = {
   'phase.run': 'execute',
+  'phase.deliver': 'execute',
   'phase.cancel': 'execute',
   'artifact.lock': 'execute',
   'artifact.saveVersion': 'execute',

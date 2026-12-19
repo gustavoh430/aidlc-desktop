@@ -159,7 +159,7 @@ test('host: trocar o provedor durante a execução não a interrompe; o antigo �
     return p;
   };
   const reg = createProviderRegistry({ settings, factories: { copilot: fabrica('copilot'), claude: fabrica('claude') } });
-  const ui = { notify() {}, confirm: async () => true, status() {}, openDocument() {}, showConflict() {}, closeDocument() {}, openLog() {}, openExternal() {}, openSalvaged() {}, showRepoFlow() {}, showChanges() {}, accountChanged() {}, runEvent() {}, confirmCommand: async () => false, askPause() {}, closePause() {} };
+  const ui = { notify() {}, confirm: async () => true, status() {}, openDocument() {}, showConflict() {}, closeDocument() {}, openLog() {}, openExternal() {}, openSalvaged() {}, showRepoFlow() {}, showChanges() {}, accountChanged() {}, runEvent() {}, confirmCommand: async () => false, askPause() {}, closePause() {}, showWindow() {}, confirmDelivery: async () => false, turnsChanged() {}, openTeams() {} };
   const stateStore = createJsonStore(path.join(dir, 'state.json'));
   const host = createHost({ stateStore, prefsStore: createJsonStore(path.join(dir, 'p.json')), send() {}, confirm: async () => true, log() {}, ui, config: createConfig(createJsonStore(path.join(dir, 'c.json'))), storageDir: path.join(dir, 'd'), platform: process.platform, getProvider: () => reg.current(), acquireProvider: () => reg.acquire() });
   try {

@@ -42,6 +42,10 @@ const HANDLERS = {
   'demand.cancel': (s, p, c) => { const d = lc.cancelDemand(s, p, c); c.effects.push({ type: 'demand.removed', demandId: d.id, demandKey: d.key }); return { demandKey: d.key }; },
 
   'phase.run': (s, p, c) => { lc.startRun(s, P(p, 'demandId'), P(p, 'phaseId'), c, { resume: !!(p && p.resume), note: p && typeof p.note === 'string' ? p.note : '' }); return {}; },
+  'phase.deliver': (s, p, c) => {
+    co.assertNotLockedByOther(s, P(p, 'demandId'), P(p, 'phaseId'), c);
+    return { version: lc.deliverExternal(s, p.demandId, p.phaseId, { content: p.content, source: p.source }, c).version };
+  },
   'phase.cancel': (s, p, c) => { lc.cancelRun(s, P(p, 'demandId'), P(p, 'phaseId'), c); return {}; },
   'phase.approve': (s, p, c) => { co.assertNotLockedByOther(s, P(p, 'demandId'), P(p, 'phaseId'), c); lc.approve(s, p.demandId, p.phaseId, c); return {}; },
   'phase.reject': (s, p, c) => { co.assertNotLockedByOther(s, P(p, 'demandId'), P(p, 'phaseId'), c); lc.reject(s, p.demandId, p.phaseId, p.note, c); return {}; },

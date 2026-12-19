@@ -9,5 +9,13 @@
   ],
   "dependencies": {
     "monaco-editor": "0.58.0"
+  },
+  "devDependencies": {
+    "style-dictionary": "5.8.1"
+  },
+  "scripts": {
+    "tokens": "node scripts/tokens.mjs",
+    "tokens:check": "node scripts/tokens.mjs --check",
+    "test": "node --test \"test/*.test.js\""
   }
 }

@@ -37,19 +37,57 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm run tokens:check -w @aidlc/ui
       - name: npm test
         run: npm test 2>&1 | tee test-output.txt
+      - name: Lançador aidlc.cmd (só Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $OutputEncoding = [System.Text.Encoding]::UTF8
+          # Pasta com acento, espaço e % (o corpo do .cmd leva o acento e o escape %%): node e cli ficam lá dentro.
+          $pasta = Join-Path $env:RUNNER_TEMP 'Pásta 50% Ação'
+          New-Item -ItemType Directory -Force -Path $pasta | Out-Null
+          $node = (Get-Command node).Source
+          Copy-Item $node (Join-Path $pasta 'node.exe')
+          $repoCli = (Resolve-Path 'apps/cli/src/cli.js').Path
+          # cli.js só roda como programa principal: o envoltório chama `main` do cli do repositório.
+          $env:AIDLC_REPO_CLI = $repoCli
+          Set-Content -Path (Join-Path $pasta 'cli.js') -Encoding utf8 -Value "require(process.env.AIDLC_REPO_CLI).main(process.argv.slice(2)).then((c) => process.exit(c));"
+          $gerar = @'
+          const { launcherFor } = require('./apps/desktop/src/cli-install');
+          const path = require('node:path');
+          const fs = require('node:fs');
+          const d = process.env.AIDLC_DEST;
+          const env = { ...process.env, LOCALAPPDATA: path.join(d, 'local') }; // node e cli ficam fora de %LOCALAPPDATA%: o corpo leva o acento e o %%
+          const l = launcherFor({ platform: 'win32', env, homedir: d, nodePath: path.join(d, 'node.exe'), cliPath: path.join(d, 'cli.js'), controlFile: 'x', dev: false });
+          fs.mkdirSync(path.dirname(l.file), { recursive: true });
+          fs.writeFileSync(l.file, l.content);
+          '@
+          $env:AIDLC_DEST = $pasta
+          # O caminho é montado aqui (o node só grava o arquivo): nada com acento volta pela saída do node.
+          $arquivo = Join-Path $pasta 'local\AI-DLC Workbench\bin\aidlc.cmd'
+          $gerar | node -
+          if ($LASTEXITCODE -ne 0) { throw 'falha ao gerar o lançador' }
+          if (-not (Test-Path -LiteralPath $arquivo)) { throw "lançador não encontrado: $arquivo" }
+          Write-Host "lançador: $arquivo"
+          Get-Content $arquivo | Write-Host
+          $esperado = node -p "require('./apps/cli/package.json').version"
+          $versao = (& $arquivo --version | Out-String).Trim()
+          Write-Host "aidlc --version -> $versao (esperado $esperado)"
+          if ($versao -ne $esperado) { throw "versão inesperada" }
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
-          # Lê todos os resumos (engine, providers e desktop, no mínimo 3); soma mínima = 179 (engine) + 66 (providers) + 176 (desktop).
-          min=421
+          # Lê todos os resumos (engine, mcp, providers, cli, desktop e ui, no mínimo 6); soma mínima = 208 (engine) + 10 (mcp) + 66 (providers) + 10 (cli) + 227 (desktop) + 7 (ui) = 528.
+          min=528
           limpo=$(tr -d '\r' < test-output.txt)
           get() { printf '%s\n' "$limpo" | grep -E "^(ℹ|#) $1 [0-9]+" | grep -Eo '[0-9]+$' || true; }
           totais=$(get tests); falhas=$(get fail)
           n=$(printf '%s\n' "$totais" | grep -c . || true)
-          if [ "$n" -lt 3 ]; then
-            echo "::error::Esperados >= 3 resumos de testes (engine, providers e desktop); encontrados: $n."; exit 1
+          if [ "$n" -lt 6 ]; then
+            echo "::error::Esperados >= 6 resumos de testes (engine, mcp, providers, cli, desktop e ui); encontrados: $n."; exit 1
           fi
           soma=0
           for t in $totais; do
@@ -83,6 +121,10 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - name: Playwright (temas)
+        env:
+          AIDLC_TEST_THEMES: '1'
+        run: node --test --test-name-pattern=Playwright packages/ui/test/tokens.test.js
       - name: Playwright (Electron)
         run: npm run e2e -w @aidlc/desktop
       - name: Relatório do Playwright
@@ -154,8 +196,68 @@ jobs:
           $env:AIDLC_USER_DATA = "$env:RUNNER_TEMP\Área de Teste"
           $p = Start-Process -Wait -PassThru "$env:RUNNER_TEMP\aidlc\AI-DLC Workbench.exe" -ArgumentList '--smoke'
           exit $p.ExitCode
-      - name: Conferir o app.asar (Monaco só com min, provedores, sem módulo nativo)
+      - name: Conferir o app.asar (Monaco só com min, provedores, bandeja, comando aidlc e MCP desempacotados, sem módulo nativo)
         run: node apps/desktop/scripts/check-asar.js
+      - name: Comando aidlc no pacote (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          # app.asar.unpacked (D5): o Node da máquina roda o comando sem abrir o app.
+          cli=$(ls -d apps/desktop/release/mac-universal/*.app)/Contents/Resources/app.asar.unpacked/node_modules/@aidlc/cli/src/cli.js
+          esperado=$(node -p "require('./apps/cli/package.json').version")
+          versao=$(node "$cli" --version)
+          echo "aidlc --version -> $versao (esperado $esperado)"
+          [ "$versao" = "$esperado" ] || { echo "::error::Versão do comando no pacote: $versao (esperado $esperado)."; exit 1; }
+          # MCP por stdio no pacote: initialize + initialized + tools/list devolve as 5 ferramentas.
+          saida=$(printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | AIDLC_CONTROL_FILE="$RUNNER_TEMP/nao-existe.json" node "$cli" mcp)
+          for t in aidlc_status aidlc_proximo_passo aidlc_ler_artefato aidlc_entregar_passo aidlc_abrir; do
+            echo "$saida" | grep -q "\"$t\"" || { echo "::error::Ferramenta MCP ausente no pacote: $t"; exit 1; }
+          done
+      - name: Comando aidlc e MCP no pacote (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $cli = (Resolve-Path 'apps/desktop/release/win-unpacked/resources/app.asar.unpacked/node_modules/@aidlc/cli/src/cli.js').Path
+          $esperado = (node -p "require('./apps/cli/package.json').version").Trim()
+          $versao = (node $cli --version).Trim()
+          Write-Host "aidlc --version -> $versao (esperado $esperado)"
+          if ($versao -ne $esperado) { Write-Error "Versão do comando no pacote: $versao (esperado $esperado)."; exit 1 }
+          # MCP por stdio no pacote: initialize + initialized + tools/list devolve as 5 ferramentas.
+          $env:AIDLC_CONTROL_FILE = Join-Path $env:RUNNER_TEMP 'nao-existe.json'
+          $linhas = @(
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}',
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+          )
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = (Get-Command node).Source
+          $psi.ArgumentList.Add($cli); $psi.ArgumentList.Add('mcp')
+          $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.UseShellExecute = $false
+          $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          foreach ($l in $linhas) { $proc.StandardInput.WriteLine($l) }
+          $proc.StandardInput.Flush()
+          $saida = ''
+          $fim = (Get-Date).AddSeconds(20)
+          $t = $null
+          while ((Get-Date) -lt $fim -and $saida -notmatch '"id":2') {
+            if (-not $t) { $t = $proc.StandardOutput.ReadLineAsync() }
+            if ($t.Wait(1000)) {
+              if ($null -eq $t.Result) { break }
+              $saida += $t.Result + "`n"
+              $t = $null
+            }
+          }
+          $proc.Kill()
+          foreach ($n in 'aidlc_status', 'aidlc_proximo_passo', 'aidlc_ler_artefato', 'aidlc_entregar_passo', 'aidlc_abrir') {
+            if ($saida -notmatch [regex]::Escape("`"$n`"")) { Write-Error "Ferramenta MCP ausente no pacote: $n"; exit 1 }
+          }
       - name: Enviar instalador
         uses: actions/upload-artifact@v7
         with:

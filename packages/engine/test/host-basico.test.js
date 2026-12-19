@@ -77,7 +77,7 @@ test('normalizeSettings corrige inválidos', () => {
 });
 test('normalizeSettings(undefined) dá os padrões', () => {
   const { values, problems } = normalizeSettings(undefined);
-  assert.deepEqual(values, { copilotGeneration: true, model: 'auto', provider: 'copilot', cliCommand: SETTINGS.cliCommand.default, parallelApps: 3, chatDetail: 'resumo', runInChat: true });
+  assert.deepEqual(values, { copilotGeneration: true, model: 'auto', provider: 'copilot', cliCommand: SETTINGS.cliCommand.default, parallelApps: 3, chatDetail: 'resumo', runInChat: true, notifyTurn: true, closeToTray: true });
   assert.deepEqual(problems, []);
   assert.ok(Object.isFrozen(SETTINGS));
 });
@@ -100,4 +100,15 @@ test('cliCommand vazio é inválido', () => {
   assert.equal(typeof validateSetting('cliCommand', 'x'.repeat(301)), 'string');
   assert.equal(validateSetting('cliCommand', 'codex exec -'), null);
   assert.equal(normalizeSettings({ cliCommand: '' }).values.cliCommand, SETTINGS.cliCommand.default);
+});
+
+test('notifyTurn e closeToTray: booleanos com padrão ligado', () => {
+  for (const k of ['notifyTurn', 'closeToTray']) {
+    assert.equal(SETTINGS[k].type, 'boolean');
+    assert.equal(SETTINGS[k].default, true);
+    assert.equal(validateSetting(k, false), null);
+    assert.equal(typeof validateSetting(k, 'sim'), 'string');
+  }
+  assert.equal(SETTINGS.notifyTurn.label, 'Avisar quando for sua vez');
+  assert.equal(SETTINGS.closeToTray.label, 'Manter na bandeja ao fechar');
 });

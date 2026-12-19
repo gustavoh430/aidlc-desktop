@@ -577,7 +577,7 @@
 
   /** LocalBanner (Figma): faixa info-soft com ícone 12 e texto 11. */
   function localBanner(text) {
-    return h('div', { class: 'local-banner' }, icon('info', 12), h('span', {}, text || 'Teams simulado · avisos aparecem no canal de saída do VS Code'));
+    return h('div', { class: 'local-banner' }, icon('info', 12), h('span', {}, text || 'Teams simulado · as mensagens aparecem na janela Teams simulado'));
   }
 
   window.UI = {

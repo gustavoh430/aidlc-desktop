@@ -5,8 +5,7 @@ const crypto = require('crypto');
 const path = require('path');
 const childProcess = require('child_process');
 const pipeline = require('../pipeline');
-const multiapp = require('../multiapp');
-const codebase = require('../codebase');
+const local = require('./phase-runner');
 const workspace = require('../workspace');
 const buildMod = require('../core/build');
 const appsMod = require('../core/apps');
@@ -41,7 +40,7 @@ const comPonto = (s) => (/[.!?]$/.test(s) ? s : s + '.');
  */
 function makeSpawnCommand({ spawn = childProcess.spawn, platform = process.platform, killProcess = (pid, sig) => process.kill(pid, sig), env = process.env } = {}) {
   const win = platform === 'win32';
-  return (command, { cwd, timeout = COMMAND_TIMEOUT_MS, maxOutput = COMMAND_OUTPUT_MAX, isCanceled } = {}) => new Promise((resolve) => {
+  return (command, { cwd, timeout = COMMAND_TIMEOUT_MS, maxOutput = COMMAND_OUTPUT_MAX, signal, isCanceled } = {}) => new Promise((resolve) => {
     let child;
     try {
       child = win
@@ -59,6 +58,7 @@ function makeSpawnCommand({ spawn = childProcess.spawn, platform = process.platf
     const finish = (r) => {
       if (done) return;
       done = true;
+      signal?.removeEventListener('abort', cancel);
       clearTimeout(timer);
       clearInterval(watch);
       clearTimeout(fallback);
@@ -95,12 +95,14 @@ function makeSpawnCommand({ spawn = childProcess.spawn, platform = process.platf
     if (child.stderr) child.stderr.on('data', take);
     const timer = setTimeout(() => { timedOut = true; killTree(); }, timeout);
     const watch = setInterval(() => { if (isCanceled && isCanceled()) { canceled = true; killTree(); } }, POLL_MS);
+    const cancel = () => { canceled = true; killTree(); };
+    signal?.addEventListener('abort', cancel, { once: true });
     child.on('error', (e) => { out += (out ? '\n' : '') + e.message; finish(result(1)); });
     child.on('close', (code) => finish(result(code)));
   });
 }
 
-function createRunService({ engine, asLlm, getProvider, settings, ui, log, git = repoMod.git, delivery, platform, spawnCommand } = {}) {
+function createRunService({ engine, asLlm, getProvider, settings, ui, log, git = repoMod.git, delivery, platform, spawnCommand, runPhaseJob = local.runPhaseJob } = {}) {
   checkPorts({ asLlm, getProvider, settings, ui, log, delivery }, [
     'asLlm', 'getProvider', 'settings.get', 'log',
     'ui.notify', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause',
@@ -136,16 +138,18 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
   }
 
   /** "executar-comando": só comandos da lista do item, com confirmação da pessoa (uma vez por comando e execução). */
-  function commandRunner(root, label, lg, ev, isCanceled) {
+  function commandRunner(root, label, lg, ev, isCanceled, signal) {
     const allowed = new Set();
     return async (cmd) => {
       if (isCanceled()) throw new Error('cancelada');
       if (!allowed.has(cmd)) {
         const ac = new AbortController();
+        const abort = () => ac.abort();
+        signal.addEventListener('abort', abort);
         const watch = setInterval(() => { if (isCanceled()) ac.abort(); }, POLL_MS);
         const aborted = new Promise((r) => ac.signal.addEventListener('abort', () => r(false), { once: true }));
         let ok = false;
-        try { ok = await Promise.race([Promise.resolve(ui.confirmCommand({ label, command: cmd, root, signal: ac.signal })), aborted]); } catch (e) { ok = false; } finally { clearInterval(watch); }
+        try { ok = await Promise.race([Promise.resolve(ui.confirmCommand({ label, command: cmd, root, signal: ac.signal })), aborted]); } catch (e) { ok = false; } finally { clearInterval(watch); signal.removeEventListener('abort', abort); }
         if (isCanceled()) throw new Error('cancelada');
         if (ok !== true) { lg(`comando recusado: ${cmd}`); ev({ type: 'command', command: cmd, refused: true }); return { refused: true, code: null }; }
         allowed.add(cmd);
@@ -153,7 +157,7 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
       ev({ type: 'command', command: cmd, start: true });
       lg(`$ ${cmd}  (em ${root})`);
       const t0 = Date.now();
-      const r = await runCmd(buildMod.shellCommand(cmd, plat), { cwd: root, timeout: COMMAND_TIMEOUT_MS, maxOutput: COMMAND_OUTPUT_MAX, isCanceled });
+      const r = await runCmd(buildMod.shellCommand(cmd, plat), { cwd: root, timeout: COMMAND_TIMEOUT_MS, maxOutput: COMMAND_OUTPUT_MAX, signal, isCanceled });
       if ((r && r.canceled) || isCanceled()) { lg(`  → interrompido (cancelada) em ${Math.round((Date.now() - t0) / 1000)} s`); throw new Error('cancelada'); }
       const code = r && typeof r.code === 'number' ? r.code : 1;
       lg(`  → código ${code} em ${Math.round((Date.now() - t0) / 1000)} s`);
@@ -173,20 +177,23 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
     const runLines = []; // as linhas desta execução vão para o log completo da falha
     const lgRun = (l) => { const line = `[${t()}] ${label} · ${l}`; runLines.push(line); log('execucao', line); };
 
-    const hooksFor = (llm, root, appRepo, codeLabel) => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const isCanceled = () => signal.aborted || hooks.isCanceled();
+    // Também protege a próxima execução contra branches injetadas em resultados ou checkpoints.
+    const branches = new Map();
+    const trusted = (repo, ws) => !ws?.branch || branches.get(repo)?.has(ws.branch);
+    const hooksFor = (llm, root, appRepo, x, steps) => {
+      const { local } = pipeline.workspaceContext(x, appRepo, steps);
+      const known = new Set(local.branch ? [local.branch] : []);
+      branches.set(appRepo, known);
+      let previous = local.branch ? { branch: local.branch, base: local.base } : null;
       const tag = appRepo ? `${appsMod.slugOfRepo(appRepo) || appRepo}` : '';
       const lg = (l) => lgRun(tag ? `[${tag}] ${l}` : l);
       const ev = (e) => emit(tag ? Object.assign({ app: tag }, e) : e);
-      const code = root ? {
-        root, label: codeLabel || `${path.basename(root)} (pasta de trabalho)`, tree: codebase.tree(root),
-        exists: (p) => codebase.currentOf(root, p).exists,
-        toolsFor: (r, o) => { const tl = codebase.toolsFor(r, o); tl.onCall = (n, inp) => { lg(`${n} ${JSON.stringify(inp || {}).slice(0, 160)}`); ev({ type: 'tool', name: n, input: inp || {} }); }; return tl; },
-        runCommand: null,
-      } : null;
-      if (code) code.runCommand = commandRunner(root, tag ? `${label} · ${tag}` : label, lg, ev, hooks.isCanceled);
       const h = {
-        code,
-        isCanceled: hooks.isCanceled,
+        runCommand: root && commandRunner(root, tag ? `${label} · ${tag}` : label, lg, ev, isCanceled, signal),
+        onTool: (n, inp) => { lg(`${n} ${JSON.stringify(inp || {}).slice(0, 160)}`); ev({ type: 'tool', name: n, input: inp || {} }); },
         onStep: (i, status, progress) => {
           if (!appRepo) hooks.onStep(i, status, progress); // por aplicação, o progresso agregado vem do multiapp
           if (status === 'running' && progress === 1) lg(`passo ${i + 1}: ${names[i] || ''} → modelo…`);
@@ -197,7 +204,15 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
         onNote: (msg) => { lg(msg); ev({ type: 'note', message: msg }); },
         // "ao-concluir: aplicar-no-workspace": grava no repositório da pasta, numa branch aidlc/…
         applyLocal: async (o) => {
-          const r = await workspace.applyToWorkspace({ root, ...o }, { git, log: (l) => log('git', `  ${l}`) });
+          const phaseGit = async (cwd, args, opts) => {
+            if (isCanceled()) throw new Error('cancelada');
+            const result = await git(cwd, args, { ...opts, signal });
+            if (isCanceled()) throw new Error('cancelada');
+            return result;
+          };
+          const r = await workspace.applyToWorkspace({ files: o.files, previous, demand: x.demand, root }, { git: phaseGit, log: (l) => log('git', `  ${l}`) });
+          known.add(r.branch);
+          previous = { branch: r.branch, base: r.base };
           lg(`${r.files.length} arquivo(s) aplicados em ${root} na branch ${r.branch}${r.created ? ` (criada a partir de ${r.base})` : ''}`);
           ev({ type: 'applied', branch: r.branch, base: r.base, created: r.created, files: o.files.map((f) => ({ path: f.path, action: f.action })) });
           return r;
@@ -206,14 +221,17 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
         pause: (info) => new Promise((resolve, reject) => {
           const id = crypto.randomUUID();
           const name = tag ? `${tag} · ${info.name}` : info.name;
-          const watch = setInterval(() => {
-            if (!hooks.isCanceled()) return;
+          const cancel = () => {
+            if (!pendingPauses.has(id)) return;
+            signal.removeEventListener('abort', cancel);
             clearInterval(watch);
             pendingPauses.delete(id);
             try { ui.closePause(id); } catch (e) { /* janela já fechada */ }
             reject(new Error('cancelada'));
-          }, POLL_MS);
-          pendingPauses.set(id, { resolve: (d) => { clearInterval(watch); lg(`pausa em ${info.name}: ${d.action}${d.by ? ` por ${d.by}` : ''}${d.note ? ` ("${d.note}")` : ''}`); resolve(d); } });
+          };
+          signal.addEventListener('abort', cancel);
+          const watch = setInterval(() => { if (isCanceled()) cancel(); }, POLL_MS);
+          pendingPauses.set(id, { resolve: (d) => { signal.removeEventListener('abort', cancel); clearInterval(watch); lg(`pausa em ${info.name}: ${d.action}${d.by ? ` por ${d.by}` : ''}${d.note ? ` ("${d.note}")` : ''}`); resolve(d); } });
           lg(`pausa em ${info.name}: aguardando aprovação…`);
           const applied = info.applied || [];
           ev({ type: 'pause', id, name, applied });
@@ -238,22 +256,29 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
       emit({ type: 'plan', label, names, reads: !!plan.tools, code: root ? path.basename(root) : null, opensPr: !!plan.opensPr,
         apps: found.apps.map((a) => a.repo), appsSource: found.source,
         consumes: plan.caps.consumes.map((c) => c.key + (c.optional ? '?' : '')), produces: plan.caps.produces, applies: plan.caps.applies, pauses: plan.caps.pauses, pr: plan.caps.pr, commands: plan.caps.runsCommands });
-      let r;
-      if (found.apps.length) {
-        r = await multiapp.runPerApp(llm, state, demandId, phaseId, {
-          apps: found.apps,
-          concurrency: Math.max(1, Math.min(6, Number(settings.get('parallelApps')) || 3)),
-          isCanceled: hooks.isCanceled,
-          onStep: hooks.onStep,
-          resolve: (app) => delivery.resolveApp(app.repo, xx.inst),
-          hooksFor: (app, appRoot) => hooksFor(llm, appRoot, app.repo, `${appsMod.slugOfRepo(app.repo) || app.repo} (${path.basename(appRoot)})`),
-          onApp: (e) => {
-            lgRun(`[${appsMod.slugOfRepo(e.repo) || e.repo}] ${{ resolving: 'localizando o repositório…', running: `trabalhando em ${e.root}${e.source === 'clone' ? ' (clone do app)' : ' (pasta aberta)'}`, done: 'concluída', failed: `falhou: ${e.error}` }[e.status]}`);
-            emit({ type: 'app', repo: appsMod.slugOfRepo(e.repo) || e.repo, status: e.status, source: e.source, root: e.root, error: e.error });
-          },
-        });
-      } else {
-        r = await pipeline.runPhase(llm, state, demandId, phaseId, hooksFor(llm, root, null));
+      const scopes = new Map();
+      if (!found.apps.length) scopes.set(null, hooksFor(llm, root, null, xx, plan.steps));
+      const commands = new Set(plan.steps.flatMap(st => [...st.commands, ...st.compile]));
+      const r = await runPhaseJob({
+        state, demandId, phaseId, root, apps: found.apps,
+        concurrency: Math.max(1, Math.min(6, Number(settings.get('parallelApps')) || 3)),
+      }, {
+        llm, controller, isCanceled, onStep: hooks.onStep, commands, fullText, applies: plan.caps.applies.length > 0,
+        async resolveApp(repo) {
+          const { root: dir, source } = await delivery.resolveApp(repo, xx.inst, signal);
+          if (isCanceled()) throw new Error('cancelada');
+          scopes.set(repo, hooksFor(llm, dir, repo, xx, plan.steps));
+          return { root: dir, source };
+        },
+        hooksFor: repo => scopes.get(repo),
+        onApp: (e) => {
+          lgRun(`[${appsMod.slugOfRepo(e.repo) || e.repo}] ${{ resolving: 'localizando o repositório…', running: `trabalhando em ${e.root}${e.source === 'clone' ? ' (clone do app)' : ' (pasta aberta)'}`, done: 'concluída', failed: `falhou: ${e.error}` }[e.status]}`);
+          emit({ type: 'app', repo: appsMod.slugOfRepo(e.repo) || e.repo, status: e.status, source: e.source, root: e.root, error: e.error });
+        },
+      });
+      if (!trusted(null, r.workspace) || !trusted(null, r.checkpoint?.local)
+        || r.apps?.some(app => !trusted(app.repo, app.workspace))) {
+        throw new Error('O processo da fase devolveu uma branch inválida.');
       }
       lgRun(`artefato gerado por ${r.model} (${r.content.length} caracteres).`);
       emit({ type: 'done', model: r.model, chars: r.content.length, validation: r.validation, reads: r.reads });
@@ -261,6 +286,7 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
       return r;
     } catch (e0) {
       const e = e0 instanceof Error ? e0 : new Error(String(e0));
+      if (!trusted(null, e.checkpoint?.local)) delete e.checkpoint;
       e.message = semVsCode(e.message);
       lgRun(`falhou${e.step ? ` (${e.kind === 'agent' ? 'agente' : 'skill'} ${e.step})` : ''}: ${e.message}`);
       if (Array.isArray(e.problems)) for (const pb of e.problems) lgRun(`  - ${pb}`);

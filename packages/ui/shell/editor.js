@@ -10,6 +10,9 @@
 // o conhece pelo registro de páginas (Ruling P11).
 (function () {
   var aidlc = window.aidlc;
+  var claro = window.matchMedia('(prefers-color-scheme: light)');
+  function tema() { return claro.matches ? 'vs' : 'vs-dark'; }
+
   var area = document.getElementById('editor');
   var areaDiff = document.getElementById('diff');
   var barra = document.getElementById('barra');
@@ -82,7 +85,7 @@
     if (!editor) {
       editor = monaco.editor.create(area, {
         model: modelo,
-        theme: 'vs-dark',
+        theme: tema(),
         readOnly: !editavel,
         automaticLayout: true,
         wordWrap: 'on',
@@ -113,7 +116,7 @@
     var original = monaco.editor.createModel(atual, 'markdown');
     var modificado = monaco.editor.createModel(minha, 'markdown');
     diff = monaco.editor.createDiffEditor(areaDiff, {
-      theme: 'vs-dark',
+      theme: tema(),
       automaticLayout: true,
       originalEditable: false,
       readOnly: false,
@@ -140,6 +143,7 @@
 
   window.require(['vs/editor/editor.main'], function () {
     var monaco = window.monaco;
+    claro.addEventListener('change', function () { monaco.editor.setTheme(tema()); });
     aidlc.onMessage(function (m) {
       if (!m) return;
       if (m.type === 'doc') mostrar(monaco, m);

@@ -138,10 +138,8 @@ function missingInputs(demand, def, flat) {
   }).map((i) => (flat.find((f) => f.def.id === i.phaseId) || { def: { name: 'fase removida' } }).def.name);
 }
 
-// RN-42, RN-43, RN-56
-function startRun(state, demandId, phaseId, ctx, opts) {
-  const o = opts || {};
-  const x = phaseOf(state, demandId, phaseId);
+/** Conferências comuns a quem vai gerar o artefato da fase: executar no app (startRun) ou entregar de fora (deliverExternal). */
+function assertRunnable(state, x) {
   requireActive(x.demand);
   if (x.inst.status !== 'ready' && x.inst.status !== 'failed') throw new ActionError('INVALID_TRANSITION', `Só é possível executar uma fase pronta ou que falhou (estado atual: ${x.inst.status}).`);
   const conv = x.def.conversation;
@@ -154,6 +152,13 @@ function startRun(state, demandId, phaseId, ctx, opts) {
   const cons = caps.consumedArtifacts(state, x);
   const req = cons.missing.filter((m) => !m.optional);
   if (req.length) throw new ActionError('INVALID_TRANSITION', `Faltam artefatos aprovados que o agente ou as skills de ${x.def.name} consomem: ${req.map((m) => m.key).join(', ')}. Aprove a fase que produz cada um (ou marque com "?" no cabeçalho para torná-lo opcional).`);
+}
+
+// RN-42, RN-43, RN-56
+function startRun(state, demandId, phaseId, ctx, opts) {
+  const o = opts || {};
+  const x = phaseOf(state, demandId, phaseId);
+  assertRunnable(state, x);
   const name = (rid) => (findAny(state.catalog, rid) || { name: rid }).name;
   const hasSkills = x.def.skills.length > 0;
   // 0.14.3: retomar do passo que falhou (o ponto de retomada da última falha) ou começar do início
@@ -290,6 +295,52 @@ function completeRun(state, demandId, phaseId, ctx, generatedIn) {
   addEvent(state, ctx, { type: 'phase.review', demandId, text: `${x.demand.key} · ${x.def.name}: artefato ${art.fileName} v${art.version} pronto para revisão${warns.length ? ` com ${warns.length} advertência(s): ${warns.map(sigMod.signalLabel).join('; ')}` : ''}.` });
   // "pull-request: ao-concluir": o PR (rascunho) abre já, e a revisão da fase acontece sobre ele.
   if (pc.pr === 'ao-concluir' && !art.provenance.simulated) requestPullRequest(state, x, art, currentMemberName(state), ctx);
+  return art;
+}
+
+const EXTERNAL_MAX_BYTES = 200 * 1024; // 204 800 bytes UTF-8
+
+/** Texto de uma linha, sem controle nem formatação Unicode (bidi, largura zero), até 60 caracteres (sem partir emoji); vazio vira "agente externo". */
+function cleanSource(v) {
+  const t = typeof v === 'string'
+    ? Array.from(v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim()).slice(0, 60).join('').trim()
+    : '';
+  return t || 'agente externo';
+}
+
+/**
+ * Um agente externo (MCP, linha de comando) entrega o artefato da fase. Mesmas conferências de startRun; a fase vai para
+ * "Em revisão" e NUNCA abre o PR aqui: com "pull-request: ao-concluir", ele sai em `approve`, depois da revisão humana.
+ */
+function deliverExternal(state, demandId, phaseId, data, ctx) {
+  const x = phaseOf(state, demandId, phaseId);
+  assertRunnable(state, x);
+  const content = data && typeof data.content === 'string' ? data.content : '';
+  const bytes = Buffer.byteLength(content, 'utf8');
+  if (!content.trim() || bytes < 1 || bytes > EXTERNAL_MAX_BYTES) throw new ActionError('VALIDATION', 'O conteúdo do artefato precisa ter de 1 byte a 200 KB.');
+  const pc = caps.phaseCaps(state, x.def);
+  if (pc.type) {
+    const v = artifacts.validate(content, pc.type);
+    if (!v.ok) throw new ActionError('VALIDATION', `Faltam seções obrigatórias: ${v.missing.join(', ')}.`);
+  }
+  const source = cleanSource(data && data.source);
+  const art = {
+    id: uid(), version: x.inst.artifacts.length + 1, fileName: x.def.artifact.fileName, content, createdAt: ctx.now(), state: 'draft',
+    provenance: Object.assign({ workflowVersion: x.version.number, phaseKey: x.def.key, agent: 'externo', skills: [], simulated: false, external: { source } },
+      pc.produces ? { produces: pc.produces } : {}),
+  };
+  for (const a of x.inst.artifacts) if (a.state === 'draft') a.state = 'superseded';
+  delete x.inst.failure;
+  delete x.inst.resume;
+  delete x.inst.run;
+  if (x.inst.toFix && x.inst.toFix.length) {
+    art.provenance.fixes = x.inst.toFix.map((r) => ({ id: r.id, phaseName: r.phaseName, step: r.step, reason: r.reason }));
+    delete x.inst.toFix;
+  }
+  clearReturns(x);
+  x.inst.artifacts.push(art);
+  x.inst.status = 'review';
+  addEvent(state, ctx, { type: 'phase.review', demandId, text: `${x.demand.key} · ${x.def.name}: artefato ${art.fileName} v${art.version} entregue por ${source} (agente externo) e pronto para revisão.` });
   return art;
 }
 
@@ -567,6 +618,6 @@ function demandProgress(demand) {
 
 module.exports = {
   retryPullRequest, setPullRequest,
-  DONE, SETTLED, markFailed, findDemand, context, phaseOf, createDemand, cancelDemand, canCancel, CANCEL_ROLES, startRun, cancelRun, interruptRuns, completeRun, failRun, approve, reject, skip,
+  DONE, SETTLED, markFailed, findDemand, context, phaseOf, createDemand, cancelDemand, canCancel, CANCEL_ROLES, startRun, assertRunnable, deliverExternal, cleanSource, cancelRun, interruptRuns, completeRun, failRun, approve, reject, skip,
   findArtifact, demandProgress, missingInputs, nextKey, roleLabel, transcript, recompute,
 };
