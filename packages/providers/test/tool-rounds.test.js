@@ -58,3 +58,22 @@ test('runToolRounds: para em MAX_TOOL_ROUNDS e repassa o texto em streaming', as
   assert.equal(rodadas[MAX_TOOL_ROUNDS], true);
   assert.deepEqual(chars[0], [2, 'ab']);
 });
+
+test('runToolRounds: signal abortado antes de uma chamada → "cancelada" e as ferramentas restantes não rodam', async () => {
+  const ac = new AbortController();
+  const rodou = [];
+  const tools = {
+    defs: [{ name: 'executar_comando' }],
+    invoke: async (name, input) => { rodou.push(input.n); if (input.n === 1) ac.abort(); return 'ok'; },
+  };
+  await assert.rejects(
+    runToolRounds({
+      tools,
+      signal: ac.signal,
+      push() {},
+      call: async () => ({ text: '', calls: [1, 2, 3].map((n) => ({ id: `c${n}`, name: 'executar_comando', input: { n } })) }),
+    }),
+    /cancelada/,
+  );
+  assert.deepEqual(rodou, [1]);
+});

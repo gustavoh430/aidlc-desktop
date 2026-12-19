@@ -25,8 +25,9 @@ function budgetGuard() {
  * call(round, last, emit) → Promise<{ text, calls: [{ id, name, input }] }>; `emit(chunk)` repassa o texto em streaming.
  * push(text, calls, results) guarda a rodada na conversa; results = [{ id, name, out }].
  * limit(msg) (opcional) recebe o aviso de limite antes da última rodada, que vai sem ferramentas.
+ * signal (opcional): se abortado antes de uma ferramenta, lança Error('cancelada') e as demais não rodam.
  */
-async function runToolRounds({ call, push, limit, tools, onChars }) {
+async function runToolRounds({ call, push, limit, tools, onChars, signal }) {
   const guard = budgetGuard();
   for (let round = 0; ; round++) {
     const last = !tools || round >= MAX_TOOL_ROUNDS || guard.exhausted;
@@ -37,6 +38,7 @@ async function runToolRounds({ call, push, limit, tools, onChars }) {
     if (!calls.length || last) return text;
     const results = [];
     for (const c of calls) { // em sequência: comandos não rodam em paralelo
+      if (signal && signal.aborted) throw new Error('cancelada');
       if (tools.onCall) tools.onCall(c.name, c.input);
       const out = guard.cut(c.name, await tools.invoke(c.name, c.input));
       if (tools.onResult) tools.onResult(c.name, c.input, out);

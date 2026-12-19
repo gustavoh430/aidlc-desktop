@@ -5,9 +5,10 @@ const { rankModels, isAutoName } = require('./models');
 const { createFakeProvider } = require('./fake');
 const { which } = require('./which');
 
-/** Cria o provedor pelo id. Os demais (claude, copilot, cli) entram nas próximas tarefas. */
+/** Cria o provedor pelo id. Os demais (copilot, cli) entram nas próximas tarefas. */
 function createProvider(id, deps = {}) {
   if (id === 'falso') return createFakeProvider(deps);
+  if (id === 'claude') return require('./claude').createClaudeProvider(deps); // SDK só é carregado aqui
   throw new Error(`provedor desconhecido: ${id}`);
 }
 
