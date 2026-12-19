@@ -22,6 +22,9 @@ files:
   - "!**/node_modules/@microsoft/copilot-sdk-*{,/**/*}"
   - "!**/node_modules/@koromix{,/**/*}"
 asar: true
+protocols:
+  - name: AI-DLC Workbench
+    schemes: [aidlc]
 npmRebuild: false
 artifactName: AI-DLC-Workbench-${version}-${arch}.${ext}
 mac:

@@ -140,8 +140,42 @@ test('integracoes: deliver abre o diálogo; o gancho de teste responde "Gravar" 
   }, { timeout: 15_000 }).toBe('review');
 });
 
+// Segunda abertura do app com um link no argv: o filho sai com 0 e a primeira instância recebe `second-instance`.
+async function segundaAbertura(link) {
+  const electron = require('electron');
+  const filho = spawn(electron, ['.', link], { cwd: CWD, env: ambiente(userData), stdio: 'ignore' });
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => { filho.kill(); reject(new Error('a segunda instância não saiu em 10 s')); }, 10_000);
+    filho.on('exit', (c) => { clearTimeout(t); resolve(c); });
+  });
+}
+
+test('integracoes: uma segunda abertura com aidlc://demanda/<chave do exemplo> navega para a demanda; chave inexistente mostra o aviso', async () => {
+  // O teste anterior já registrou o ouvinte de `navigate` em window.__nav; aqui só zera a lista.
+  await sidebar.evaluate(() => { window.__nav = []; });
+  expect(await segundaAbertura(`aidlc://demanda/${semeado.key.toLowerCase()}`)).toBe(0);
+  await expect.poll(() => sidebar.evaluate(() => window.__nav)).toEqual([{ type: 'navigate', screen: 'lifecycle', params: { demandId: semeado.demandId } }]);
+
+  expect(await segundaAbertura('aidlc://demanda/ZZZ-999')).toBe(0);
+  await expect(panel.locator('#toast')).toContainText('Link do AI-DLC: a demanda ZZZ-999 não existe nesta squad.', { timeout: 15_000 });
+
+  expect(await segundaAbertura('aidlc://demanda/..%2Fetc')).toBe(0);
+  await expect(panel.locator('#toast')).toContainText('Link do AI-DLC inválido.', { timeout: 15_000 });
+  expect(await sidebar.evaluate(() => window.__nav.length)).toBe(1);
+});
+
 test('integracoes: ao sair, o app apaga o control.json que é dele', async () => {
   await fechar();
   expect(fs.existsSync(controlFile)).toBe(false);
   await expect(createClient({ controlFile, timeoutMs: 2000 }).call('ping')).rejects.toMatchObject({ code: 'APP_CLOSED' });
+});
+
+test('integracoes: a primeira abertura com o link no argv navega depois que o host fica pronto', async () => {
+  app = await _electron.launch({ args: ['.', `aidlc://demanda/${semeado.key}`], cwd: CWD, env: ambiente(userData) });
+  await expect.poll(() => app.windows().filter((p) => /\/(sidebar|panel|status)\.html$/.test(p.url())).length, { timeout: 30_000 }).toBe(3);
+  const barra = app.windows().find((p) => p.url().endsWith('sidebar.html'));
+  // A tela de ciclo de vida da demanda tem o botão "Demandas" para voltar; a lista não tem.
+  await expect(barra.locator('button.link.back')).toBeVisible({ timeout: 30_000 });
+  await expect(barra.locator('.demand-key').first()).toHaveText(semeado.key);
+  await fechar();
 });

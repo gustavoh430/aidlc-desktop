@@ -27,6 +27,7 @@ const { resolveAppUrl, contentType } = require('./app-protocol');
 const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
 const { createControlServer } = require('./control-server');
+const { parseDeepLink, createLinkQueue, linkDoArgv } = require('./deep-link');
 const { createConfig } = require('./config');
 const { createLogHub } = require('./log-hub');
 const { createRunEventSink } = require('./run-events');
@@ -1034,7 +1035,32 @@ function montarMenu() {
 }
 
 // ---------- Ciclo de vida ----------
-app.on('second-instance', () => {
+// Links aidlc:// (só navegam dentro do app). Ficam guardados até o host estar pronto (`linkFila.ready()` depois de hostPronto).
+async function aplicarLink(raw) {
+  const link = parseDeepLink(raw);
+  mostrarJanela();
+  if (!link) {
+    log('app', `link aidlc:// inválido ignorado: ${String(raw).slice(0, 80)}`);
+    if (ui) ui.notify('warn', 'Link do AI-DLC inválido.');
+    return;
+  }
+  if (link.kind === 'open') return;
+  const r = await host.integration.open({ demanda: link.key });
+  if (r && r.ok) return;
+  const texto = r && r.code === 'NOT_FOUND' ? `Link do AI-DLC: a demanda ${link.key} não existe nesta squad.` : `Link do AI-DLC: ${(r && r.message) || 'não foi possível abrir.'}`;
+  log('app', `link aidlc://demanda/${link.key} não aplicado: ${r && r.code}`);
+  ui.notify('warn', texto);
+}
+const linkFila = createLinkQueue({ apply: aplicarLink });
+
+// macOS entrega o link por `open-url` (também antes de `ready`); Windows e Linux, pelo argv da abertura.
+app.on('open-url', (e, url) => { e.preventDefault(); linkFila.push(url); });
+const linkInicial = linkDoArgv(process.argv);
+if (linkInicial) linkFila.push(linkInicial);
+
+app.on('second-instance', (_e, argv) => {
+  const l = linkDoArgv(argv);
+  if (l) linkFila.push(l); // o aplicar já mostra a janela
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
   win.show();
@@ -1182,6 +1208,10 @@ app.whenReady().then(() => {
     log: (l) => log('app', l),
     handler: (method, params) => host.integration[method](params),
   });
+  // Só o app instalado (ou o dev com AIDLC_DEV_PROTOCOL=1) vira o cliente do esquema aidlc://: o e2e e o CI não mexem no registro.
+  if (app.isPackaged) app.setAsDefaultProtocolClient('aidlc');
+  else if (process.env.AIDLC_DEV_PROTOCOL === '1' && process.argv[1]) app.setAsDefaultProtocolClient('aidlc', process.execPath, [path.resolve(process.argv[1])]);
+  hostPronto.then(() => linkFila.ready(), () => {});
   controlePronto = hostPronto.then(() => controle.start()).catch((e) => { log('app', `canal de controle desligado: ${e && e.message}`); });
   hostPronto.catch((e) => {
     dialog.showErrorBox(TITULO, `Não foi possível ler os dados do app: ${e && e.message ? e.message : e}. Nada foi alterado.`);
