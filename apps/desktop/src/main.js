@@ -4,7 +4,7 @@
 // A lógica (motor, tours, roteamento) fica em host.js, que não conhece o Electron.
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents } = require('electron');
+const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents, safeStorage, shell, clipboard, net } = require('electron');
 
 // 1º: pasta de dados (testes). Vem antes do lock, que vale por pasta de dados.
 // Em desenvolvimento (não empacotado) sem AIDLC_USER_DATA, usa outra pasta: não divide estado nem trava com o app instalado.
@@ -28,7 +28,16 @@ const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
 const { createConfig } = require('./config');
 const { createLogHub } = require('./log-hub');
-const { SETTINGS } = require('@aidlc/engine/src/host');
+const { createRunEventSink } = require('./run-events');
+const { SETTINGS, createGithubAuth, safeGithubUrl, messageOf } = require('@aidlc/engine/src/host');
+const { createSecretStore } = require('./secrets');
+const { loginShellPath, mergePath } = require('./shell-env');
+const { createProviderRegistry, cwdDoCodigo } = require('./providers');
+const { normalizarAcao, executarAcao } = require('./notice-action');
+const { checkGit } = require('./git-check');
+const { spawn } = require('node:child_process');
+const oauth = require('./github-oauth.json');
+const { parseE2eGithubBase } = require('./e2e-github');
 const elog = require('electron-log/main');
 // O electron-log registra um canal IPC próprio ao ser importado; ele não passa pelo registro de páginas nem pela máscara.
 ipcMain.removeAllListeners('__ELECTRON_LOG__');
@@ -51,11 +60,17 @@ const ALTURA_STATUS = 24;
 const CANAIS_LOG = ['app', 'git', 'execucao', 'teams', 'todos'];
 // Ruling P11: cada tipo de página só manda os comandos desta tabela (msg.type === 'host', nunca `action`).
 const COMANDOS = {
-  status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder']),
+  status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder', 'sync', 'noticeAction']),
   log: new Set(['logReady', 'logChannel']),
-  prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder']), // chooseFolder: o botão "Escolher…" da seção de pasta
+  prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout', 'listModels']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
   editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
+  changes: new Set(['changesReady']), // a chave da janela vem do registro
+  pause: new Set(['pauseReady', 'pauseDecide']), // o id da pausa vem do registro
+  chat: new Set(['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate']), // o demandId vem do registro; nenhum leva `action`
 };
+const CHAT_TEXTO_MAX = 4000;
+const PAUSE_ACOES = new Set(['continue', 'redo', 'stop']);
+const NOTA_PAUSA_MAX = 2000;
 
 const dados = app.getPath('userData');
 const stateStore = createJsonStore(path.join(dados, 'state.json'));
@@ -73,15 +88,25 @@ let host = null;
 let config = null;
 let hostPronto = null;
 let ui = null;
+let registry = null; // provedor ativo (apps/desktop/src/providers.js)
+let secrets = null;
+let githubAuth = null;
+let loginGithub = null; // { userCode, verificationUri, expiresAt, ctrl }: login por device flow em andamento (só no principal)
+let erroConta = null;
+let focarConta = false; // a próxima mensagem `account` pede à página que role até a seção
 const views = { sidebar: null, panel: null, status: null };
 const secundarias = { log: null, prefs: null }; // { win, view, canal? }: uma janela de cada
 const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode falar pelo IPC (Ruling P11)
 const editores = new Map(); // docId -> { win, view, doc, pronto, dirty, liberado, perguntando, publicando, conflito }: uma janela de editor por documento
+const mudancas = new Map(); // `demandId|phaseId` -> { win, view, payload, pronto }: uma janela de mudanças de código por fase
+const pausas = new Map(); // pauseId -> { win, view, info, pronto, encerrada }: uma janela por pausa aberta
+const conversas = new Map(); // demandId -> { win, view, pronto }: uma janela de conversa por demanda
 let saindo = false; // a saída já foi decidida: nada mais a perguntar
 let encerrando = false; // a pergunta de saída está em andamento
 let paiDialogo = null; // janela que serve de pai do ui.confirm (a do editor que pergunta)
 // sidebar/panel: a tela já mandou o primeiro `ready`; status/log/prefs: já mandaram o `*Ready`
 const pronta = { sidebar: false, panel: false, status: false, log: false, prefs: false };
+let acaoAviso = null; // { label, url, timer }: ação do último aviso (R4); a URL nunca vai para a página
 let transitorio = null; // texto temporário da barra de status (ui.status)
 let timerStatus = null;
 let statusAgendado = false;
@@ -136,6 +161,18 @@ function confirmarUi(message, button = 'Confirmar') {
   return p.then((r) => r.response === 0);
 }
 
+// ui.confirmCommand: o comando vem da definição da skill/agente; só roda se a pessoa confirmar. Cancelar a execução fecha a caixa (signal).
+function confirmarComando({ label, command, root, signal }) {
+  const opcoes = {
+    type: 'warning', title: TITULO, buttons: ['Executar', 'Cancelar'], defaultId: 1, cancelId: 1, noLink: true, signal,
+    message: `AI-DLC · ${label} quer executar um comando na pasta da aplicação.`,
+    detail: `Comando: ${command}\nPasta: ${root}\n\nO comando foi declarado na definição da skill/agente (chave "comandos"). Ele roda com as permissões do seu usuário.`,
+  };
+  const pai = paiDialogo && !paiDialogo.isDestroyed() ? paiDialogo : win && !win.isDestroyed() ? win : null;
+  const p = pai ? dialog.showMessageBox(pai, opcoes) : dialog.showMessageBox(opcoes);
+  return p.then((r) => r.response === 0, () => false);
+}
+
 // ---------- Barra de status ----------
 function mensagemStatus() {
   const s = host.statusNow();
@@ -164,6 +201,46 @@ function agendarStatus() {
   setImmediate(() => { statusAgendado = false; atualizarStatus(); });
 }
 
+const DURACAO_ACAO_MS = 15_000;
+
+// R4: o botão da barra mostra só o rótulo; a URL fica aqui e vale 15 s.
+function mostrarAcao(action) {
+  if (acaoAviso) clearTimeout(acaoAviso.timer);
+  acaoAviso = null;
+  const guardada = normalizarAcao(action, safeGithubUrl); // { label, url } ou { label, command: 'openFailureLog', demandId, phaseId }
+  if (guardada) {
+    const timer = setTimeout(() => { acaoAviso = null; enviarPara('status', { type: 'statusAction', label: null }); }, DURACAO_ACAO_MS);
+    timer.unref();
+    acaoAviso = { ...guardada, timer };
+  }
+  enviarPara('status', { type: 'statusAction', label: acaoAviso ? acaoAviso.label : null });
+}
+
+function usarAcaoAviso() {
+  const a = acaoAviso;
+  if (!a) return;
+  clearTimeout(a.timer);
+  acaoAviso = null;
+  enviarPara('status', { type: 'statusAction', label: null });
+  executarAcao(a, { host, openExternal: (u) => shell.openExternal(u), safeUrl: safeGithubUrl })
+    .catch((e) => log('app', `erro na ação do aviso: ${e && e.message ? e.message : e}`));
+}
+
+// Itens não publicados: cada um abre numa janela só leitura própria (docId novo por item).
+let seqSalvo = 0;
+function abrirSalvos(items, reason) {
+  for (const it of items || []) {
+    if (!it || typeof it.content !== 'string') continue;
+    abrirDocumento({
+      docId: `salvo|${Date.now()}-${++seqSalvo}`,
+      title: `${String(it.name || 'item')} (não publicado: ${reason})`,
+      language: it.language || 'markdown',
+      content: it.content,
+      readOnly: true,
+    });
+  }
+}
+
 function statusTemporario(text, ms) {
   clearTimeout(timerStatus);
   const dur = Number.isFinite(ms) && ms > 0 ? Math.min(ms, 60_000) : 3000;
@@ -181,6 +258,21 @@ function mensagemLog() {
 
 function mensagemPrefs() {
   return { type: 'prefs', schema: SETTINGS, values: config.settings(), problems: config.problems(), folder: host.folderNow() };
+}
+
+// Estado da conta para a página de Configurações: nunca leva o token (só o login e o que a tela precisa mostrar).
+function mensagemConta() {
+  const a = host.account();
+  const m = { type: 'account', configured: a.configured, persistent: a.persistent, login: a.login || null };
+  if (loginGithub && loginGithub.userCode) m.pending = { userCode: loginGithub.userCode, verificationUri: loginGithub.verificationUri, expiresAt: loginGithub.expiresAt };
+  if (erroConta) m.error = erroConta;
+  else if (!a.configured) m.error = messageOf('NOT_CONFIGURED');
+  if (focarConta) { m.focus = true; focarConta = false; }
+  return m;
+}
+
+function enviarConta() {
+  if (secundarias.prefs && pronta.prefs && host) enviarPara('prefs', mensagemConta());
 }
 
 // Linhas novas do log chegam ao vivo à janela de log, se ela está pronta e o canal combina.
@@ -210,6 +302,7 @@ function criarShell(kind, { width, height, title }) {
   w.on('closed', () => {
     pronta[kind] = false;
     secundarias[kind] = null;
+    if (kind === 'prefs' && loginGithub) { loginGithub.ctrl.abort(); loginGithub = null; } // fechar Configurações cancela o login
     fecharView(v);
   });
   secundarias[kind] = { win: w, view: v, canal: 'app' };
@@ -229,14 +322,56 @@ function abrirLog(canal) {
   criarShell('log', { width: 900, height: 600, title: `${TITULO}: log` }).canal = c;
 }
 
-function abrirPrefs() {
+function abrirPrefs(secao) {
+  focarConta = secao === 'conta';
   const atual = secundarias.prefs;
   if (atual && !atual.win.isDestroyed()) {
     mostrar(atual.win);
-    if (pronta.prefs) enviarPara('prefs', mensagemPrefs());
+    if (pronta.prefs) { enviarPara('prefs', mensagemPrefs()); enviarConta(); }
     return;
   }
   criarShell('prefs', { width: 640, height: 560, title: `${TITULO}: Configurações` });
+}
+
+// ---------- Conta do GitHub (device flow; o token fica só aqui no principal e no cofre) ----------
+async function entrarGithub() {
+  if (loginGithub || host.account().login) return;
+  erroConta = null;
+  const a = host.account();
+  if (!a.configured) { enviarConta(); return; }
+  const ctrl = new AbortController();
+  const atual = { userCode: null, verificationUri: null, expiresAt: null, ctrl }; // o guarda vale já durante o `start`
+  loginGithub = atual;
+  try {
+    const s = await githubAuth.start();
+    if (ctrl.signal.aborted) return;
+    Object.assign(atual, { userCode: s.userCode, verificationUri: s.verificationUri, expiresAt: s.expiresAt });
+    enviarConta();
+    const r = await s.poll(ctrl.signal);
+    secrets.set(r.token); // o token nunca é registrado nem enviado a página nenhuma
+    log('app', 'login do GitHub concluído');
+    await host.refreshAccount();
+  } catch (e) {
+    const code = e && e.code;
+    erroConta = code === 'CANCELED' ? null : (e && e.code ? e.message : 'Não foi possível concluir o login do GitHub.');
+    log('app', `login do GitHub não concluído: ${code || 'erro'}`);
+  } finally {
+    if (loginGithub === atual) loginGithub = null;
+    enviarConta();
+  }
+}
+
+async function sairGithub() {
+  const pai = secundarias.prefs && !secundarias.prefs.win.isDestroyed() ? secundarias.prefs.win : null;
+  paiDialogo = pai;
+  let ok;
+  try { ok = await confirmarUi('Sair do GitHub neste computador? O app volta a usar só as credenciais Git da máquina.', 'Sair'); } finally { if (paiDialogo === pai) paiDialogo = null; }
+  if (!ok) return;
+  secrets.clear();
+  erroConta = null;
+  log('app', 'login do GitHub removido deste computador');
+  await host.refreshAccount();
+  enviarConta();
 }
 
 async function escolherPasta() {
@@ -308,6 +443,171 @@ function abrirDocumento(doc) {
   w.show();
 }
 
+// ---------- Mudanças de código (só leitura) ----------
+function enviarMudancas(m) {
+  const wc = wcVivo(m.view);
+  if (wc) wc.send('aidlc:message', { type: 'changes', title: m.payload.title, files: m.payload.files });
+}
+
+function abrirMudancas(c) {
+  if (!c || typeof c.demandId !== 'string' || typeof c.phaseId !== 'string' || !Array.isArray(c.files)) return;
+  const chave = `${c.demandId}|${c.phaseId}`;
+  const payload = {
+    title: String(c.title || 'Mudanças de código'),
+    files: c.files.map((f) => ({ path: String(f.path || ''), label: String(f.label || f.path || ''), before: String(f.before || ''), after: String(f.after || ''), action: String(f.action || '') })),
+  };
+  const atual = mudancas.get(chave);
+  if (atual && !atual.win.isDestroyed()) {
+    atual.payload = payload;
+    atual.win.setTitle(payload.title);
+    if (atual.pronto) enviarMudancas(atual);
+    mostrar(atual.win);
+    return;
+  }
+  const w = new BaseWindow({ width: 1100, height: 760, title: payload.title, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView('changes', { chave });
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  const m = { win: w, view: v, payload, pronto: false };
+  mudancas.set(chave, m);
+  w.on('closed', () => {
+    if (mudancas.get(chave) === m) mudancas.delete(chave);
+    fecharView(v);
+  });
+  w.show();
+}
+
+// ---------- Pausa para aprovação ----------
+function enviarPausa(p) {
+  const wc = wcVivo(p.view);
+  if (wc) wc.send('aidlc:message', { type: 'pause', label: p.info.label, name: p.info.name, applied: p.info.applied });
+}
+
+// ui.askPause: uma janela por pausa. Fechada sem decisão, a pausa volta (como na v2); só decidir ou cancelar a execução a encerra.
+function abrirPausa(info) {
+  if (!info || typeof info.id !== 'string' || !info.id) return;
+  const id = info.id;
+  const dados = {
+    id,
+    label: String(info.label || ''),
+    name: String(info.name || 'passo'),
+    applied: (Array.isArray(info.applied) ? info.applied : []).map((x) => String(x)),
+  };
+  const atual = pausas.get(id);
+  if (atual && !atual.win.isDestroyed()) { mostrar(atual.win); return; }
+  const w = new BaseWindow({ width: 640, height: 520, title: `${TITULO}: pausa em ${dados.name}`, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView('pause', { pauseId: id });
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  const p = { win: w, view: v, info: dados, pronto: false, encerrada: false };
+  pausas.set(id, p);
+  w.on('closed', () => {
+    fecharView(v);
+    if (pausas.get(id) !== p) return;
+    pausas.delete(id);
+    // Fechou sem decidir e a execução ainda espera: reabre.
+    if (!p.encerrada && !saindo && win && !win.isDestroyed()) {
+      log('execucao', `[pausa] janela fechada sem decisão em ${dados.name}: reaberta`);
+      abrirPausa(dados);
+    }
+  });
+  w.show();
+}
+
+// ui.closePause (cancelamento da execução) e decisão registrada: fecha a janela sem reabrir.
+function fecharPausa(id) {
+  const p = pausas.get(id);
+  if (!p) return;
+  p.encerrada = true;
+  if (!p.win.isDestroyed()) p.win.close();
+  else pausas.delete(id);
+}
+
+// ---------- Conversa de discovery com o PO ----------
+function enviarChat(c, v) {
+  const wc = wcVivo(c.view);
+  if (wc) wc.send('aidlc:message', { type: 'chat', view: v });
+}
+
+// ui.openChat: uma janela por demanda; o demandId só existe aqui, no registro (Ruling P11).
+function abrirChat(info) {
+  if (!info || typeof info.demandId !== 'string' || !info.demandId) return;
+  const demandId = info.demandId;
+  const atual = conversas.get(demandId);
+  if (atual && !atual.win.isDestroyed()) { mostrar(atual.win); return; }
+  const v0 = host.discovery.view(demandId);
+  const w = new BaseWindow({ width: 760, height: 640, title: `${TITULO}: conversa de ${v0.demandKey || 'discovery'}`, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView('chat', { demandId });
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  const c = { win: w, view: v, pronto: false };
+  conversas.set(demandId, c);
+  w.on('closed', () => {
+    fecharView(v);
+    if (conversas.get(demandId) === c) conversas.delete(demandId);
+  });
+  w.show();
+}
+
+/** Executa um comando da conversa e devolve a visão nova; `busy` liga a espera enquanto o agente pensa. */
+async function tratarChat(cmd, msg, info) {
+  const c = info && info.demandId ? conversas.get(info.demandId) : null; // o id vem do registro, nunca da mensagem
+  if (!c || !wcVivo(c.view)) return;
+  const id = info.demandId;
+  const busy = (b) => { const wc = wcVivo(c.view); if (wc) wc.send('aidlc:message', { type: 'chat.busy', busy: b }); };
+  const d = host.discovery;
+  if (cmd === 'chatReady') {
+    c.pronto = true;
+    const v = d.view(id);
+    enviarChat(c, v);
+    // Conversa aberta e vazia: o agente faz a primeira pergunta.
+    if (v.status === 'open' && !v.readOnly && !v.messages.length) {
+      busy(true);
+      try { enviarChat(c, await d.send(id, '')); } finally { busy(false); }
+    }
+    return;
+  }
+  if (cmd === 'chatSend') {
+    if (typeof msg.text !== 'string' || !msg.text.trim() || msg.text.length > CHAT_TEXTO_MAX) { log('app', 'chatSend: texto inválido'); return; }
+    busy(true);
+    try { enviarChat(c, await d.send(id, msg.text)); } finally { busy(false); }
+    return;
+  }
+  if (cmd === 'chatComplete') { enviarChat(c, await d.complete(id)); return; }
+  if (cmd === 'chatReopen') {
+    const v = await d.reopen(id);
+    enviarChat(c, v);
+    if (v.status === 'open' && !v.readOnly && !v.messages.length) {
+      busy(true);
+      try { enviarChat(c, await d.send(id, '')); } finally { busy(false); }
+    }
+    return;
+  }
+  if (cmd === 'chatGenerate') {
+    const phaseId = d.phaseId(id);
+    if (phaseId) await host.handle('panel', { requestId: 'chat', action: 'phase.run', payload: { demandId: id, phaseId }, stateRevision: host.engine.revision });
+    enviarChat(c, d.view(id));
+  }
+}
+
 // Pede ao motor para liberar a trava. Com alterações, o motor pergunta (ui.confirm) com a janela do editor como pai.
 // Devolve true se liberou (o motor já fechou o documento por ui.closeDocument) e false se a pessoa cancelou.
 async function liberarEditor(ed, dirtyExtra = false) {
@@ -361,13 +661,46 @@ async function liberarEditores() {
 // ---------- IPC: um canal da tela para o principal ----------
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 
+// `action` é proibida nas mensagens `host` (não pode se passar por ação do motor); só `pauseDecide` a leva, como a decisão da pausa.
 async function tratarShell(kind, msg, info) {
   const cmd = simples(msg) && typeof msg.command === 'string' ? msg.command : null;
-  if (!simples(msg) || msg.type !== 'host' || 'action' in msg || !cmd || !(COMANDOS[kind] || new Set()).has(cmd)) {
+  if (!simples(msg) || msg.type !== 'host' || ('action' in msg && cmd !== 'pauseDecide') || !cmd || !(COMANDOS[kind] || new Set()).has(cmd)) {
     log('app', `mensagem ignorada da página ${kind}: ${String(cmd).slice(0, 40)}`);
     return;
   }
   await hostPronto;
+  if (kind === 'chat') { await tratarChat(cmd, msg, info); return; }
+  if (cmd === 'changesReady') {
+    const m = info && info.chave ? mudancas.get(info.chave) : null;
+    if (!m || !wcVivo(m.view)) return;
+    m.pronto = true;
+    enviarMudancas(m);
+    return;
+  }
+  if (cmd === 'pauseReady') {
+    const p = info && info.pauseId ? pausas.get(info.pauseId) : null;
+    if (!p || !wcVivo(p.view)) return;
+    p.pronto = true;
+    enviarPausa(p);
+    return;
+  }
+  if (cmd === 'pauseDecide') {
+    const p = info && info.pauseId ? pausas.get(info.pauseId) : null; // o id vem do registro, nunca da mensagem
+    if (!p || !wcVivo(p.view)) return;
+    const resposta = (r) => { const wc = wcVivo(p.view); if (wc) wc.send('aidlc:message', { type: 'pause.result', ok: r.ok, motivo: r.motivo || '' }); };
+    const nota = msg.note === undefined ? '' : msg.note;
+    if (typeof msg.action !== 'string' || !PAUSE_ACOES.has(msg.action) || typeof nota !== 'string' || nota.length > NOTA_PAUSA_MAX) {
+      log('app', 'pauseDecide: decisão inválida');
+      resposta({ ok: false, motivo: 'decisão inválida' });
+      return;
+    }
+    if (msg.action === 'redo' && !nota.trim()) { resposta({ ok: false, motivo: 'diga o que ajustar para refazer o passo' }); return; }
+    const r = host.runService.decidePause(info.pauseId, msg.action, nota);
+    if (r && r.ok) fecharPausa(info.pauseId);
+    else if (r && r.motivo === 'esta pausa já foi decidida') fecharPausa(info.pauseId);
+    else resposta(r || { ok: false, motivo: 'não foi possível registrar a decisão' });
+    return;
+  }
   if (cmd === 'docReady') {
     // O docId vem do registro, nunca da mensagem (Ruling P11).
     const ed = info && info.docId ? editores.get(info.docId) : null;
@@ -395,9 +728,17 @@ async function tratarShell(kind, msg, info) {
     pronta.status = true;
     arranjar();
     enviarPara('status', transitorio || mensagemStatus());
-  } else if (cmd === 'openLog') abrirLog('app');
+    if (acaoAviso) enviarPara('status', { type: 'statusAction', label: acaoAviso.label });
+  } else if (cmd === 'sync') await host.handle('panel', { type: 'ui', command: 'syncNow' });
+  else if (cmd === 'noticeAction') usarAcaoAviso();
+  else if (cmd === 'openLog') abrirLog('app');
   else if (cmd === 'openPrefs') abrirPrefs();
   else if (cmd === 'chooseFolder') await escolherPasta();
+  else if (cmd === 'listModels') {
+    if (!secundarias.prefs) return;
+    const models = await registry.listModels(); // erro vira lista vazia
+    enviarPara('prefs', { type: 'models', models });
+  }
   else if (cmd === 'logReady') {
     if (!secundarias.log) return;
     pronta.log = true;
@@ -410,6 +751,17 @@ async function tratarShell(kind, msg, info) {
     if (!secundarias.prefs) return;
     pronta.prefs = true;
     enviarPara('prefs', mensagemPrefs());
+    enviarConta();
+  } else if (cmd === 'githubLogin') {
+    if (secundarias.prefs) await entrarGithub();
+  } else if (cmd === 'githubCancel') {
+    if (loginGithub) loginGithub.ctrl.abort();
+  } else if (cmd === 'githubCopyCode') {
+    if (loginGithub && loginGithub.userCode) clipboard.writeText(loginGithub.userCode); // as permissões das páginas estão negadas (R7)
+  } else if (cmd === 'githubOpen') {
+    if (loginGithub && loginGithub.verificationUri) ui.openExternal(loginGithub.verificationUri);
+  } else if (cmd === 'githubLogout') {
+    if (secundarias.prefs && !loginGithub) await sairGithub();
   } else if (cmd === 'prefsSave') {
     if (typeof msg.key !== 'string') { log('app', 'prefsSave: chave inválida'); return; }
     const erro = config.setSetting(msg.key, msg.value);
@@ -565,6 +917,7 @@ function montarMenu() {
   const modelo = [];
   const itens = (acelPrefs) => [
     { id: 'prefs', label: 'Configurações…', accelerator: acelPrefs, click: () => abrirPrefs() },
+    { id: 'github', label: 'Entrar no GitHub…', click: () => abrirPrefs('conta') },
     { id: 'log', label: 'Mostrar log', click: () => abrirLog('app') },
     { id: 'folder', label: 'Escolher pasta de trabalho…', click: () => { escolherPasta().catch((e) => log('app', `erro ao escolher a pasta: ${e.message}`)); } },
   ];
@@ -642,9 +995,60 @@ app.on('before-quit', (e) => {
       } catch (err) {
         log('app', `erro ao encerrar o motor: ${err.message}`);
       }
+      try {
+        if (registry) registry.dispose(); // o runtime do Copilot, compartilhado entre execuções, só para aqui
+      } catch (err) {
+        log('app', `erro ao encerrar o provedor: ${err.message}`);
+      }
       Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush()]).then(() => app.exit(0));
     });
 });
+
+const execP = (file, args, opts) => new Promise((resolve, reject) => {
+  // spawn (e não execFile): stdin fechado e conclusão no 'exit', sem esperar um daemon que herdou a saída.
+  const filho = spawn(file, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+  let stdout = '';
+  let fim = false;
+  const encerrar = (fn, v) => { if (fim) return; fim = true; clearTimeout(t); fn(v); };
+  const t = setTimeout(() => { try { filho.kill('SIGKILL'); } catch (e) { /* já saiu */ } encerrar(reject, new Error('tempo esgotado')); }, (opts && opts.timeout) || 5000);
+  filho.stdout.setEncoding('utf8');
+  filho.stdout.on('data', (d) => { stdout += d; });
+  filho.on('error', (e) => encerrar(reject, e));
+  filho.on('exit', (code) => {
+    const pronto = () => encerrar(code === 0 ? resolve : reject, code === 0 ? { stdout } : new Error(`saiu com ${code}`));
+    if (filho.stdout.readableEnded) pronto(); else { filho.stdout.once('end', pronto); setTimeout(pronto, 300); } // dá um instante para esvaziar o cano
+  });
+});
+
+/** Ruling Q9: no macOS, o PATH do shell de login entra na frente do atual. */
+async function aplicarPath() {
+  const login = await loginShellPath({ platform: process.platform, env: process.env, exec: execP });
+  if (login) process.env.PATH = mergePath(login, process.env.PATH, ':');
+}
+
+// Ruling Q4: cofre sobre o safeStorage; no e2e (só fora do pacote), uma transformação reversível no mesmo arquivo.
+function criarCofre() {
+  const file = path.join(dados, 'github.bin');
+  const falso = !app.isPackaged && process.env.AIDLC_E2E_SECRETS === 'arquivo-falso';
+  const xor = (b) => Buffer.from(b.map((x) => x ^ 0x5a));
+  const cofre = falso
+    ? { isEncryptionAvailable: () => true, encryptString: (t) => xor(Buffer.from(String(t), 'utf8')), decryptString: (b) => xor(b).toString('utf8') }
+    : safeStorage;
+  return createSecretStore({ safeStorage: cofre, file });
+}
+
+// Ruling R5: net.fetch (proxy e certificados do sistema), 15 s por requisição; `web` e `api` só mudam no e2e.
+function criarGithub() {
+  const fetch = (url, opts = {}) => {
+    const limite = AbortSignal.timeout(15_000);
+    return net.fetch(url, { ...opts, signal: opts.signal ? AbortSignal.any([opts.signal, limite]) : limite });
+  };
+  const teste = !app.isPackaged;
+  const base = teste ? parseE2eGithubBase(process.env.AIDLC_E2E_GITHUB) : null;
+  if (teste && process.env.AIDLC_E2E_GITHUB && !base) log('app', 'AIDLC_E2E_GITHUB ignorado: só vale http://127.0.0.1:<porta>');
+  const clientId = (teste && process.env.AIDLC_E2E_GITHUB_CLIENT_ID !== undefined ? process.env.AIDLC_E2E_GITHUB_CLIENT_ID : oauth.clientId) || '';
+  return { fetch, github: createGithubAuth({ fetch, clientId, ...(base ? { web: base, api: base } : {}) }) };
+}
 
 app.whenReady().then(() => {
   const ses = session.defaultSession;
@@ -655,9 +1059,10 @@ app.whenReady().then(() => {
   config = createConfig(configStore, { onError: (e) => log('app', `não foi possível gravar config.json: ${e.message}`) });
   // Portas `ui` reais.
   ui = {
-    notify: (level, text) => {
+    notify: (level, text, action) => {
       log('app', `[aviso ${level}] ${text}`);
       send('panel', { type: 'notice', level, text });
+      if (action) mostrarAcao(action);
     },
     confirm: (message, button) => confirmarUi(message, button),
     status: statusTemporario,
@@ -665,9 +1070,43 @@ app.whenReady().then(() => {
     showConflict: mostrarConflito,
     closeDocument: fecharDocumento,
     openLog: abrirLog,
+    openExternal: (url) => { const u = safeGithubUrl(url); if (u) shell.openExternal(u); },
+    openSalvaged: abrirSalvos,
+    showRepoFlow: () => send('panel', { type: 'repoFlow' }),
+    showChanges: abrirMudancas,
+    accountChanged: () => enviarConta(),
+    confirmCommand: confirmarComando,
+    runEvent: createRunEventSink({ log, openLog: abrirLog, runInChat: () => config.settings().runInChat }),
+    openChat: abrirChat,
+    askPause: abrirPausa,
+    closePause: fecharPausa,
   };
-  host = createHost({ stateStore, prefsStore, send, confirm, log, ui, config });
-  hostPronto = host.init();
+  // Só no e2e e fora do pacote: deixa o teste chamar as portas `ui` (por exemplo, um aviso com ação) sem montar uma entrega inteira.
+  if (!app.isPackaged && process.env.AIDLC_E2E_UI === '1') globalThis.__aidlcUi = ui;
+  secrets = criarCofre();
+  const { github, fetch } = criarGithub();
+  githubAuth = github;
+  // O provedor escolhido em Configurações; o env é lido ao criá-lo, com o PATH do shell de login já mesclado (aplicarPath).
+  registry = createProviderRegistry({
+    settings: { get: (k) => config.settings()[k] },
+    env: () => process.env,
+    cwdFor: () => cwdDoCodigo(() => host && host.delivery.codeRoot()), // raiz do código da fase; sem ela, a CLI usa uma pasta temporária
+    net,
+    log: (l) => log('execucao', l),
+    e2e: !app.isPackaged && process.env.AIDLC_E2E_PROVIDER === 'falso' ? 'falso' : null,
+  });
+  host = createHost({
+    getProvider: () => registry.current(),
+    acquireProvider: () => registry.acquire(),
+    stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, fetch,
+    openExternal: ui.openExternal, reveal: (p) => shell.openPath(p), storageDir: dados, platform: process.platform,
+  });
+  hostPronto = (async () => {
+    await aplicarPath();
+    const gitBin = !app.isPackaged && process.env.AIDLC_E2E_GIT_BIN ? process.env.AIDLC_E2E_GIT_BIN : undefined; // só fora do pacote
+    const g = await checkGit({ platform: process.platform, env: process.env, exec: execP, gitBin });
+    return host.init({ gitOk: g.ok, gitMessage: g.ok ? null : g.message });
+  })();
   hostPronto.catch((e) => {
     dialog.showErrorBox(TITULO, `Não foi possível ler os dados do app: ${e && e.message ? e.message : e}. Nada foi alterado.`);
     app.exit(1);

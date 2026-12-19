@@ -50,6 +50,16 @@ test('statusOf cobre cada kind', () => {
   const hhmm = new Date('2026-12-18T14:05:00').toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   assert.deepEqual(ok, { kind: 'sincronizado', text: `AI-DLC: sincronizado ${hhmm}`, tooltip: 'Sincronizado com o repositório.' });
 });
+test('statusOf: lastSync inválido não mostra hora; envio pendente vence o erro; sincronizando', () => {
+  const x = statusOf(mk({ info: { lastSync: 'x' } }), opts());
+  assert.equal(x.text, 'AI-DLC: sincronizado');
+  assert.ok(!/Invalid/.test(x.text));
+  const pp = statusOf(mk({ info: { pendingPush: true, lastError: 'push recusado' } }), opts());
+  assert.equal(pp.kind, 'push-pendente'); assert.equal(pp.text, 'AI-DLC: envio pendente'); assert.equal(pp.tooltip, 'push recusado');
+  const ck = statusOf(mk({ info: { checking: true, lastError: 'velho' } }), opts());
+  assert.equal(ck.text, 'AI-DLC: sincronizando…');
+  assert.equal(statusOf(mk({ repo: null, info: { checking: true } }), opts()).kind, 'local');
+});
 test('statusOf: tooltip com a pasta', () => {
   const a = statusOf(mk(), opts({ folder: { path: '/p', exists: true } }));
   assert.ok(a.tooltip.endsWith('\nPasta de trabalho: /p'));
@@ -67,7 +77,7 @@ test('normalizeSettings corrige inválidos', () => {
 });
 test('normalizeSettings(undefined) dá os padrões', () => {
   const { values, problems } = normalizeSettings(undefined);
-  assert.deepEqual(values, { copilotGeneration: true, model: 'auto', parallelApps: 3, chatDetail: 'resumo', runInChat: true });
+  assert.deepEqual(values, { copilotGeneration: true, model: 'auto', provider: 'copilot', cliCommand: SETTINGS.cliCommand.default, parallelApps: 3, chatDetail: 'resumo', runInChat: true });
   assert.deepEqual(problems, []);
   assert.ok(Object.isFrozen(SETTINGS));
 });
@@ -77,4 +87,17 @@ test('validateSetting', () => {
   assert.equal(typeof validateSetting('model', 'a'.repeat(61)), 'string');
   assert.equal(typeof validateSetting('nada', 1), 'string');
   for (const [k, v] of [['parallelApps', 6], ['runInChat', false], ['model', 'gpt-4.1'], ['chatDetail', 'completo'], ['copilotGeneration', true]]) assert.equal(validateSetting(k, v), null);
+});
+test('provider inválido volta a copilot com o problema', () => {
+  const { values, problems } = normalizeSettings({ provider: 'gemini' });
+  assert.equal(values.provider, 'copilot');
+  assert.deepEqual(problems, [`${SETTINGS.provider.label}: valor inválido, usando o padrão (copilot).`]);
+  for (const v of ['copilot', 'claude', 'cli']) assert.equal(validateSetting('provider', v), null);
+  assert.equal(typeof validateSetting('provider', 'gemini'), 'string');
+});
+test('cliCommand vazio é inválido', () => {
+  assert.equal(typeof validateSetting('cliCommand', ''), 'string');
+  assert.equal(typeof validateSetting('cliCommand', 'x'.repeat(301)), 'string');
+  assert.equal(validateSetting('cliCommand', 'codex exec -'), null);
+  assert.equal(normalizeSettings({ cliCommand: '' }).values.cliCommand, SETTINGS.cliCommand.default);
 });

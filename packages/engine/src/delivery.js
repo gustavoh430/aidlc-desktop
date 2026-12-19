@@ -117,6 +117,7 @@ async function openPullRequest(o, deps) {
 /** Push da branch e criação do PR pela API do GitHub (ou a página de comparação, sem sessão). */
 async function pushAndOpen(o, deps, c) {
   const { g, gh, url, base, branch, cwd, title, body } = c;
+  const log = deps.log || (() => {});
   {
     // Push com a credencial da máquina; se recusar e houver sessão GitHub no VS Code, tenta com ela (sem gravar nada).
     let token = null;

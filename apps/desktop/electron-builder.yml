@@ -16,6 +16,11 @@ files:
   - "!**/node_modules/monaco-editor/{monaco.d.ts,CHANGELOG.md,README.md}"
   - "!**/node_modules/{marked,dompurify}{,/**/*}"
   - "!**/node_modules/@vscode/diff{,/**/*}"
+  # Sem módulo nativo (spec 6.5, D2(a)): o Copilot usa a CLI da pessoa, então o runtime nativo do SDK
+  # (@microsoft/copilot-sdk-<plataforma>, ~264 MB) e o koffi nativo (@koromix/koffi-*, só carregado no modo em processo) ficam de fora.
+  # O JavaScript do SDK e o `koffi` (só JS) continuam.
+  - "!**/node_modules/@microsoft/copilot-sdk-*{,/**/*}"
+  - "!**/node_modules/@koromix{,/**/*}"
 asar: true
 npmRebuild: false
 artifactName: AI-DLC-Workbench-${version}-${arch}.${ext}

@@ -42,14 +42,14 @@ jobs:
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
-          # Lê todos os resumos (engine e desktop, no mínimo 2); soma mínima = 110 (engine) + 107 (desktop).
-          min=217
+          # Lê todos os resumos (engine, providers e desktop, no mínimo 3); soma mínima = 179 (engine) + 66 (providers) + 176 (desktop).
+          min=421
           limpo=$(tr -d '\r' < test-output.txt)
           get() { printf '%s\n' "$limpo" | grep -E "^(ℹ|#) $1 [0-9]+" | grep -Eo '[0-9]+$' || true; }
           totais=$(get tests); falhas=$(get fail)
           n=$(printf '%s\n' "$totais" | grep -c . || true)
-          if [ "$n" -lt 2 ]; then
-            echo "::error::Esperados >= 2 resumos de testes (engine e desktop); encontrados: $n."; exit 1
+          if [ "$n" -lt 3 ]; then
+            echo "::error::Esperados >= 3 resumos de testes (engine, providers e desktop); encontrados: $n."; exit 1
           fi
           soma=0
           for t in $totais; do
@@ -154,7 +154,7 @@ jobs:
           $env:AIDLC_USER_DATA = "$env:RUNNER_TEMP\Área de Teste"
           $p = Start-Process -Wait -PassThru "$env:RUNNER_TEMP\aidlc\AI-DLC Workbench.exe" -ArgumentList '--smoke'
           exit $p.ExitCode
-      - name: Conferir o app.asar (Monaco só com min)
+      - name: Conferir o app.asar (Monaco só com min, provedores, sem módulo nativo)
         run: node apps/desktop/scripts/check-asar.js
       - name: Enviar instalador
         uses: actions/upload-artifact@v7

@@ -6,6 +6,7 @@ App desktop (Electron) do AI-DLC Workbench. Este é o incremento 1 (casca deskto
 
 - `packages/engine`: `@aidlc/engine`, o motor (`src/`) e seus testes (`test/`). Veja o README do pacote para a origem da cópia.
 - `packages/ui`: `@aidlc/ui`, as telas (`media/`) e as páginas do app com CSP e o adaptador de canal (`shell/`).
+- `packages/providers`: `@aidlc/providers`, os provedores de execução (Claude, Copilot, CLI e o falso), sem importar o motor.
 - `apps/desktop`: `@aidlc/desktop`, o app Electron. Veja [apps/desktop/README.md](apps/desktop/README.md).
 
 Requer Node 24 (veja `.nvmrc`, o mesmo major do Node embutido no Electron). Antes de tudo:
@@ -23,7 +24,7 @@ npm start -w @aidlc/desktop
 ## Testes
 
 ```bash
-npm test                          # testes de unidade (motor e app), sem abrir o Electron
+npm test                          # testes de unidade (motor, provedores e app), sem abrir o Electron
 npm run e2e -w @aidlc/desktop     # teste de fumaça com Playwright (abre o Electron)
 ```
 
@@ -48,6 +49,16 @@ Os instaladores não têm certificado de desenvolvedor. No macOS, o app tem só 
 
 - **Windows (SmartScreen):** na tela "O Windows protegeu o computador", clique em **"Mais informações"** e depois em **"Executar assim mesmo"**. O instalador pergunta se a instalação é **"Somente para mim"** ou para **"Todos os usuários"** (esta exige permissão de administrador) e deixa escolher a pasta.
 
+## Provedores de IA
+
+As fases rodam de verdade com o provedor escolhido em Configurações. O app nunca pede, lê, mostra nem grava chave ou token: cada provedor usa a credencial dele. O detalhe das predefinições de CLI está em [packages/providers/README.md](packages/providers/README.md).
+
+- **Claude:** rode `ant auth login` primeiro (conta do Console, separada da do claude.ai). A chave de API (`ANTHROPIC_API_KEY`) é a segunda opção; no macOS ela só vale se o app for aberto pelo terminal, porque apps abertos pelo Finder não herdam o ambiente do shell.
+- **Copilot:** instale a Copilot CLI e entre com `/login` dentro do `copilot`. Nenhum token passa pelo app, que usa o runtime da CLI instalada e não empacota o runtime nativo do SDK.
+- **CLI:** um comando externo editável em Configurações, que recebe o prompt pelo stdin. Há predefinições para `cursor` (`cursor-agent --mode ask`) e `codex` (`codex --sandbox read-only`), sempre com a opção somente leitura. Essas opções ainda **não foram verificadas** em uma CLI instalada: confira no `--help` antes de usar. Não há predefinição para a Copilot CLI (ela só recebe o prompt pelo argv); use o provedor Copilot.
+
+Sem provedor disponível, a fase falha com o motivo; desligue "Geração com IA" em Configurações para simular.
+
 ## Problemas comuns
 
 - **O app abre como Node (erro com `require('electron')`, sem janela):** remova `ELECTRON_RUN_AS_NODE` do ambiente. O terminal do VS Code define essa variável. `npm start` já a remove; se chamar o binário direto, use `env -u ELECTRON_RUN_AS_NODE ...` (macOS) ou `Remove-Item Env:ELECTRON_RUN_AS_NODE` (PowerShell).
@@ -56,9 +67,8 @@ Os instaladores não têm certificado de desenvolvedor. No macOS, o app tem só 
 
 - Repositório real (clonar, abrir, publicar).
 - Git da squad.
-- Execução com IA e conversa.
 
-Isso vem nos incrementos 2 a 4. Os comandos correspondentes mostram um aviso na tela em vez de agir.
+Isso vem nos próximos incrementos. Os comandos correspondentes mostram um aviso na tela em vez de agir.
 
 ## Avisos
 

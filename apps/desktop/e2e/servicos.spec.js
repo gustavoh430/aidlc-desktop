@@ -8,10 +8,23 @@ const path = require('node:path');
 const CWD = path.resolve(__dirname, '..');
 const RAIZ = path.resolve(CWD, '..', '..');
 
+const { pastasDoSistema } = require('./pastas-do-sistema');
+
 function ambiente(userData) {
-  const env = { ...process.env, AIDLC_USER_DATA: userData };
+  const env = { ...process.env, AIDLC_USER_DATA: userData, ...pastasDoSistema(userData) };
   delete env.ELECTRON_RUN_AS_NODE;
   return env;
+}
+
+// Publicar fecha o editor entre o keydown e o keyup do atalho: a página some e o press rejeita. Isso é o esperado; quem confere o resultado é o poll seguinte.
+async function salvarComAtalho(ed) {
+  try {
+    await ed.keyboard.down('ControlOrMeta');
+    await ed.keyboard.press('S');
+    await ed.keyboard.up('ControlOrMeta');
+  } catch (e) {
+    if (!/closed|destroyed|crashed|disposed/i.test(String(e && e.message))) throw e;
+  }
 }
 
 const achar = (app, sufixo) => app.windows().find((p) => p.url().endsWith(sufixo));
@@ -71,11 +84,11 @@ test('o aviso de configuração inválida chega ao painel como toast (Foco 4)', 
   await expect(ctx.panel.locator('#toast')).toContainText('Aplicações em paralelo', { timeout: 15_000 });
 });
 
-test('Configurações abre com 5 campos e mostra o problema do config.json (Foco 4)', async () => {
+test('Configurações abre com 7 campos e mostra o problema do config.json (Foco 4)', async () => {
   const prefs = await abrirJanela(ctx.app, 'prefs.html', () => clicarMenu(ctx.app, 'prefs'));
-  await expect(prefs.locator('[data-key]')).toHaveCount(5);
+  await expect(prefs.locator('[data-key]')).toHaveCount(7);
   await expect(prefs.locator('#problemas')).toContainText('Aplicações em paralelo: valor inválido');
-  await expect(prefs.locator('#aviso')).toHaveText('Estas opções passam a valer quando a execução das fases chegar ao app.');
+  await expect(prefs.locator('#aviso')).toHaveText('As opções valem para as próximas execuções de fase; trocar o provedor também atualiza a lista de modelos.');
   await expect(prefs.locator('#campo-parallelApps')).toHaveValue('3');
   // Clicar de novo no atalho não cria outra janela.
   const antes = await janelas(ctx.app);
@@ -94,7 +107,7 @@ test('mudar parallelApps para 4 grava em config.json; valor inválido mostra o e
   await expect(prefs.locator('#problemas')).not.toContainText('Aplicações em paralelo');
   await campo.fill('99');
   await campo.dispatchEvent('change');
-  await expect(prefs.locator('.campo .erro').nth(2)).toContainText('de 1 a 6');
+  await expect(prefs.locator('.campo').filter({ has: campo }).locator('.erro')).toContainText('de 1 a 6');
   expect(JSON.parse(fs.readFileSync(path.join(userData, 'config.json'), 'utf8')).settings.parallelApps).toBe(4);
 });
 
@@ -375,7 +388,7 @@ test.describe('edição com trava, publicação e conflito', () => {
     await expect(ed.getByRole('button', { name: 'Liberar trava' })).toBeVisible();
     expect(await travas(ctx.sidebar)).toBe(1);
     await digitar(ed, '\n\nLinha escrita no e2e.');
-    await ed.keyboard.press('ControlOrMeta+S');
+    await salvarComAtalho(ed);
     await expect.poll(() => abrirEditores(ctx.app).length).toBe(0);
     await expect.poll(async () => (await versoes(ctx.sidebar)).length).toBe(2);
     expect((await versoes(ctx.sidebar))[1].content).toContain('Linha escrita no e2e.');
@@ -406,7 +419,7 @@ test.describe('edição com trava, publicação e conflito', () => {
     expect((await versoes(ctx.sidebar)).length).toBe(3);
     // Publicar o lado direito, já com a versão atual como base, gera a v4 com o texto da pessoa.
     await ed.evaluate(() => window.monaco.editor.getDiffEditors()[0].getModifiedEditor().focus());
-    await ed.keyboard.press('ControlOrMeta+S');
+    await salvarComAtalho(ed);
     await expect.poll(() => abrirEditores(ctx.app).length).toBe(0);
     await expect.poll(async () => (await versoes(ctx.sidebar)).length).toBe(4);
     expect((await versoes(ctx.sidebar))[3].content).toContain('Minha edição que não pode se perder.');

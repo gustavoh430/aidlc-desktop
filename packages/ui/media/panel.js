@@ -531,7 +531,7 @@
         p.conversation = p.conversation || { enabled: false, questions: [] };
         p.conversation.enabled = e.target.checked;
         if (e.target.checked && !p.conversation.questions.length) p.conversation.questions = ['Qual problema queremos resolver e para quem?', 'Como isso acontece hoje?', 'Como saberemos que deu certo?'];
-      }) }), 'Conversa com o PO antes de gerar (chat @aidlc ou questionário)'),
+      }) }), 'Conversa com o PO antes de gerar (conversa com o agente ou questionário)'),
       p.conversation && p.conversation.enabled ? U.field('Roteiro de perguntas (uma por linha)', h('textarea', { id: 'ph-conv', rows: 6, maxlength: 4000,
         value: p.conversation.questions.join('\n'),
         oninput: (e) => textEdit((v) => { p.conversation.questions = v.split('\n').map((x) => x.trim()).filter(Boolean); })(e.target.value) }),
@@ -951,7 +951,7 @@
             placeholder: isAgent ? 'Você é… Seu trabalho é… Regras: …' : 'Ao aplicar esta skill, garanta que o artefato…',
             oninput: (e) => { f.instructions = e.target.value; const c = document.getElementById('it-instr-count'); if (c) c.textContent = `${e.target.value.length.toLocaleString('pt-BR')} caracteres`; } }),
             { error: errors.instructions, help: h('span', {}, 'Markdown livre, até 100.000 caracteres. ', h('span', { id: 'it-instr-count', class: 'mono' }, `${(f.instructions || '').length.toLocaleString('pt-BR')} caracteres`)) }), 'it-def'),
-          isAgent ? U.tag(U.field('Modelo preferido (opcional)', U.input('it-model', f.model, (v) => { f.model = v; }, { class: 'mono', maxlength: 60, placeholder: 'auto (ou ex.: gpt-4.1, claude-sonnet-4)' }), { error: errors.model, help: 'Família do modelo do Copilot, ou auto. Vazio ou auto: o modelo escolhido no chat (inclusive o Auto) ou a configuração "aidlcFig.model".' }), 'it-model') : null,
+          isAgent ? U.tag(U.field('Modelo preferido (opcional)', U.input('it-model', f.model, (v) => { f.model = v; }, { class: 'mono', maxlength: 60, placeholder: 'auto (ou ex.: gpt-4.1, claude-sonnet-4)' }), { error: errors.model, help: 'Nome do modelo no provedor escolhido, ou auto. Vazio ou auto: o modelo definido em Configurações ("Modelo").' }), 'it-model') : null,
           h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Versão'), h('span', { class: 'mono' }, f.id ? `${f.version} → próxima patch ao salvar` : '0.1.0'), h('span', { class: 'muted' }, 'Origem'), h('span', {}, 'Local')),
           isAgent
             ? U.tag(U.field('Tags de skills compatíveis', U.input('it-tags', tagsText(f.compatibleSkillTags), (v) => { f.compatibleSkillTags = v; U.rerender(); }, { placeholder: 'ex.: security, compliance' }), { required: true, error: errors.compatibleSkillTags, help: 'Uma skill é compatível se tiver ao menos uma destas tags (RN-02).' }), 'it-tags')
@@ -975,14 +975,14 @@
   function repoCard() {
     const r = App.view.repo || {};
     const rows = [
-      ['Clone da extensão', r.root || 'ainda não clonado'],
+      ['Clone do app', r.root || 'ainda não clonado'],
       ['Remoto', r.remoteUrl || (r.connected ? 'sem remoto (só local)' : '—')],
       ['Branch', r.branch || '—'],
       ['Última sincronização', r.lastSync ? U.fmtDate(r.lastSync) : '—'],
     ];
     return h('div', { class: 'card col gap12' },
       h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Repositório Git'), U.repoBadge()),
-      h('p', { class: 'small' }, `Squad, workflows publicados, demandas, artefatos e travas ficam em .aidlc/ no repositório. Cada ação é um commit enviado ao remoto, e quem estiver conectado recebe o status das demandas a cada ${r.syncSeconds || 60}s. O clone fica numa pasta da extensão, separado da pasta aberta no VS Code, e usa as credenciais Git desta máquina; a extensão nunca pede senha ou token.`),
+      h('p', { class: 'small' }, `Squad, workflows publicados, demandas, artefatos e travas ficam em .aidlc/ no repositório. Cada ação é um commit enviado ao remoto, e quem estiver conectado recebe o status das demandas a cada ${r.syncSeconds || 60}s. O clone fica numa pasta do app, separado da pasta de trabalho, e usa as credenciais Git desta máquina; o app nunca pede senha ou token.`),
       h('div', { class: 'card prov' }, rows.flatMap(([k, v]) => [h('span', { class: 'muted' }, k), h('span', { class: 'mono small' }, v)])),
       r.lastError ? h('div', { class: 'note warn' }, r.lastError) : null,
       r.check && !r.connected ? U.checkList(r.check) : null,
@@ -994,10 +994,9 @@
         r.root ? h('button', { class: 'btn ghost', onclick: () => U.ui('recloneRepo') }, 'Clonar de novo') : null),
       r.root ? h('div', { class: 'col gap4' },
         h('span', { class: 'label' }, 'Ver os artefatos fora da barra lateral'),
-        h('p', { class: 'small muted' }, 'O clone não aparece no explorador. Para o Copilot Agent editar artefatos, ou para usar a busca e o histórico do Git, adicione-o ao workspace. A trava e a publicação continuam valendo.'),
+        h('p', { class: 'small muted' }, 'Use "Mostrar a pasta do clone" para ver os arquivos.'),
         h('div', { class: 'row wrap' },
-          h('button', { class: 'btn secondary', onclick: () => U.ui('addToWorkspace') }, 'Adicionar artefatos ao workspace'),
-          h('button', { class: 'btn ghost', onclick: () => U.ui('openConfigFolder') }, 'Abrir numa nova janela'))) : null);
+          h('button', { class: 'btn secondary', onclick: () => U.ui('openConfigFolder') }, 'Mostrar a pasta do clone'))) : null);
   }
 
   function settings() {

@@ -121,6 +121,17 @@ function createJsonStore(filePath, opts = {}) {
     }
   }
 
+  /** Copia o arquivo para `<nome>` na mesma pasta, sem sobrescrever uma cópia anterior. Devolve true se copiou. */
+  function copyTo(nome) {
+    try {
+      fs.copyFileSync(filePath, require('node:path').join(require('node:path').dirname(filePath), nome), fs.constants.COPYFILE_EXCL);
+      return true;
+    } catch (e) {
+      if (e && (e.code === 'ENOENT' || e.code === 'EEXIST')) return false;
+      throw e;
+    }
+  }
+
   function flush() {
     return fila;
   }
@@ -129,7 +140,7 @@ function createJsonStore(filePath, opts = {}) {
   const wasCorrupt = () => corrompido;
   const wasQuarantined = () => guardado;
 
-  return { read, write, writeSync, quarantine, flush, wasCorrupt, wasQuarantined };
+  return { read, write, writeSync, quarantine, copyTo, flush, wasCorrupt, wasQuarantined };
 }
 
 module.exports = { createJsonStore };

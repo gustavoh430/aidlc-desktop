@@ -296,7 +296,7 @@
     if (active && inst.status === 'ready') {
       const why = missing.length ? `Aguardando: ${missing.join(', ')}` : convPending ? 'Conclua a conversa com o PO antes de gerar' : null;
       if (isConv && convPending) {
-        actions.push(U.gate(h('button', { class: 'btn small', 'data-tour': `chat-${p.key}`, onclick: () => U.ui('openChat', { query: `@aidlc /discovery ${d.key} ` }) }, icon('chat', 12), 'Conversar no chat @aidlc'), pe));
+        actions.push(U.gate(h('button', { class: 'btn small', 'data-tour': `chat-${p.key}`, onclick: () => U.ui('openChat', { query: `@aidlc /discovery ${d.key} ` }) }, icon('chat', 12), 'Conversar com o agente'), pe));
         actions.push(h('button', { class: 'btn small secondary', onclick: () => go('discovery', { phaseId: p.id }) }, pe.ok ? 'Questionário' : 'Ver conversa'));
       }
       actions.push(h('button', { class: `btn small${isConv && convPending ? ' ghost' : ''}`, 'data-tour': `run-${p.key}`, disabled: !!why || !pe.ok, title: why || (pe.ok ? null : pe.reason), onclick: () => runPhase(d, p) }, icon('play', 12), isConv ? 'Gerar história' : 'Executar'));
@@ -336,7 +336,7 @@
       inst.pr ? prLine(d, p, inst, pa) : null,
       isConv && inst.status === 'ready' ? h('div', { class: 'muted small phase-actions' }, conv.status === 'complete'
         ? `Conversa com o PO concluída (${conv.messages.filter((m) => m.role === 'po').length} respostas).`
-        : `Conversa com o PO: ${conv.messages.filter((m) => m.role === 'po').length} resposta(s). Responda pelo chat @aidlc ou pelo questionário.`) : null,
+        : `Conversa com o PO: ${conv.messages.filter((m) => m.role === 'po').length} resposta(s). Responda por "Conversar com o agente" ou pelo questionário.`) : null,
       lock ? h('div', { class: `note small${mine ? '' : ' warn'} lockline`, 'data-tour': `lock-${p.key}` },
         h('span', { class: 'grow' }, icon('edit', 12), mine ? ` Você está editando ${last ? last.fileName : ''} até ${U.hhmm(lock.expiresAt)}.` : ` ${lock.memberName} está editando até ${U.hhmm(lock.expiresAt)}. Aprovar e rejeitar ficam bloqueados.`),
         mine ? h('span', { class: 'row gap4' },
@@ -459,9 +459,9 @@
     return [
       back,
       h('h1', {}, `Conversa com o PO · ${p.def.name}`),
-      h('p', { class: 'muted small' }, 'O agente usa estas respostas para escrever a história. Prefere conversar? O chat @aidlc faz as perguntas uma a uma e aprofunda as respostas vagas.'),
+      h('p', { class: 'muted small' }, 'O agente usa estas respostas para escrever a história. Prefere conversar? "Conversar com o agente" faz as perguntas uma a uma e aprofunda as respostas vagas.'),
       pe.ok ? null : h('div', { class: 'note neutral small' }, `${pe.reason} Você pode acompanhar a conversa, mas não responder.`),
-      U.gate(h('button', { class: 'btn secondary', onclick: () => U.ui('openChat', { query: `@aidlc /discovery ${d.key} ` }) }, icon('chat', 12), 'Conversar no chat @aidlc'), pe),
+      U.gate(h('button', { class: 'btn secondary', onclick: () => U.ui('openChat', { query: `@aidlc /discovery ${d.key} ` }) }, icon('chat', 12), 'Conversar com o agente'), pe),
       conv.messages.length ? h('div', { class: 'col gap4' }, h('h3', {}, `Conversa até agora · ${nPo} resposta(s)`),
         h('div', { class: 'convo', 'data-scroll': 'convo' }, conv.messages.map((m) => h('div', { class: `msg ${m.role}` },
           h('span', { class: 'muted small' }, `${m.role === 'po' ? m.by : 'Agente'} · ${U.fmtDate(m.at)}`), h('span', {}, m.text))))) : null,
@@ -526,7 +526,7 @@
         h('span', { class: `badge ${f.action === 'remover' ? 'danger' : f.action === 'criar' ? 'ok' : 'info'}` }, ACT[f.action]),
         h('span', { class: 'mono grow', title: f.app ? `${f.app}: ${f.path}` : f.path }, f.app ? `${f.app} · ${f.path}` : f.path), f.lines ? h('span', { class: 'muted' }, `${f.lines} linhas`) : null))) : h('p', { class: 'muted small' }, 'Nenhum bloco de arquivo encontrado no artefato.'),
       cc.errors.length ? h('div', { class: 'note warn small' }, cc.errors.join(' · ')) : null,
-      cc.files.length ? h('button', { class: 'btn ghost', onclick: () => U.ui('codeDiff', { demandId: d.id, phaseId: def.id }) }, icon('ext', 12), 'Ver mudanças (diff no editor)') : null);
+      cc.files.length ? h('button', { class: 'btn ghost', onclick: () => U.ui('codeDiff', { demandId: d.id, phaseId: def.id }) }, icon('ext', 12), 'Ver mudanças') : null);
   }
 
   // ---------- 04 Revisão do artefato ----------
@@ -581,7 +581,7 @@
         (art.provenance.apps || []).length ? h('span', { class: 'muted' }, 'Aplicações') : null,
         (art.provenance.apps || []).length ? h('div', { class: 'col gap4' }, art.provenance.apps.map((a) => h('span', { class: 'small' },
           h('span', { class: 'mono' }, String(a.repo).replace(/^.*[/:]([^/:]+\/[^/:]+)$/, '$1')), ' · ',
-          a.failed ? h('span', { class: 'badge danger', title: a.failed }, 'falhou') : a.workspace ? `aplicado em ${a.workspace.branch} (${a.workspace.files.length} arquivo(s), ${a.source === 'clone' ? 'clone da extensão' : 'pasta aberta'})` : 'sem mudanças aplicadas'))) : null,
+          a.failed ? h('span', { class: 'badge danger', title: a.failed }, 'falhou') : a.workspace ? `aplicado em ${a.workspace.branch} (${a.workspace.files.length} arquivo(s), ${a.source === 'clone' ? 'clone do app' : 'pasta de trabalho'})` : 'sem mudanças aplicadas'))) : null,
         ws ? h('span', { class: 'muted' }, 'Na máquina') : null,
         ws ? h('span', {}, 'Aplicado em ', h('span', { class: 'mono' }, ws.branch), ` (a partir de ${ws.base}), sem commit · ${ws.files.length} arquivo(s)`) : null,
         (art.provenance.commands || []).length ? h('span', { class: 'muted' }, 'Comandos') : null,
@@ -606,10 +606,10 @@
         h('h3', {}, `Decisão · aprovador ${U.roleKey(p.def.approverRoleId)}`),
         h('button', { class: 'btn', 'data-tour': 'approve', onclick: async () => { const r = await act('phase.approve', { demandId: d.id, phaseId: p.def.id }, opensPr ? 'Fase aprovada. Abrindo o pull request no repositório da aplicação…' : 'Fase aprovada. Colaboradores avisados pelo Teams (simulado).'); if (r) go('lifecycle'); } }, icon('check', 12), opensPr ? 'Aprovar e abrir PR' : 'Aprovar'),
         opensPr ? h('p', { class: 'muted small' }, (art.provenance.apps || []).length > 1
-          ? `Definido na skill/agente: ao aprovar, a extensão abre um PR em cada repositório (${art.provenance.apps.length}), em paralelo: commit dos arquivos de cada aplicação na branch aidlc/… dela, push com a sua credencial Git e PR como rascunho; depois, cada PR recebe os links dos outros.`
+          ? `Definido na skill/agente: ao aprovar, o app abre um PR em cada repositório (${art.provenance.apps.length}), em paralelo: commit dos arquivos de cada aplicação na branch aidlc/… dela, push com a sua credencial Git e PR como rascunho; depois, cada PR recebe os links dos outros.`
           : ws
-          ? `Definido na skill/agente: ao aprovar, a extensão faz o commit dos arquivos da fase na branch ${ws.branch} do repositório aberto (como estão no disco, com os seus ajustes), faz o push com a sua credencial Git e abre o PR como rascunho (pede a sessão do GitHub no VS Code).`
-          : 'Definido na skill/agente: ao aprovar, a extensão cria uma branch a partir da base do repositório aberto no VS Code, aplica os arquivos deste artefato, faz o commit e o push com a sua credencial Git e abre o PR como rascunho (pede a sessão do GitHub no VS Code). A sua pasta de trabalho não é alterada.') : null,
+          ? `Definido na skill/agente: ao aprovar, o app faz o commit dos arquivos da fase na branch ${ws.branch} do repositório da pasta de trabalho (como estão no disco, com os seus ajustes), faz o push com a sua credencial Git e abre o PR como rascunho (usa o login do GitHub em Configurações).`
+          : 'Definido na skill/agente: ao aprovar, o app cria uma branch a partir da base do repositório da pasta de trabalho, aplica os arquivos deste artefato, faz o commit e o push com a sua credencial Git e abre o PR como rascunho (usa o login do GitHub em Configurações). A sua pasta de trabalho não é alterada.') : null,
         U.field('Nota da rejeição', h('textarea', { id: 'rej-note', maxlength: 500, value: f.note, oninput: (e) => { f.note = e.target.value; } }), { help: 'Obrigatória para rejeitar. Só esta fase volta a pronta.' }),
         h('button', { class: 'btn danger', onclick: async () => {
           if (f.note.trim().length < 3) { U.toast('Escreva uma nota com ao menos 3 caracteres.', true); return; }

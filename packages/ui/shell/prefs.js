@@ -15,7 +15,23 @@
     aidlc.post({ type: 'host', command: 'chooseFolder' });
   });
 
-  function salvar(key, value) { aidlc.post({ type: 'host', command: 'prefsSave', key: key, value: value }); }
+  function salvar(key, value) {
+    aidlc.post({ type: 'host', command: 'prefsSave', key: key, value: value });
+    if (key === 'provider') aidlc.post({ type: 'host', command: 'listModels' });
+  }
+
+  // Sugestões do campo "model": só a mensagem { type: 'models' } preenche esta lista.
+  var modelosEl = document.createElement('datalist');
+  modelosEl.id = 'modelos';
+  function montarModelos(lista) {
+    var itens = (Array.isArray(lista) ? lista : []).map(function (it) {
+      var o = document.createElement('option');
+      o.value = String(it && it.id);
+      o.textContent = String(it && it.name ? it.name : it && it.id);
+      return o;
+    });
+    modelosEl.replaceChildren.apply(modelosEl, itens);
+  }
 
   function entrada(key, s, valor) {
     var el;
@@ -50,6 +66,7 @@
       el.type = 'text';
       el.value = String(valor);
       el.addEventListener('change', function () { salvar(key, el.value); });
+      if (key === 'model') el.setAttribute('list', modelosEl.id);
     }
     el.id = 'campo-' + key;
     el.dataset.key = key;
@@ -67,7 +84,7 @@
   function montar(m) {
     schema = m.schema || {};
     problemas = Array.isArray(m.problems) ? m.problems.slice() : [];
-    avisoEl.textContent = 'Estas opções passam a valer quando a execução das fases chegar ao app.';
+    avisoEl.textContent = 'As opções valem para as próximas execuções de fase; trocar o provedor também atualiza a lista de modelos.';
     montarProblemas();
     erros = {};
     var linhas = Object.keys(schema).map(function (key) {
@@ -86,19 +103,69 @@
       erro.setAttribute('role', 'alert');
       erros[key] = erro;
       linha.append(rotulo, ent, desc, erro);
+      if (key === 'model') linha.append(modelosEl);
       return linha;
     });
     campos.replaceChildren.apply(campos, linhas);
     mostrarPasta(m.folder);
+    aidlc.post({ type: 'host', command: 'listModels' });
   }
 
   function mostrarPasta(f) {
     pastaEl.textContent = f && f.path ? f.path + (f.exists === false ? ' (pasta não encontrada)' : '') : 'Nenhuma pasta escolhida.';
   }
 
+  // Conta do GitHub: a página só recebe { configured, persistent, login, pending?, error? }, nunca o token.
+  var contaEl = document.getElementById('conta');
+  var contaCorpo = document.getElementById('conta-corpo');
+
+  function texto(tag, id, txt, cls) {
+    var e = document.createElement(tag);
+    if (id) e.id = id;
+    e.textContent = txt;
+    if (cls) e.className = cls;
+    return e;
+  }
+
+  function botao(id, rotulo, comando) {
+    var b = texto('button', id, rotulo, 'btn');
+    b.type = 'button';
+    b.addEventListener('click', function () { aidlc.post({ type: 'host', command: comando }); });
+    return b;
+  }
+
+  function montarConta(m) {
+    var itens = [];
+    if (m.pending) {
+      itens.push(texto('p', null, 'Digite este código no GitHub:', 'muted'));
+      itens.push(texto('p', 'conta-codigo', String(m.pending.userCode), 'codigo mono'));
+      var acoes = document.createElement('div');
+      acoes.className = 'conta-acoes';
+      acoes.append(botao('btn-copiar-codigo', 'Copiar código', 'githubCopyCode'), botao('btn-abrir-github', 'Abrir github.com/login/device', 'githubOpen'));
+      itens.push(acoes);
+      itens.push(texto('p', 'conta-aguardando', 'Aguardando a confirmação no GitHub…', 'muted'));
+      itens.push(botao('btn-cancelar-login', 'Cancelar', 'githubCancel'));
+    } else if (m.login) {
+      itens.push(texto('p', 'conta-estado', 'Conectado como @' + m.login));
+      itens.push(botao('btn-sair-github', 'Sair', 'githubLogout'));
+    } else if (m.configured) {
+      itens.push(texto('p', 'conta-estado', 'Você não entrou no GitHub. O app usa as credenciais Git da máquina.', 'muted'));
+      itens.push(botao('btn-entrar-github', 'Entrar com o GitHub', 'githubLogin'));
+    }
+    if (m.error) itens.push(texto('p', 'conta-erro', String(m.error), 'erro'));
+    if (m.configured && m.persistent === false) itens.push(texto('p', 'conta-cofre', 'O login vale só até fechar o app (sem cofre do sistema)', 'muted small'));
+    contaCorpo.replaceChildren.apply(contaCorpo, itens);
+    if (m.focus) {
+      if (contaEl.scrollIntoView) contaEl.scrollIntoView();
+      if (contaEl.focus) contaEl.focus();
+    }
+  }
+
   aidlc.onMessage(function (m) {
     if (!m) return;
-    if (m.type === 'prefs') montar(m);
+    if (m.type === 'account') montarConta(m);
+    else if (m.type === 'prefs') montar(m);
+    else if (m.type === 'models') montarModelos(m.models);
     else if (m.type === 'prefs.saved' && erros[m.key]) {
       erros[m.key].textContent = m.error ? String(m.error) : '';
       if (!m.error && schema[m.key]) {

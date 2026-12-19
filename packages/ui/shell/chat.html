@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src app:; style-src app:; img-src app: data:; font-src app:">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="../media/styles.css">
+<link rel="stylesheet" href="shell.css">
+<title>Conversa com o agente</title>
+</head>
+<body class="chat">
+<header class="chat-topo">
+  <h1 id="titulo">Conversa com o agente</h1>
+  <p id="subtitulo" class="muted"></p>
+</header>
+<main id="mensagens" class="chat-mensagens" aria-live="polite"></main>
+<section id="resumo-secao" class="chat-resumo" hidden>
+  <h2>Resumo do que o agente entendeu</h2>
+  <p id="resumo"></p>
+  <p class="muted">Se estiver certo, conclua a conversa e gere o artefato.</p>
+</section>
+<p id="estado" class="muted chat-estado" role="status"></p>
+<p id="erro" class="erro" role="alert"></p>
+<footer class="chat-rodape">
+  <textarea id="texto" rows="3" maxlength="4000" placeholder="Responda aqui. Ctrl+Enter envia."></textarea>
+  <div class="chat-botoes">
+    <button type="button" id="btn-enviar" class="btn">Enviar</button>
+    <button type="button" id="btn-concluir" class="btn">Concluir conversa</button>
+    <button type="button" id="btn-gerar" class="btn" hidden>Gerar</button>
+    <button type="button" id="btn-reabrir" class="btn" hidden>Reabrir para complementar</button>
+  </div>
+</footer>
+<script src="chat.js"></script>
+</body>
+</html>

@@ -7,10 +7,10 @@ const path = require('node:path');
 const { createJsonStore } = require('../src/store');
 const { createHost } = require('../src/host');
 const { createConfig } = require('../src/config');
+const { createFakeProvider } = require('@aidlc/providers');
 const { TOURS } = require('@aidlc/engine/src/core/tour');
 
 const AVISO_DEMO = 'AI-DLC: no modo demo isso fica desligado (nada vai para o repositório, o chat ou o editor). Saia do tour para usar.';
-const AVISO_AINDA = 'AI-DLC: isso ainda não está disponível no app desktop.';
 
 function montar(opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-host-'));
@@ -29,6 +29,16 @@ function montar(opts = {}) {
     showConflict(c) { this.calls.push(['showConflict', c]); },
     closeDocument(id) { this.calls.push(['closeDocument', id]); },
     openLog(c) { this.calls.push(['openLog', c]); },
+    openExternal(u) { this.calls.push(['openExternal', u]); },
+    openSalvaged(items, r) { this.calls.push(['openSalvaged', items, r]); },
+    showRepoFlow() { this.calls.push(['showRepoFlow']); },
+    showChanges(c) { this.calls.push(['showChanges', c]); },
+    accountChanged() { this.calls.push(['accountChanged']); },
+    runEvent(ev) { this.calls.push(['runEvent', ev]); },
+    confirmCommand: async (req) => { ui.calls.push(['confirmCommand', req]); return opts.confirmCommand === undefined ? false : opts.confirmCommand; },
+    openChat(i) { this.calls.push(['openChat', i]); },
+    askPause(p) { this.calls.push(['askPause', p]); },
+    closePause(id) { this.calls.push(['closePause', id]); },
   };
   const config = createConfig(createJsonStore(path.join(pasta, 'config.json')));
   const host = createHost({
@@ -37,6 +47,9 @@ function montar(opts = {}) {
     confirm: async () => (opts.confirm === undefined ? true : opts.confirm),
     log: (c, l) => logs.push(l),
     ui, config,
+    secrets: opts.secrets, github: opts.github, reveal: (p) => { ui.calls.push(['reveal', p]); },
+    storageDir: path.join(dir, 'dados'), platform: process.platform, fetch: opts.fetch || (async () => { throw new Error('sem rede'); }),
+    getProvider: opts.getProvider || (() => createFakeProvider()),
   });
   const limpar = async () => { host.dispose(); await stateStore.flush(); await prefsStore.flush(); fs.rmSync(dir, { recursive: true, force: true }); };
   return { host, enviadas, logs, ui, config, pasta, stateStore, limpar };
@@ -116,13 +129,30 @@ test('reset confirmado: o motor processa', async () => {
   } finally { await t.limpar(); }
 });
 
-test('openChat fora do demo: aviso de indisponível', async () => {
+test('openChat fora do demo: sem demanda com conversa pronta, avisa e não abre janela', async () => {
   const t = montar();
   try {
     await t.host.init();
     t.enviadas.length = 0;
-    await t.host.handle('panel', { type: 'ui', command: 'openChat' });
-    assert.deepEqual(t.enviadas, [{ kind: 'panel', msg: { type: 'error', requestId: null, message: AVISO_AINDA } }]);
+    await t.host.handle('panel', { type: 'ui', command: 'openChat', query: '@aidlc /discovery ZZZ-999 ' });
+    assert.deepEqual(t.enviadas, []);
+    assert.ok(!t.ui.calls.some((c) => c[0] === 'openChat'));
+    assert.ok(t.ui.calls.some((c) => c[0] === 'notify' && c[1] === 'info'));
+  } finally { await t.limpar(); }
+});
+
+test('openChat: abre a conversa da demanda da chave, com o demandId vindo do estado', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    await t.host.handle('panel', { requestId: 'a', action: 'setup.fillExample', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('panel', { requestId: 'b', action: 'setup.complete', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('panel', { requestId: 'c', action: 'demand.create', payload: { title: 'Limite noturno', workflowId: 'wf-padrao' }, stateRevision: t.host.engine.revision });
+    const d = t.host.engine.state.demands.find((x) => x.title === 'Limite noturno');
+    t.ui.calls.length = 0;
+    await t.host.handle('panel', { type: 'ui', command: 'openChat', query: `@aidlc /discovery ${d.key} ` });
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'openChat'), [['openChat', { demandId: d.id }]]);
   } finally { await t.limpar(); }
 });
 
@@ -162,7 +192,8 @@ for (const tour of TOURS) {
       assert.ok(t.enviadas.some((e) => e.msg.type === 'navigate' || e.msg.type === 'state'), 'navigate ou state de demo');
       t.enviadas.length = 0;
       await t.host.handle('panel', { type: 'ui', command: 'openChat' });
-      assert.deepEqual(t.enviadas, [{ kind: 'panel', msg: { type: 'error', requestId: null, message: tour.guide ? AVISO_AINDA : AVISO_DEMO } }]); // tour guia roda nas telas reais (sem demo)
+      // O tour guia roda nas telas reais (sem demo): o openChat só avisa, sem erro nem janela.
+      assert.deepEqual(t.enviadas, tour.guide ? [] : [{ kind: 'panel', msg: { type: 'error', requestId: null, message: AVISO_DEMO } }]);
       t.enviadas.length = 0;
       await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'exit' });
       // guia (cadastro) roda nas telas reais: não há demo, então a saída só devolve a sidebar à lista de demandas.
@@ -202,8 +233,8 @@ test('modo demo: ação desconhecida recebe erro e não chega ao tour', async ()
   } finally { await t.limpar(); }
 });
 
-async function configurar(t) {
-  await t.host.init();
+async function configurar(t, opts = { gitOk: true }) {
+  await t.host.init(opts);
   await ready(t.host);
   for (const action of ['setup.fillExample', 'setup.complete', 'settings.save']) {
     await t.stateStore.flush();
@@ -243,14 +274,17 @@ test('host: showTeamsLog abre o log teams', async () => {
   } finally { await t.limpar(); }
 });
 
-test('host: no modo demo, editArtifact dá AVISO_DEMO e codeDiff segue AVISO_AINDA', async () => {
+test('host: no modo demo, editArtifact e os comandos do repositório dão AVISO_DEMO', async () => {
   const t = montar();
   try {
     await t.host.init();
     await ready(t.host);
-    await t.host.handle('panel', { type: 'ui', command: 'codeDiff' });
-    assert.equal(t.enviadas.at(-1).msg.message, AVISO_AINDA);
     await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'start', tourId: TOURS.find((x) => !x.guide).id });
+    for (const command of ['cloneRepo', 'recloneRepo', 'syncNow', 'codeDiff', 'openPr', 'addToWorkspace', 'openConfigFolder']) {
+      t.enviadas.length = 0;
+      await t.host.handle('panel', { type: 'ui', command });
+      assert.equal(t.enviadas.at(-1).msg.message, AVISO_DEMO, command);
+    }
     t.enviadas.length = 0;
     await t.host.handle('panel', { type: 'ui', command: 'editArtifact', demandId: 'a', phaseId: 'b' });
     assert.equal(t.enviadas.at(-1).msg.message, AVISO_DEMO);
@@ -286,4 +320,341 @@ test('host: squadKeyNow e folderNow seguem a pasta escolhida (Foco 5)', async ()
     assert.equal(t.host.folderNow().exists, false);
     assert.match(t.host.statusNow().tooltip, /não encontrada/);
   } finally { await t.limpar(); }
+});
+
+// ---- Incremento 3, Task 4: cofre, repositório e entrega no host ----
+const { createGithubAuth } = require('@aidlc/engine/src/host');
+
+const fakeSecrets = (token = null) => {
+  const s = { token, lost: false, cleared: 0, persistent: true, get: () => s.token, set: (t) => { s.token = t; }, clear: () => { s.token = null; s.cleared += 1; }, takeLost: () => { const v = s.lost; s.lost = false; return v; } };
+  return s;
+};
+const respostaApi = (status, body = {}) => async () => ({ status, ok: status >= 200 && status < 300, json: async () => body });
+const gh = (fetch) => createGithubAuth({ fetch, clientId: 'cid-falso' });
+
+test('host: nenhum comando ui fica adiado (openChat saiu da lista)', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    t.enviadas.length = 0;
+    t.enviadas.length = 0;
+    await t.host.handle('panel', { type: 'ui', command: 'syncNow' });
+    await t.host.handle('panel', { type: 'ui', command: 'codeDiff', demandId: 'nao', phaseId: 'existe' });
+    assert.ok(!t.enviadas.some((e) => /ainda não está disponível/.test(e.msg.message || '')));
+  } finally { await t.limpar(); }
+});
+
+test('host: openConfigFolder e addToWorkspace sem clone chamam clone; com clone, reveal', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    t.ui.calls.length = 0;
+    await t.host.handle('panel', { type: 'ui', command: 'openConfigFolder' });
+    assert.ok(t.ui.calls.some((c) => c[0] === 'notify'), 'sem repositório cadastrado, clone avisa');
+    assert.ok(!t.ui.calls.some((c) => c[0] === 'reveal'));
+    const raiz = path.join(t.pasta, 'clone');
+    fs.mkdirSync(raiz);
+    t.host.repoService.cloneRoot = () => raiz;
+    t.ui.calls.length = 0;
+    await t.host.handle('panel', { type: 'ui', command: 'openConfigFolder' });
+    await t.host.handle('panel', { type: 'ui', command: 'addToWorkspace' });
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'reveal'), [['reveal', raiz], ['reveal', raiz]]);
+  } finally { await t.limpar(); }
+});
+
+test('host: cloneRepo, recloneRepo e syncNow chegam ao repo-service; codeDiff e openPr, ao delivery', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    const visto = [];
+    t.host.repoService.clone = async () => { visto.push('clone'); return { ok: true }; };
+    t.host.repoService.reclone = async () => { visto.push('reclone'); return true; };
+    t.host.repoService.syncNow = async () => { visto.push('sync'); return { ok: true }; };
+    t.host.delivery.showChanges = async (d, f) => { visto.push(['diff', d, f]); };
+    t.host.delivery.openPr = (d, f, r) => { visto.push(['pr', d, f, r]); };
+    for (const command of ['cloneRepo', 'recloneRepo', 'syncNow']) await t.host.handle('panel', { type: 'ui', command });
+    await t.host.handle('panel', { type: 'ui', command: 'codeDiff', demandId: 'd1', phaseId: 'p1' });
+    await t.host.handle('panel', { type: 'ui', command: 'openPr', demandId: 'd1', phaseId: 'p1', repo: 'o/r' });
+    await t.host.handle('panel', { type: 'ui', command: 'codeDiff', demandId: 3 });
+    assert.deepEqual(visto, ['clone', 'reclone', 'sync', ['diff', 'd1', 'p1'], ['pr', 'd1', 'p1', 'o/r']]);
+  } finally { await t.limpar(); }
+});
+
+test('host: efeito pr.open do motor chega ao delivery', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    const vistos = [];
+    t.host.delivery.onEffect = (ef) => { vistos.push(ef); };
+    // o motor chama o onEffect do host; força o efeito pelo mesmo caminho
+    t.host.engine.o.onEffect({ type: 'pr.open', demandId: 'd', phaseId: 'p' });
+    assert.deepEqual(vistos, [{ type: 'pr.open', demandId: 'd', phaseId: 'p' }]);
+  } finally { await t.limpar(); }
+});
+
+test('host: repo.connect com demanda só local guarda a cópia e abre os artefatos ANTES de repassar a ação', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    await t.stateStore.flush();
+    const rev = t.enviadas.filter((e) => e.msg.type === 'state').at(-1).msg.revision;
+    const doEstado = t.stateStore.read().demands.filter((d) => d.phases.some((p) => (p.artifacts || []).length));
+    assert.ok(doEstado.length, 'o exemplo tem demanda com artefato');
+    const chaves = doEstado.map((d) => d.key);
+    t.host.repoService.localOnlyKeys = () => chaves;
+    const copia = path.join(t.pasta, 'state.antes-da-conexao.json');
+    const eventos = [];
+    t.ui.openSalvaged = (items, r) => { eventos.push({ e: 'salvo', items, r, copia: fs.existsSync(copia) }); };
+    const original = t.host.engine.handle.bind(t.host.engine);
+    t.host.engine.handle = (m) => { if (m.action === 'repo.connect') eventos.push({ e: 'acao', copia: fs.existsSync(copia), salvos: eventos.filter((x) => x.e === 'salvo').length }); return original(m); };
+    await t.host.handle('panel', { requestId: 'c1', action: 'repo.connect', payload: {}, stateRevision: rev });
+    assert.deepEqual(eventos.map((x) => x.e), ['salvo', 'acao']);
+    assert.equal(eventos[0].copia, true, 'a cópia já existia quando os artefatos abriram');
+    assert.ok(eventos[0].items.length >= 1 && eventos[0].items.every((i) => i.name && i.content));
+    assert.ok(chaves.some((k) => eventos[0].items[0].name.startsWith(k)));
+    assert.equal(eventos[1].copia, true);
+    assert.equal(eventos[1].salvos, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(copia, 'utf8')).demands.map((d) => d.key), t.stateStore.read().demands.map((d) => d.key));
+  } finally { await t.limpar(); }
+});
+
+test('host: repo.connect sem demanda só local não cria cópia', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    t.host.repoService.localOnlyKeys = () => [];
+    await t.host.handle('panel', { requestId: 'c2', action: 'repo.connect', payload: {}, stateRevision: 0 });
+    assert.ok(!fs.existsSync(path.join(t.pasta, 'state.antes-da-conexao.json')));
+  } finally { await t.limpar(); }
+});
+
+test('host: whoami 401 apaga o token e avisa; erro de rede mantém', async () => {
+  const s401 = fakeSecrets('gho_falso123');
+  const a = montar({ secrets: s401, github: gh(respostaApi(401)) });
+  try {
+    await a.host.init({ gitOk: false });
+    await a.host.refreshAccount();
+    assert.equal(s401.token, null);
+    assert.ok(s401.cleared >= 1);
+    assert.ok(a.ui.calls.some((c) => c[0] === 'notify' && /expirou|revogada/.test(c[2])));
+    assert.equal(a.host.account().login, null);
+  } finally { await a.limpar(); }
+  const sNet = fakeSecrets('gho_falso123');
+  const b = montar({ secrets: sNet, github: gh(async () => { throw new Error('sem rede'); }) });
+  try {
+    await b.host.init({ gitOk: false });
+    await b.host.refreshAccount();
+    assert.equal(sNet.token, 'gho_falso123');
+    assert.equal(sNet.cleared, 0);
+  } finally { await b.limpar(); }
+});
+
+test('host: account() com token válido traz o login e avisa a interface', async () => {
+  const s = fakeSecrets('gho_falso123');
+  const t = montar({ secrets: s, github: gh(respostaApi(200, { login: 'pessoa-teste' })) });
+  try {
+    await t.host.init({ gitOk: false });
+    await t.host.refreshAccount();
+    assert.deepEqual(t.host.account(), { configured: true, persistent: true, login: 'pessoa-teste' });
+    assert.ok(t.ui.calls.some((c) => c[0] === 'accountChanged'));
+  } finally { await t.limpar(); }
+  const sem = montar();
+  try { assert.deepEqual(sem.host.account(), { configured: false, persistent: false, login: null }); } finally { await sem.limpar(); }
+});
+
+test('host: cofre ilegível de verdade avisa uma vez na inicialização e apaga o arquivo', async () => {
+  const { createSecretStore } = require('../src/secrets');
+  const dirCofre = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-cofre-'));
+  const file = path.join(dirCofre, 'github.bin');
+  fs.writeFileSync(file, 'lixo');
+  const secrets = createSecretStore({ safeStorage: { isEncryptionAvailable: () => true, decryptString: () => { throw new Error('negado'); }, encryptString: (x) => Buffer.from(x) }, file });
+  const t = montar({ secrets, github: gh(respostaApi(200, { login: 'x' })) });
+  try {
+    await t.host.init({ gitOk: false });
+    const avisos = t.ui.calls.filter((c) => c[0] === 'notify' && c[2] === 'Sessão do GitHub perdida neste computador. Entre de novo.');
+    assert.equal(avisos.length, 1);
+    assert.ok(!fs.existsSync(file));
+  } finally { await t.limpar(); }
+});
+
+test('host: promptConnect fica quieto sem repositório cadastrado e usa "clone do repositório"', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    t.ui.calls.length = 0;
+    const gravar = async (repo) => { const st = t.stateStore.read(); st.workspace.repo = repo; await t.stateStore.write(st); };
+    await gravar('');
+    await t.host.init({ gitOk: true });
+    await t.host.settled();
+    assert.ok(!t.ui.calls.some((c) => c[0] === 'notify' && /AI-DLC: o app ainda não tem/.test(c[2])));
+    await gravar('org/squad');
+    t.ui.calls.length = 0;
+    await t.host.init({ gitOk: true });
+    await t.host.settled();
+    assert.ok(t.ui.calls.some((c) => c[0] === 'notify' && /clone do repositório org\/squad\./.test(c[2])), JSON.stringify(t.ui.calls));
+  } finally { await t.limpar(); }
+});
+
+test('host: init({ gitOk:false }) não conecta; com gitOk conecta em segundo plano', async () => {
+  const t = montar();
+  try {
+    let n = 0;
+    t.host.repoService.autoConnect = async () => { n += 1; };
+    await t.host.init({ gitOk: false, gitMessage: 'Instale o Git e abra o app de novo.' });
+    await t.host.settled();
+    assert.equal(n, 0);
+    assert.ok(t.ui.calls.some((c) => c[0] === 'notify' && c[2] === 'Instale o Git e abra o app de novo.'));
+  } finally { await t.limpar(); }
+});
+
+test('host: onRemote vira aviso "AI-DLC · equipe"', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    t.host.engine.o.onRemote(['Diego aprovou X']);
+    t.host.engine.o.onRemote(['a', 'b', 'c', 'd']);
+    const msgs = t.ui.calls.filter((c) => c[0] === 'notify').map((c) => c[2]);
+    assert.ok(msgs.includes('AI-DLC · equipe: Diego aprovou X'));
+    assert.ok(msgs.includes('AI-DLC · equipe: 4 atualizações: a · b · c…'));
+  } finally { await t.limpar(); }
+});
+
+test('sem Git: comandos do repositório e o rebind pós-salvar só avisam e nunca tocam o repo-service (Q9)', async () => {
+  const t = montar();
+  try {
+    await configurar(t, { gitOk: false, gitMessage: 'Instale o Git e abra o app de novo.' });
+    const chamadas = [];
+    for (const n of ['clone', 'reclone', 'syncNow', 'rebind', 'autoConnect']) t.host.repoService[n] = async () => { chamadas.push(n); return { ok: true }; };
+    t.host.delivery.showChanges = async () => { chamadas.push('showChanges'); };
+    t.host.delivery.onEffect = () => { chamadas.push('onEffect'); };
+    for (const command of ['cloneRepo', 'recloneRepo', 'syncNow', 'addToWorkspace', 'openConfigFolder', 'codeDiff']) {
+      t.ui.calls.length = 0;
+      await t.host.handle('panel', { type: 'ui', command, demandId: 'd', phaseId: 'p' });
+      assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'notify'), [['notify', 'warn', 'Instale o Git e abra o app de novo.']], command);
+    }
+    t.host.engine.o.onEffect({ type: 'pr.open', demandId: 'd', phaseId: 'p' });
+    assert.deepEqual(chamadas, []);
+  } finally { await t.limpar(); }
+});
+
+test('sem Git e com clone antigo no disco: nada é ligado, a ação local funciona e repo.* só avisa (Q9)', async () => {
+  const t = montar();
+  try {
+    await configurar(t, { gitOk: true });
+    const repo = t.stateStore.read().workspace.repo || 'org/squad';
+    const st = t.stateStore.read(); st.workspace.repo = repo; await t.stateStore.write(st);
+    const { managedParents } = require('@aidlc/engine/src/git/repo');
+    const [pai] = managedParents(repo, { storageDir: path.join(path.dirname(t.pasta), 'dados'), platform: process.platform });
+    fs.mkdirSync(path.join(pai, 'squad', '.git'), { recursive: true }); // clone gerenciado antigo
+    const { Repo } = require('@aidlc/engine/src/git/repo');
+    const abertos = [];
+    const orig = Repo.prototype.check;
+    Repo.prototype.check = async function () { abertos.push('check'); return orig.apply(this, arguments); };
+    try {
+      await t.host.init({ gitOk: false, gitMessage: 'Instale o Git e abra o app de novo.' });
+      await t.host.settled();
+      assert.equal(t.host.engine.repo, null);
+      assert.equal(t.host.engine.o.requireRepo, false);
+      t.ui.calls.length = 0;
+      const rev = t.host.engine.revision;
+      await t.host.handle('panel', { requestId: 'c1', action: 'demand.create', payload: { title: 'Pix por biometria', workflowId: 'wf-padrao' }, stateRevision: rev });
+      assert.ok(!t.enviadas.some((e) => e.msg.type === 'error'), JSON.stringify(t.enviadas.filter((e) => e.msg.type === 'error')));
+      for (const action of ['repo.check', 'repo.connect', 'repo.init', 'repo.sync']) {
+        t.ui.calls.length = 0;
+        await t.host.handle('panel', { requestId: action, action, payload: {}, stateRevision: t.host.engine.revision });
+        assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'notify'), [['notify', 'warn', 'Instale o Git e abra o app de novo.']], action);
+      }
+      assert.deepEqual(abertos, []);
+    } finally { Repo.prototype.check = orig; }
+  } finally { await t.limpar(); }
+});
+
+// ---------- Execução real com o provedor do registry (Task 7a) ----------
+const { dispatch } = require('@aidlc/engine/src/core/actions');
+const { buildFixture, MARKETPLACE } = require('@aidlc/engine/src/core/fixture');
+const { makeCtx } = require('@aidlc/engine/src/core/util');
+
+async function prontoParaExecutar(t) {
+  let s = buildFixture();
+  for (const a of ['setup.fillExample', 'setup.complete']) s = dispatch(s, a, {}, makeCtx({ listings: MARKETPLACE })).state;
+  s.workspace.currentMemberId = 'mb-bruno';
+  await t.stateStore.write(s);
+  await t.host.init({ gitOk: false });
+  await ready(t.host);
+}
+async function esperaFase(t, status, demandId = 'dm-pix-123', phaseId = 'ph-solution') {
+  for (let i = 0; i < 300; i++) {
+    const d = t.host.engine.state.demands.find((x) => x.id === demandId);
+    const inst = d.phases.find((p) => p.phaseId === phaseId);
+    if (inst.status === status) return inst;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`a fase não chegou a "${status}": ${JSON.stringify(t.host.engine.state.demands[0].phases.map((p) => p.status))}`);
+}
+const rodar = (t, id = 'ph-solution') => t.host.handle('panel', { requestId: 'run', action: 'phase.run', payload: { demandId: 'dm-pix-123', phaseId: id }, stateRevision: t.host.engine.revision });
+
+test('host: o pipeline usa o provedor do registry (falso) e a fase ganha o artefato', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    await rodar(t);
+    assert.ok(!t.enviadas.some((e) => e.msg.type === 'error'), JSON.stringify(t.enviadas.filter((e) => e.msg.type === 'error')));
+    const inst = await esperaFase(t, 'review');
+    const art = inst.artifacts[inst.artifacts.length - 1];
+    assert.ok(art.content.startsWith('# '));
+    assert.equal(art.provenance.simulated, false);
+    assert.ok(t.ui.calls.some((c) => c[0] === 'runEvent' && c[1].type === 'plan'), 'o plano da execução vai para a porta runEvent');
+    assert.ok(t.logs.some((l) => /pipeline com \d+ passo/.test(l)));
+  } finally { await t.limpar(); }
+});
+
+test('host: provedor que falha (getProvider lança, indisponível ou rejeita) deixa a fase "Falhou" com o motivo, sem rejeição não tratada', async () => {
+  const soltas = [];
+  const onRej = (e) => soltas.push(e);
+  process.on('unhandledRejection', onRej);
+  try {
+    const casos = [
+      ['getProvider lança', () => { throw new Error('SDK ausente'); }, /SDK ausente/],
+      ['indisponível', () => ({ available: async () => ({ ok: false, motivo: 'Claude: entre com "ant auth login"' }) }), /ant auth login/],
+      ['available rejeita', () => ({ available: async () => { throw new Error('queda de rede'); } }), /queda de rede/],
+    ];
+    for (const [nome, getProvider, motivo] of casos) {
+      const t = montar({ getProvider });
+      try {
+        await prontoParaExecutar(t);
+        await rodar(t);
+        const inst = await esperaFase(t, 'failed');
+        assert.match(inst.failure.reason, motivo, nome);
+        assert.ok(t.host.engine.state.events.some((ev) => ev.type === 'phase.failed' && motivo.test(ev.text)), nome);
+        assert.ok(t.ui.calls.some((c) => c[0] === 'notify' && c[1] === 'warn' && /a execução de PIX-123 · .* falhou/.test(c[2])), nome);
+        assert.ok(t.ui.calls.some((c) => c[0] === 'runEvent' && c[1].type === 'error'), nome);
+      } finally { await t.limpar(); }
+    }
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(soltas, []);
+  } finally { process.off('unhandledRejection', onRej); }
+});
+
+test('host: "Geração com IA" desligada não chama o provedor', async () => {
+  let chamado = 0;
+  const t = montar({ getProvider: () => { chamado += 1; return createFakeProvider(); } });
+  try {
+    t.config.setSetting('copilotGeneration', false);
+    await prontoParaExecutar(t);
+    await rodar(t);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(chamado, 0);
+  } finally { await t.limpar(); }
+});
+
+test('host: as portas novas da execução são conferidas na montagem', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-host-portas-'));
+  try {
+    const mk = (ui, getProvider) => () => createHost({
+      stateStore: createJsonStore(path.join(dir, 's.json')), prefsStore: createJsonStore(path.join(dir, 'p.json')), send() {}, confirm: async () => true, log() {},
+      ui, config: createConfig(createJsonStore(path.join(dir, 'c.json'))), storageDir: dir, platform: process.platform, getProvider,
+    });
+    assert.throws(mk({ notify() {} }, () => null), /Portas faltando: ui\.runEvent, ui\.confirmCommand, ui\.askPause, ui\.closePause/);
+    assert.throws(mk({ notify() {}, runEvent() {}, confirmCommand() {}, askPause() {}, closePause() {} }, undefined), /Portas faltando: getProvider/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

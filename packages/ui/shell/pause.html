@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src app:; style-src app:; img-src app: data:; font-src app:">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="../media/styles.css">
+<link rel="stylesheet" href="shell.css">
+<title>Pausa para aprovação</title>
+</head>
+<body class="pause">
+<main class="pause-corpo">
+  <h1 id="titulo">Pausa para aprovação</h1>
+  <p id="rotulo" class="muted"></p>
+  <section id="aplicados-secao" hidden>
+    <h2>Arquivos aplicados</h2>
+    <ul id="aplicados" class="mono"></ul>
+  </section>
+  <label for="nota">Nota (obrigatória para refazer)</label>
+  <textarea id="nota" rows="5" maxlength="2000"></textarea>
+  <p id="erro" class="erro" role="alert"></p>
+  <div class="pause-botoes">
+    <button type="button" id="btn-continuar" class="btn">Continuar</button>
+    <button type="button" id="btn-refazer" class="btn">Refazer com nota</button>
+    <button type="button" id="btn-parar" class="btn">Parar</button>
+  </div>
+</main>
+<script src="pause.js"></script>
+</body>
+</html>

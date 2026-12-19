@@ -57,7 +57,7 @@ test('duas janelas no mesmo clone: a de estado velho recarrega em vez de sobresc
   assert.ok(!titles(A).includes('Criada na janela B'));
   const r = await A.call('demand.create', { title: 'Criada na janela A', workflowId: 'wf-padrao' });
   assert.equal(r.error.code, 'STALE_STATE');
-  assert.match(r.error.message, /Outra janela do VS Code/);
+  assert.match(r.error.message, /Outra cópia do app/);
   assert.equal(g(dir, 'rev-parse', 'HEAD'), headB, 'nada foi gravado por cima');
   assert.ok(titles(A).includes('Criada na janela B'), 'A recarregou do repositório');
   // Tentando de novo, grava normalmente e preserva a demanda de B
@@ -68,7 +68,7 @@ test('duas janelas no mesmo clone: a de estado velho recarrega em vez de sobresc
   // Agora é B que está velha
   const r2 = await B.call('phase.skip', { demandId: B.state.demands[0].id, phaseId: 'ph-discovery', reason: 'teste' });
   assert.equal(r2.error.code, 'STALE_STATE');
-  assert.match(r2.error.message, /Outra janela do VS Code/);
+  assert.match(r2.error.message, /Outra cópia do app/);
   assert.ok(titles(B).includes('Criada na janela A'));
 });
 
