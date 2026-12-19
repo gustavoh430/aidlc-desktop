@@ -104,7 +104,7 @@ test.afterAll(async () => {
 test('o rótulo da barra lateral é "Conversar com o agente"', () => {
   const fonte = fs.readFileSync(path.join(RAIZ, 'packages/ui/media/sidebar.js'), 'utf8');
   expect(fonte).not.toContain('Conversar no chat @aidlc');
-  expect(fonte.match(/Conversar com o agente/g)).toHaveLength(2);
+  expect(fonte.match(/icon\('chat', 12\), 'Conversar com o agente'/g)).toHaveLength(2); // os dois botões; os textos de ajuda só citam o nome
 });
 
 test('Conversar com o agente abre a janela; responder grava no estado; Gerar dispara a execução', async () => {

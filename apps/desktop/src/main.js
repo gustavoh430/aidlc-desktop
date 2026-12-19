@@ -28,6 +28,7 @@ const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
 const { createConfig } = require('./config');
 const { createLogHub } = require('./log-hub');
+const { createRunEventSink } = require('./run-events');
 const { SETTINGS, createGithubAuth, safeGithubUrl, messageOf } = require('@aidlc/engine/src/host');
 const { createSecretStore } = require('./secrets');
 const { loginShellPath, mergePath } = require('./shell-env');
@@ -1075,10 +1076,7 @@ app.whenReady().then(() => {
     showChanges: abrirMudancas,
     accountChanged: () => enviarConta(),
     confirmCommand: confirmarComando,
-    runEvent: (ev) => {
-      // Com "Abrir o log da execução", o início de cada execução abre a janela de log no canal `execucao`.
-      if (ev && ev.type === 'plan' && config.settings().runInChat) abrirLog('execucao');
-    },
+    runEvent: createRunEventSink({ log, openLog: abrirLog, runInChat: () => config.settings().runInChat }),
     openChat: abrirChat,
     askPause: abrirPausa,
     closePause: fecharPausa,

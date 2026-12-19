@@ -336,7 +336,7 @@
       inst.pr ? prLine(d, p, inst, pa) : null,
       isConv && inst.status === 'ready' ? h('div', { class: 'muted small phase-actions' }, conv.status === 'complete'
         ? `Conversa com o PO concluída (${conv.messages.filter((m) => m.role === 'po').length} respostas).`
-        : `Conversa com o PO: ${conv.messages.filter((m) => m.role === 'po').length} resposta(s). Responda pelo chat @aidlc ou pelo questionário.`) : null,
+        : `Conversa com o PO: ${conv.messages.filter((m) => m.role === 'po').length} resposta(s). Responda por "Conversar com o agente" ou pelo questionário.`) : null,
       lock ? h('div', { class: `note small${mine ? '' : ' warn'} lockline`, 'data-tour': `lock-${p.key}` },
         h('span', { class: 'grow' }, icon('edit', 12), mine ? ` Você está editando ${last ? last.fileName : ''} até ${U.hhmm(lock.expiresAt)}.` : ` ${lock.memberName} está editando até ${U.hhmm(lock.expiresAt)}. Aprovar e rejeitar ficam bloqueados.`),
         mine ? h('span', { class: 'row gap4' },
@@ -459,7 +459,7 @@
     return [
       back,
       h('h1', {}, `Conversa com o PO · ${p.def.name}`),
-      h('p', { class: 'muted small' }, 'O agente usa estas respostas para escrever a história. Prefere conversar? O chat @aidlc faz as perguntas uma a uma e aprofunda as respostas vagas.'),
+      h('p', { class: 'muted small' }, 'O agente usa estas respostas para escrever a história. Prefere conversar? "Conversar com o agente" faz as perguntas uma a uma e aprofunda as respostas vagas.'),
       pe.ok ? null : h('div', { class: 'note neutral small' }, `${pe.reason} Você pode acompanhar a conversa, mas não responder.`),
       U.gate(h('button', { class: 'btn secondary', onclick: () => U.ui('openChat', { query: `@aidlc /discovery ${d.key} ` }) }, icon('chat', 12), 'Conversar com o agente'), pe),
       conv.messages.length ? h('div', { class: 'col gap4' }, h('h3', {}, `Conversa até agora · ${nPo} resposta(s)`),

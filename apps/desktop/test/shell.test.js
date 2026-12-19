@@ -415,3 +415,11 @@ test('página chat: só comandos chat*, sem action, sem innerHTML; mostra a conv
   assert.equal(d.ids.erro.textContent, 'Fase do PO.');
   for (const p of d.posts) assert.ok(p.type === 'host' && !('action' in p) && ['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate'].includes(p.command));
 });
+
+test('os textos da interface não mandam o usuário a um chat @aidlc nem a configurações do VS Code', () => {
+  for (const f of ['sidebar.js', 'panel.js']) {
+    const fonte = fs.readFileSync(path.join(UI, 'media', f), 'utf8');
+    assert.ok(!/chat @aidlc/.test(fonte), `${f}: "chat @aidlc"`);
+    assert.ok(!/aidlcFig\.model|modelo do Copilot/.test(fonte), `${f}: configuração do VS Code`);
+  }
+});

@@ -210,3 +210,22 @@ test('claude: complete envia uma só fala do usuário, sem system nem tools, e c
   e.beta.messages.stream = () => { throw new Anthropic.APIConnectionError({ message: 'x' }); };
   await assert.rejects(prov(e).complete({ name: 'm' }, 'oi'), { message: 'Claude: sem conexão com a API.' });
 });
+
+test('claude: erros da API desconhecidos viram pt-BR com a primeira linha mascarada', async () => {
+  const chave = 'sk-ant-api03-SEGREDO';
+  const casos = [
+    [new Anthropic.RateLimitError(429, undefined, `{"type":"error","error":{"message":"rate ${chave}"}}`, new Headers()), 'Claude: limite de requisições atingido; tente de novo em instantes.'],
+    [new Anthropic.APIError(529, undefined, '{"type":"error","error":{"type":"overloaded_error"}}', new Headers()), 'Claude: a API está sobrecarregada; tente de novo em instantes.'],
+    [new Anthropic.PermissionDeniedError(403, undefined, '{"error":"forbidden"}', new Headers()), 'Claude: a conta não tem permissão para este modelo ou recurso.'],
+  ];
+  for (const [err, esperado] of casos) {
+    assert.equal((await prov(fakeClient([], { listError: err })).available()).motivo, esperado);
+    const c = fakeClient([]);
+    c.beta.messages.stream = () => { throw err; };
+    await assert.rejects(prov(c).stream({ name: 'm' }, ['S', 'p']), { message: esperado });
+  }
+  const outro = new Anthropic.APIError(500, undefined, `linha um ${chave}\nlinha dois`, new Headers());
+  const m = (await prov(fakeClient([], { listError: outro })).available()).motivo;
+  assert.match(m, /^Claude: erro da API \(500\): /);
+  assert.ok(!m.includes(chave) && !m.includes('linha dois') && m.length < 260, m);
+});

@@ -3,6 +3,7 @@
 // A credencial é resolvida pelo próprio SDK (`ant auth login` ou ANTHROPIC_API_KEY): este arquivo nunca a lê.
 const { runToolRounds } = require('./tool-rounds');
 const { isAutoName } = require('./models');
+const { redact: redactTokens } = require('./redact');
 
 const DEFAULT_MODEL = 'claude-opus-5-5';
 const MAX_TOKENS = 64000;
@@ -13,9 +14,13 @@ const MSG_AUTH_DARWIN = 'Claude: entre com "ant auth login" (conta do Console). 
 const MSG_AUTH = 'Claude: entre com "ant auth login" (conta do Console) ou defina ANTHROPIC_API_KEY.';
 const MSG_CREDITS = 'Claude: a organização do Console está sem créditos.';
 const MSG_OFFLINE = 'Claude: sem conexão com a API.';
+const MSG_LIMITE = 'Claude: limite de requisições atingido; tente de novo em instantes.';
+const MSG_SOBRECARGA = 'Claude: a API está sobrecarregada; tente de novo em instantes.';
+const MSG_PERMISSAO = 'Claude: a conta não tem permissão para este modelo ou recurso.';
 
 /** Nunca deixa uma chave passar para log ou mensagem. */
-function redact(text) { return String(text == null ? '' : text).replace(/sk-ant[\w-]*/gi, '[chave oculta]'); }
+function redact(text) { return redactTokens(String(text == null ? '' : text).replace(/sk-ant[\w-]*/gi, '[chave oculta]')); }
+const firstLine = (text) => redact(String(text == null ? '' : text).split(/\r?\n/)[0]).slice(0, 200);
 
 function sdk() { return require('@anthropic-ai/sdk'); }
 
@@ -39,12 +44,25 @@ function createClaudeProvider({ makeClient, fetch, platform = process.platform, 
     if (e instanceof S.AuthenticationError || e instanceof S.CredentialsError) return platform === 'darwin' ? MSG_AUTH_DARWIN : MSG_AUTH;
     if (e instanceof S.BadRequestError && /credit balance/i.test(String(e.message))) return MSG_CREDITS;
     if (e instanceof S.APIConnectionError) return MSG_OFFLINE;
+    const status = e && typeof e.status === 'number' ? e.status : null;
+    if (status != null || /overloaded/i.test(String((e && e.message) || ''))) {
+      if (status === 429) return MSG_LIMITE;
+      if (status === 529 || /overloaded/i.test(String((e && e.message) || ''))) return MSG_SOBRECARGA;
+      if (status === 403) return MSG_PERMISSAO;
+      return `Claude: erro da API (${status == null ? '?' : status}): ${firstLine(e && e.message)}`;
+    }
     return null;
   }
 
   async function listModels() {
     const out = [];
-    for await (const m of getClient().models.list()) out.push({ id: m.id, name: m.display_name || m.id });
+    try {
+      for await (const m of getClient().models.list()) out.push({ id: m.id, name: m.display_name || m.id });
+    } catch (e) {
+      const motivo = explain(e) || `Claude: ${firstLine(e && e.message)}`;
+      say(`lista de modelos indisponível: ${motivo}`);
+      throw new Error(motivo);
+    }
     return out;
   }
 
@@ -53,7 +71,7 @@ function createClaudeProvider({ makeClient, fetch, platform = process.platform, 
       for await (const m of getClient().models.list()) { void m; break; } // uma página basta para provar a credencial
       return { ok: true };
     } catch (e) {
-      const motivo = explain(e) || `Claude: ${redact(e && e.message)}`;
+      const motivo = explain(e) || `Claude: ${firstLine(e && e.message)}`;
       say(`indisponível: ${motivo}`);
       return { ok: false, motivo };
     }

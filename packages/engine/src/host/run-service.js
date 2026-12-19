@@ -25,6 +25,8 @@ const DICA = ' Ou desligue "Geração com IA" em Configurações.';
 /** As mensagens da pipeline (que não muda) ainda citam o VS Code: traduz antes do aviso e do log. */
 function semVsCode(msg) {
   return String(msg)
+    .replace(/nenhum modelo do Copilot disponível nesta máquina\. Entre no GitHub Copilot no VS Code ou desligue "aidlcFig\.copilotGeneration"/g,
+      'nenhum modelo disponível no provedor escolhido. Confira o provedor e o modelo em Configurações, ou desligue "Geração com IA"')
     .replace(/nesta janela do VS Code/g, 'como pasta de trabalho')
     .replace(/Entre no GitHub Copilot no VS Code/g, 'Confira o provedor em Configurações')
     .replace(/desligue "aidlcFig\.copilotGeneration"/g, 'desligue "Geração com IA" em Configurações');
@@ -43,7 +45,7 @@ function makeSpawnCommand({ spawn = childProcess.spawn, platform = process.platf
     let child;
     try {
       child = win
-        ? spawn(command, [], { cwd, shell: true, windowsHide: true, env })
+        ? spawn(command, [], { cwd, shell: true, windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] })
         : spawn('/bin/sh', ['-c', command], { cwd, detached: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) { resolve({ code: 1, output: e.message, timedOut: false, canceled: false }); return; }
     let out = '';

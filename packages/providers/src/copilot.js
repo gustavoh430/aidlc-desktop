@@ -140,7 +140,13 @@ function createCopilotProvider({ sdk, findCli, env = process.env, platform = pro
   }
 
   async function listModels() {
-    return (await rawModels()).map((m) => {
+    let raw;
+    try { raw = await rawModels(); } catch (e) {
+      const motivo = explain(e); // o texto cru da CLI não sai daqui
+      say(`lista de modelos indisponível: ${motivo}`);
+      throw new Error(motivo);
+    }
+    return raw.map((m) => {
       const lim = (m.capabilities && m.capabilities.limits) || {};
       return { id: m.id, name: m.name || m.id, maxInputTokens: lim.max_prompt_tokens || lim.max_context_window_tokens || 0 };
     });

@@ -287,3 +287,18 @@ test('copilot: cancelar durante a partida (createSession lento) volta logo; a se
   assert.equal(f.st.sessions[0].disconnected, true);
   assert.deepEqual(f.st.sessions[0].prompts, []); // nada foi enviado
 });
+
+test('copilot: listModels e pickModel traduzem e mascaram o erro do runtime', async () => {
+  const segredo = 'ghp_' + 'a'.repeat(30);
+  const sdk = fakeSdk();
+  sdk.sdk.CopilotClient.prototype.listModels = async function () { throw new Error(`boom token=${segredo}\nstack linha dois`); };
+  const linhas = [];
+  const p = prov(sdk, { log: (l) => linhas.push(l) });
+  for (const f of [() => p.listModels(), () => p.pickModel('x')]) {
+    await assert.rejects(f(), (e) => /^GitHub Copilot: /.test(e.message) && !e.message.includes(segredo) && !e.message.includes('linha dois'));
+  }
+  const semLogin = fakeSdk();
+  semLogin.sdk.CopilotClient.prototype.listModels = async function () { throw new Error('401 unauthorized'); };
+  await assert.rejects(prov(semLogin).pickModel('auto'), /^Error: GitHub Copilot: /);
+  assert.ok(!linhas.join('\n').includes(segredo));
+});

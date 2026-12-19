@@ -14,6 +14,7 @@ const lc = require('../src/core/lifecycle');
 const wf = require('../src/core/workflow');
 const appsMod = require('../src/core/apps');
 const { createRunService, makeSpawnCommand } = require('../src/host');
+const { semVsCode } = require('../src/host/run-service');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-hostrun-'));
 const gitconfig = path.join(tmp, 'gitconfig');
@@ -318,20 +319,23 @@ test('run: comando recusado não roda; cancelar durante a confirmação não rod
     let canceled = false;
     const kills = [];
     const spawned = [];
+    let canceledAt = 0;
+    let child = null;
     const spawn = (cmd, args, opts) => {
       const ch = new EventEmitter();
+      child = ch;
       ch.pid = 4242;
       ch.stdout = new EventEmitter();
       ch.stderr = new EventEmitter();
       spawned.push({ cmd, args, opts });
-      setTimeout(() => { canceled = true; }, 30);
+      setTimeout(() => { canceled = true; canceledAt = Date.now(); }, 30);
       return ch;
     };
-    const spawnCommand = makeSpawnCommand({ spawn, platform: 'linux', killProcess: (pid, sig) => kills.push([pid, sig]) });
+    const spawnCommand = makeSpawnCommand({ spawn, platform: 'linux', killProcess: (pid, sig) => { kills.push([pid, sig]); setImmediate(() => child.emit('close', null)); } });
     const { svc, hooks } = makeService({ state: s, root, providerOpts: { respond: implementacao }, isCanceled: () => canceled, spawnCommand });
-    const t0 = Date.now();
     await assert.rejects(svc.run(s, d.id, impl.id, hooks), /^Error: cancelada$/);
-    assert.ok(Date.now() - t0 < 2000 + 500);
+    // o processo morto fecha na hora: nem a espera de 2 s do neto que segura a saída entra na conta
+    assert.ok(Date.now() - canceledAt < 1500, `levou ${Date.now() - canceledAt} ms depois do cancelamento`);
     assert.deepEqual(spawned[0].args, ['-c', 'mvn -q -B -DskipTests compile']);
     assert.equal(spawned[0].opts.detached, true);
     assert.equal(spawned[0].opts.cwd, root);
@@ -459,4 +463,22 @@ test('run: falha → aviso "warn" com a ação openFailureLog e e.log preenchido
   await assert.rejects(b.svc.run(s, d.id, impl.id, b.hooks), (err) => /está aberta como pasta de trabalho/.test(err.message) && !/VS Code/.test(err.message));
   assert.ok(!/VS Code/.test(b.seen.notify[0].text));
   assert.ok(!execucao(b.seen).some((l) => /VS Code/.test(l)));
+});
+
+test('semVsCode: a mensagem sem modelo vira uma frase só, neutra quanto ao provedor', () => {
+  const orig = 'nenhum modelo do Copilot disponível nesta máquina. Entre no GitHub Copilot no VS Code ou desligue "aidlcFig.copilotGeneration" para usar o template simulado';
+  const out = semVsCode(orig);
+  assert.equal(out, 'nenhum modelo disponível no provedor escolhido. Confira o provedor e o modelo em Configurações, ou desligue "Geração com IA" para usar o template simulado');
+  assert.equal((out.match(/Configurações/g) || []).length, 1);
+  assert.ok(!/Copilot|VS Code|aidlcFig/.test(out));
+});
+
+test('spawnCommand: o stdin do comando é ignorado em todas as plataformas (comando que pergunta não trava)', async () => {
+  for (const platform of ['win32', 'linux']) {
+    const seenOpts = [];
+    const spawn = (cmd, args, opts) => { seenOpts.push(opts); const ch = new EventEmitter(); ch.pid = 1; ch.stdout = new EventEmitter(); ch.stderr = new EventEmitter(); setImmediate(() => ch.emit('close', 0)); return ch; };
+    const sc = makeSpawnCommand({ spawn, platform, killProcess: () => {} });
+    await sc('echo oi', { cwd: '.' });
+    assert.deepEqual(seenOpts[0].stdio, ['ignore', 'pipe', 'pipe'], platform);
+  }
 });
