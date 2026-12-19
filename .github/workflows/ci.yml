@@ -37,6 +37,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm run tokens:check -w @aidlc/ui
       - name: npm test
         run: npm test 2>&1 | tee test-output.txt
       - name: Lançador aidlc.cmd (só Windows)
@@ -79,14 +80,14 @@ jobs:
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
-          # Lê todos os resumos (engine, mcp, providers, cli e desktop, no mínimo 5); soma mínima = 208 (engine) + 10 (mcp) + 66 (providers) + 10 (cli) + 227 (desktop) = 521.
-          min=521
+          # Lê todos os resumos (engine, mcp, providers, cli, desktop e ui, no mínimo 6); soma mínima = 208 (engine) + 10 (mcp) + 66 (providers) + 10 (cli) + 227 (desktop) + 6 (ui) = 527.
+          min=527
           limpo=$(tr -d '\r' < test-output.txt)
           get() { printf '%s\n' "$limpo" | grep -E "^(ℹ|#) $1 [0-9]+" | grep -Eo '[0-9]+$' || true; }
           totais=$(get tests); falhas=$(get fail)
           n=$(printf '%s\n' "$totais" | grep -c . || true)
-          if [ "$n" -lt 5 ]; then
-            echo "::error::Esperados >= 5 resumos de testes (engine, mcp, providers, cli e desktop); encontrados: $n."; exit 1
+          if [ "$n" -lt 6 ]; then
+            echo "::error::Esperados >= 6 resumos de testes (engine, mcp, providers, cli, desktop e ui); encontrados: $n."; exit 1
           fi
           soma=0
           for t in $totais; do
@@ -120,6 +121,10 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - name: Playwright (temas)
+        env:
+          AIDLC_TEST_THEMES: '1'
+        run: node --test --test-name-pattern=Playwright packages/ui/test/tokens.test.js
       - name: Playwright (Electron)
         run: npm run e2e -w @aidlc/desktop
       - name: Relatório do Playwright
