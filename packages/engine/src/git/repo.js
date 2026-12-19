@@ -60,7 +60,7 @@ function git(cwd, args, opts) {
   const o = opts || {};
   return new Promise((resolve) => {
     execFile('git', args, {
-      cwd, timeout: o.timeout || 20000, maxBuffer: 16 * 1024 * 1024,
+      cwd, signal: o.signal, timeout: o.timeout || 20000, maxBuffer: 16 * 1024 * 1024,
       env: Object.assign(gitEnv(), o.env || {}),
     }, (err, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout || ''), stderr: String(stderr || ''), timedOut: !!(err && err.killed) });

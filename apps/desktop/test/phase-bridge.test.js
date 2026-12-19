@@ -1,0 +1,129 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { createPhaseBridge } = require('../src/phase-bridge');
+
+function fixture() {
+  const children = [];
+  const bridge = createPhaseBridge({ fork(file, args, options) {
+    const child = new EventEmitter();
+    child.postMessage = (msg) => { child.sent = structuredClone(msg); };
+    child.kill = () => { child.killed = true; };
+    child.options = options;
+    children.push(child);
+    return child;
+  } });
+  const start = (ports = {}) => bridge.runPhaseJob({ apps: [], root: null }, {
+    controller: new AbortController(), isCanceled: () => false, ...ports,
+  });
+  return { bridge, children, start };
+}
+
+test('falha isolada durante pausa', async () => {
+  const { bridge, children, start } = fixture();
+  const controller = new AbortController();
+  let paused = false;
+  const first = start({ controller, hooksFor: () => ({ pause() {
+    paused = true;
+    return new Promise((resolve, reject) => controller.signal.addEventListener('abort', () => reject(new Error('cancelada'))));
+  } }) });
+  const second = start();
+  const [a, b] = children;
+  a.emit('message', { job: a.sent.job, type: 'pause', id: 1, repo: null, args: [{ name: 'A', applied: [] }] });
+  assert.ok(paused);
+  a.emit('exit', 1);
+  await assert.rejects(first, /processo da fase/);
+  assert.ok(controller.signal.aborted);
+  assert.deepEqual(a.eventNames(), []);
+  assert.equal(bridge.activeCount(), 1);
+  const expected = { content: 'ok', model: 'fake', steps: [] };
+  b.emit('message', { job: b.sent.job, type: 'result', value: expected });
+  assert.deepEqual(await second, expected);
+  assert.equal(bridge.activeCount(), 0);
+});
+
+test('ignora outro job e bloqueia comando para repo não resolvido', async () => {
+  const { children, start } = fixture();
+  let called = false;
+  const run = start({ hooksFor: () => ({ runCommand() { called = true; } }) });
+  const [child] = children;
+  const msg = { type: 'runCommand', id: 1, repo: 'outra', args: ['npm test'] };
+  child.emit('message', { ...msg, job: 'outro' });
+  assert.equal(child.killed, undefined);
+  child.emit('message', { ...msg, job: child.sent.job });
+  await assert.rejects(run, /inválid/);
+  assert.equal(called, false);
+  assert.ok(child.killed);
+});
+
+test('dispose aborta e não repassa ambiente do principal', async () => {
+  const { children, start, bridge } = fixture();
+  const run = start();
+  assert.deepEqual(Object.keys(children[0].options.env).filter(k => !['SYSTEMROOT', 'SystemRoot'].includes(k)), []);
+  bridge.dispose();
+  await assert.rejects(run, /cancelada/);
+  assert.ok(children[0].killed);
+});
+
+test('queda aborta stream antes de liberar a execução e preserva o modelo no principal', async () => {
+  const { asLlm } = require('@aidlc/providers');
+  const { children, start } = fixture();
+  let signal;
+  const model = { name: 'falso', local() {} };
+  const llm = asLlm({
+    pickModel: async () => model,
+    stream(current, messages, delta, options) {
+      assert.equal(current, model);
+      signal = options.signal;
+      return new Promise(() => {});
+    },
+  });
+  const run = start({ llm });
+  const [child] = children;
+  const { job } = child.sent;
+  child.emit('message', { job, id: 1, type: 'pickModel', args: [null] });
+  await new Promise(resolve => setImmediate(resolve));
+  child.emit('message', { job, id: 2, type: 'stream', args: [child.sent.value.handle, ['teste'], 1000] });
+  child.emit('exit', 1);
+  await assert.rejects(run, /processo da fase/);
+  assert.equal(signal.aborted, true);
+});
+
+test('cancelar a resolução interrompe o clone e evita fetch posterior', async t => {
+  const { createDeliveryService, createRepoService } = require('@aidlc/engine/src/host');
+  const fs = require('node:fs');
+  const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'fase ação '));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  const controller = new AbortController();
+  const calls = [];
+  const deps = {
+    engine: { internal() {}, setRepo() {}, autoConnect() {}, exclusive() {} },
+    ui: { notify() {}, status() {}, openExternal() {}, showChanges() {}, confirm() {}, openSalvaged() {}, showRepoFlow() {} },
+    act() {}, log() {}, storageDir: dir, platform: 'darwin',
+    async git(root, args, opts) {
+      calls.push(args[0]);
+      controller.abort();
+      assert.equal(opts.signal, controller.signal);
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  };
+  const delivery = createDeliveryService({ ...deps, cloneWithFallback: createRepoService(deps).cloneWithFallback });
+  await assert.rejects(delivery.resolveApp('org/api', {}, controller.signal), /cancelada/);
+  assert.deepEqual(calls, ['clone']);
+});
+
+test('bloqueia arquivo fora da raiz mesmo em aplicação resolvida', async t => {
+  const { children, start, bridge } = fixture();
+  t.after(() => bridge.dispose());
+  let applied = false;
+  const run = start({ applies: true, hooksFor: () => ({
+    runCommand() {}, async applyLocal() { applied = true; },
+  }) });
+  const [child] = children;
+  child.emit('message', { job: child.sent.job, type: 'applyLocal', id: 1, repo: null,
+    args: [{ files: [{ path: '../fora', action: 'remover', content: '' }] }] });
+  if (applied) bridge.dispose();
+  await assert.rejects(run, /inválid/);
+  assert.equal(applied, false);
+});

@@ -26,7 +26,7 @@ const ACOES = new Set([...ACTIONS.filter((a) => a !== 'phase.deliver'), 'repo.ch
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 const strOuNull = (v) => (typeof v === 'string' ? v : null);
 
-function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, acquireProvider, spawnCommand }) {
+function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, acquireProvider, spawnCommand, runPhaseJob }) {
   // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
   checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery', 'ui.turnsChanged', 'ui.openTeams']);
   let focusedDemand = null;
@@ -117,7 +117,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     return h.lease.provider;
   };
   const runService = createRunService({
-    engine, asLlm, getProvider: providerForRun, ui, log, git, delivery, platform, spawnCommand,
+    engine, asLlm, getProvider: providerForRun, ui, log, git, delivery, platform, spawnCommand, runPhaseJob,
     settings: { get: (k) => config.settings()[k] },
   });
   // A conversa de discovery pega o provedor emprestado a cada pergunta (e o solta): trocar o provedor não a derruba.

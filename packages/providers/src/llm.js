@@ -19,9 +19,12 @@ function asLlm(provider, { onFallback } = {}) {
       return provider.pickModel(isAutoName(family) ? null : family);
     },
 
-    async stream(model, messages, onChars, isCanceled, timeoutMs, tools) {
+    async stream(model, messages, onChars, isCanceled, timeoutMs, tools, signal) {
+      if (signal?.aborted) throw new Error('cancelada');
       const ms = timeoutMs || 180000;
       const ac = new AbortController();
+      const cancel = () => ac.abort();
+      signal?.addEventListener('abort', cancel, { once: true });
       let timedOut = false;
       const timer = setTimeout(() => { timedOut = true; ac.abort(); }, ms);
       const poll = setInterval(() => { if (isCanceled && isCanceled()) ac.abort(); }, POLL_MS);
@@ -33,7 +36,11 @@ function asLlm(provider, { onFallback } = {}) {
         if (timedOut) throw new Error(`tempo esgotado esperando o modelo (${Math.round(ms / 1000)} s)`);
         if (ac.signal.aborted || (isCanceled && isCanceled())) throw new Error('cancelada');
         throw e;
-      } finally { clearTimeout(timer); clearInterval(poll); }
+      } finally {
+        signal?.removeEventListener('abort', cancel);
+        clearTimeout(timer);
+        clearInterval(poll);
+      }
     },
 
     label(model) { return (model && model.name) || provider.label; },

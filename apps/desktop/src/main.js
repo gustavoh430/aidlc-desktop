@@ -4,7 +4,7 @@
 // A lógica (motor, tours, roteamento) fica em host.js, que não conhece o Electron.
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents, safeStorage, shell, clipboard, net, Tray, nativeImage, Notification } = require('electron');
+const { utilityProcess, app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents, safeStorage, shell, clipboard, net, Tray, nativeImage, Notification } = require('electron');
 
 // 1º: pasta de dados (testes). Vem antes do lock, que vale por pasta de dados.
 // Em desenvolvimento (não empacotado) sem AIDLC_USER_DATA, usa outra pasta: não divide estado nem trava com o app instalado.
@@ -25,6 +25,8 @@ protocol.registerSchemesAsPrivileged([
 const { createJsonStore } = require('./store');
 const { resolveAppUrl, contentType } = require('./app-protocol');
 const { fitBounds } = require('./window-state');
+const { createPhaseBridge } = require('./phase-bridge');
+const phases = createPhaseBridge({ fork: (...args) => utilityProcess.fork(...args) });
 const { createHost } = require('./host');
 const { createControlServer } = require('./control-server');
 const { createTray } = require('./tray');
@@ -1124,6 +1126,7 @@ app.on('before-quit', (e) => {
       saindo = true;
       salvarJanela(); // app.exit não emite `close` na janela
       try {
+        phases.dispose();
         if (host) host.dispose();
       } catch (err) {
         log('app', `erro ao encerrar o motor: ${err.message}`);
@@ -1254,6 +1257,7 @@ app.whenReady().then(() => {
     e2e: !app.isPackaged && process.env.AIDLC_E2E_PROVIDER === 'falso' ? 'falso' : null,
   });
   host = createHost({
+    runPhaseJob: phases.runPhaseJob,
     getProvider: () => registry.current(),
     acquireProvider: () => registry.acquire(),
     stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, fetch,
