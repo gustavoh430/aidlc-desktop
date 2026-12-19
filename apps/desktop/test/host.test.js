@@ -754,3 +754,21 @@ test('host: modo demonstração (tour) não emite vezes e a leitura seguinte é 
     assert.deepEqual(vezes(t), []);
   } finally { await t.limpar(); }
 });
+
+test('host: trocar o membro atual atualiza a bandeja (mine muda) sem vezes novas para notificar', async () => {
+  const t = montar();
+  try {
+    await prontoParaExecutar(t); // mb-bruno
+    const antes = t.host.engine.state.workspace.currentMemberId;
+    t.ui.calls.length = 0;
+    const outro = t.host.engine.state.workspace.members.find((m) => m.id !== antes).id;
+    await t.host.handle('sidebar', { requestId: 'sw', action: 'settings.save', payload: { ...t.host.engine.state.workspace, currentMemberId: outro }, stateRevision: t.host.engine.revision });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.notEqual(t.host.engine.state.workspace.currentMemberId, antes, 'o membro mudou');
+    const v = vezes(t);
+    assert.equal(v.length, 1);
+    assert.deepEqual(v[0].added, []);
+    assert.deepEqual(v[0].removed, []);
+    assert.ok(v[0].turns.length > 0 && v[0].turns.some((x) => x.mine !== undefined));
+  } finally { await t.limpar(); }
+});

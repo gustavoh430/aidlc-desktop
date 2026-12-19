@@ -37,13 +37,15 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   const turnWatch = createTurnWatch();
   let turnsReady = false;
   let turnsBase = true;
+  let turnsSig = null; // assinatura da última lista enviada (inclui mine/open): a bandeja acompanha troca de membro e de papel
   const watchTurns = () => {
     const st = engine.state;
-    if (!turnsReady || !st || !st.workspace || tour.active) { turnWatch.reset(); turnsBase = true; return; }
+    if (!turnsReady || !st || !st.workspace || tour.active) { turnWatch.reset(); turnsBase = true; turnsSig = null; return; }
     try {
       const turns = turnsFor(st);
       const { added, removed } = turnWatch.update(turns);
-      if (turnsBase || added.length || removed.length) { turnsBase = false; ui.turnsChanged({ added, removed, turns }); }
+      const sig = turns.map((t) => `${t.demandId}|${t.phaseId}|${t.kind}|${t.mine ? 1 : 0}|${t.open ? 1 : 0}`).join(',');
+      if (turnsBase || added.length || removed.length || sig !== turnsSig) { turnsBase = false; turnsSig = sig; ui.turnsChanged({ added, removed, turns }); }
     } catch (e) { log('app', `erro ao ler as vezes: ${e && e.message}`); }
   };
   const aviso = (kind, message) => send(kind, { type: 'error', requestId: null, message });
