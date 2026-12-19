@@ -24,3 +24,12 @@ test('which: fora do Windows, primeiro do PATH e ext vazia', () => {
   assert.deepEqual(which('codex', { platform: 'darwin', env: { PATH: '/bin:/opt/homebrew/bin:/usr/bin' }, fs: f }), { path: '/opt/homebrew/bin/codex', ext: '' });
   assert.equal(which('codex', { platform: 'darwin', env: { PATH: '/bin' }, fs: f }), null);
 });
+
+test('which: no win32 lê PATH/Path e PATHEXT sem diferenciar maiúsculas no env injetado', () => {
+  const f = fsCom(['C:\\b\\copilot.exe', 'C:\\c\\copilot.cmd']);
+  assert.equal(which('copilot', { platform: 'win32', env: { PATH: 'C:\\b' }, fs: f }).path, 'C:\\b\\copilot.exe');
+  assert.equal(which('copilot', { platform: 'win32', env: { pAtH: 'C:\\c', pathext: '.cmd' }, fs: f }).path, 'C:\\c\\copilot.cmd');
+  assert.equal(which('copilot', { platform: 'win32', env: { Path: 'C:\\b;C:\\c', PathExt: '.CMD' }, fs: f }).path, 'C:\\c\\copilot.cmd');
+  // fora do Windows, só PATH exato
+  assert.equal(which('copilot', { platform: 'linux', env: { Path: '/x' }, fs: fsCom(['/x/copilot']) }), null);
+});

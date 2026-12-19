@@ -5,14 +5,22 @@ const path = require('node:path');
 
 const PATHEXT_PADRAO = '.EXE;.CMD;.BAT;.COM';
 
+/** Lê uma variável do env; no Windows as chaves não diferenciam maiúsculas (PATH, Path, pathext…). */
+function envGet(env, key, win) {
+  if (!win) return env[key];
+  if (env[key] != null) return env[key];
+  const k = Object.keys(env).find((x) => x.toUpperCase() === key);
+  return k ? env[k] : undefined;
+}
+
 /** which(name, { platform, env, fs }) → { path, ext } | null. `ext` é '' fora do Windows. */
 function which(name, { platform = process.platform, env = process.env, fs = nodeFs } = {}) {
   if (!name) return null;
   const win = platform === 'win32';
   const sep = win ? ';' : ':';
-  const raw = (win ? env.Path || env.PATH : env.PATH) || '';
+  const raw = envGet(env, 'PATH', win) || '';
   const p = win ? path.win32 : path.posix;
-  const exts = win ? String(env.PATHEXT || PATHEXT_PADRAO).split(';').map((e) => e.trim().toLowerCase()).filter(Boolean) : [''];
+  const exts = win ? String(envGet(env, 'PATHEXT', win) || PATHEXT_PADRAO).split(';').map((e) => e.trim().toLowerCase()).filter(Boolean) : [''];
   const base = name.toLowerCase();
   const candidatos = win
     ? [...(exts.some((e) => base.endsWith(e)) ? [{ file: name, ext: path.win32.extname(name).toLowerCase() }] : []), ...exts.map((e) => ({ file: name + e, ext: e }))]
@@ -28,4 +36,4 @@ function which(name, { platform = process.platform, env = process.env, fs = node
   return null;
 }
 
-module.exports = { which };
+module.exports = { which, envGet };
