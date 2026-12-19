@@ -947,6 +947,7 @@ function opcoesCli() {
 }
 
 async function instalarComando() {
+  await Promise.resolve(hostPronto).catch(() => {}); // o PATH do shell de login só entra depois do aplicarPath
   const pai = win && !win.isDestroyed() ? win : undefined;
   const caixa = (o) => (pai ? dialog.showMessageBox(pai, o) : dialog.showMessageBox(o));
   try {
@@ -961,6 +962,7 @@ async function instalarComando() {
 }
 
 async function copiarMcp(flavor) {
+  await Promise.resolve(hostPronto).catch(() => {});
   const pai = win && !win.isDestroyed() ? win : undefined;
   const caixa = (o) => (pai ? dialog.showMessageBox(pai, o) : dialog.showMessageBox(o));
   try {

@@ -82,27 +82,26 @@ function hintFor(shell, home) {
   return `A pasta ~/.local/bin não está no PATH do seu shell. Acrescente esta linha ao arquivo ${arquivo} e abra um novo terminal:\n${linha}`;
 }
 
-function expandWin(entrada, env) {
-  return entrada.replace(/%([^%]+)%/g, (m, n) => { const v = envGetWin(env, n.toUpperCase()); return v != null ? v : m; });
-}
-const normWin = (s) => String(s).trim().replace(/^"(.*)"$/, '$1').replace(/[\\/]+$/, '').toLowerCase();
-
-const PS_LER = "(Get-Item 'HKCU:\\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')";
-// A pasta chega por $env:AIDLC_BIN (nunca interpolada); o PATH é relido cru e grava como ExpandString, sem expandir %VAR%.
+const PS_UTF8 = '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8';
+// A conferência fica no PowerShell (o texto lido do registro chega na página de código dele, não em UTF-8, e um é/ã quebraria a comparação no Node).
+// A pasta chega por $env:AIDLC_BIN (nunca interpolada); o PATH é lido cru e regravado como ExpandString, sem expandir %VAR%.
 const PS_GRAVAR = [
+  PS_UTF8,
   "$k = Get-Item 'HKCU:\\Environment'",
   "$cur = $k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')",
+  "$alvo = $env:AIDLC_BIN.Trim().TrimEnd('\\', '/')",
+  '$achou = $false',
+  "foreach ($e in ($cur -split ';')) { $n = $e.Trim().Trim([char]34); if (($n.TrimEnd('\\', '/') -ieq $alvo) -or ([Environment]::ExpandEnvironmentVariables($n).TrimEnd('\\', '/') -ieq $alvo)) { $achou = $true } }",
+  "if (-not $achou) {",
   "$novo = if ($cur) { $cur.TrimEnd(';') + ';' + $env:AIDLC_BIN } else { $env:AIDLC_BIN }",
   "Set-ItemProperty -Path 'HKCU:\\Environment' -Name Path -Type ExpandString -Value $novo",
   "[Environment]::SetEnvironmentVariable('AIDLC_PATH_REFRESH', $null, 'User')",
-].join('; ');
+  '}',
+].join('; ').replace('{; ', '{ ').replace('; }', ' }');
 const PS_ARGS = (script) => ['-NoProfile', '-NonInteractive', '-Command', script];
 
 async function pathWindows({ env, exec, bin }) {
-  const raw = asText(await exec('powershell', PS_ARGS(PS_LER), { timeout: 15000, env })).replace(/\r?\n$/, '');
-  const alvo = normWin(bin);
-  const jaTem = raw.split(';').some((e) => e.trim() && (normWin(e) === alvo || normWin(expandWin(e, env)) === alvo));
-  if (!jaTem) await exec('powershell', PS_ARGS(PS_GRAVAR), { timeout: 15000, env: { ...env, AIDLC_BIN: bin } });
+  await exec('powershell', PS_ARGS(PS_GRAVAR), { timeout: 15000, env: { ...env, AIDLC_BIN: bin } });
 }
 
 /** Grava o lançador e, no Windows, põe a pasta no PATH do usuário. */

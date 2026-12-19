@@ -134,22 +134,24 @@ test('install: macOS em /Volumes/ ou AppTranslocation recusa com o texto exato',
   }
 });
 
-// Registro falso do Windows: emula os dois scripts PowerShell que o instalador usa.
+// Registro falso do Windows: emula o script PowerShell de gravação (confere presença e acrescenta).
 function fakeRegistry(rawInicial) {
-  const reg = { raw: rawInicial, tipo: null, chamadas: [] };
+  const reg = { raw: rawInicial, tipo: null, chamadas: [], gravacoes: 0 };
+  const norm = (x) => x.trim().replace(/^"(.*)"$/, '$1').replace(/[\\/]+$/, '').toLowerCase();
   reg.exec = async (file, args, opts = {}) => {
     if (args[0] === '--version') return { stdout: 'v22.0.0' };
     reg.chamadas.push({ file, args, env: opts.env });
     const script = args[args.length - 1];
     if (/setx/i.test(file + args.join(' '))) throw new Error('setx');
-    if (script.includes('Set-ItemProperty')) {
-      const bin = opts.env.AIDLC_BIN;
+    if (!script.includes('Set-ItemProperty') || !script.includes('$env:AIDLC_BIN')) throw new Error('script inesperado');
+    const bin = opts.env.AIDLC_BIN;
+    const achou = reg.raw.split(';').some((e) => e.trim() && norm(e) === norm(bin));
+    if (!achou) {
       reg.raw = reg.raw ? `${reg.raw.replace(/;+$/, '')};${bin}` : bin;
       reg.tipo = /-Type ExpandString/.test(script) ? 'ExpandString' : 'outro';
-      return { stdout: '' };
+      reg.gravacoes++;
     }
-    if (script.includes('GetValue')) return { stdout: `${reg.raw}\r\n` };
-    throw new Error('script inesperado');
+    return { stdout: '' };
   };
   return reg;
 }
@@ -172,7 +174,9 @@ test('install: Windows acrescenta a pasta uma vez só; PATH de 1500 caracteres v
   assert.equal(reg.raw, `${longo};${BIN}`);
   assert.ok(reg.raw.includes('%USERPROFILE%\\x'), 'entrada %VAR% sem expandir');
   assert.equal(reg.tipo, 'ExpandString');
-  const escrita = reg.chamadas.find((c) => c.args[c.args.length - 1].includes('Set-ItemProperty'));
+  const escrita = reg.chamadas[0];
+  assert.ok(escrita.args.join(' ').includes('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8'));
+  assert.ok(/-ieq/.test(escrita.args.join(' ')), 'a conferência de presença roda no PowerShell');
   assert.equal(escrita.env.AIDLC_BIN, BIN);
   assert.ok(!escrita.args.join(' ').includes('AI-DLC Workbench'), 'a pasta nunca é interpolada no comando');
   assert.ok(escrita.args.join(' ').includes('$env:AIDLC_BIN'));
@@ -183,17 +187,18 @@ test('install: Windows acrescenta a pasta uma vez só; PATH de 1500 caracteres v
   assert.equal(gravado.p, `${BIN}\\aidlc.cmd`);
 
   // segunda instalação: já está lá (sem diferenciar maiúsculas nem barra final)
-  const antes = reg.chamadas.length;
+  const grav = reg.gravacoes;
   reg.raw = `C:\\x;${BIN.toUpperCase()}\\`;
   const r2 = await installCli(winBase(reg));
-  assert.equal(reg.chamadas.length, antes + 1, 'só leu');
+  assert.equal(reg.gravacoes, grav, 'não gravou de novo');
   assert.equal(reg.raw, `C:\\x;${BIN.toUpperCase()}\\`);
   assert.equal(r2.pathOk, true);
 
-  // entrada com variável equivalente também conta
-  reg.raw = 'C:\\x;%LOCALAPPDATA%\\AI-DLC Workbench\\bin';
+  // pasta com acento (José): instalar duas vezes acrescenta uma vez só
+  reg.raw = 'C:\\x';
   await installCli(winBase(reg));
-  assert.equal(reg.raw, 'C:\\x;%LOCALAPPDATA%\\AI-DLC Workbench\\bin');
+  await installCli(winBase(reg));
+  assert.equal(reg.raw, `C:\\x;${BIN}`);
 
   // PATH vazio
   reg.raw = '';

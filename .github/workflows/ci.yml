@@ -41,25 +41,36 @@ jobs:
         run: npm test 2>&1 | tee test-output.txt
       - name: Lançador aidlc.cmd (só Windows)
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          # Gera o .cmd numa pasta com acento e espaço e roda `aidlc --version` por ele.
-          pasta="$RUNNER_TEMP/Pasta Ação"
-          mkdir -p "$pasta"
-          AIDLC_DEST="$pasta" node -e "
-            const { launcherFor } = require('./apps/desktop/src/cli-install');
-            const path = require('node:path');
-            const fs = require('node:fs');
-            const env = { ...process.env, LOCALAPPDATA: process.env.AIDLC_DEST };
-            const l = launcherFor({ platform: 'win32', env, nodePath: process.execPath, cliPath: path.resolve('apps/cli/src/cli.js'), controlFile: 'x', dev: false });
-            fs.mkdirSync(path.dirname(l.file), { recursive: true });
-            fs.writeFileSync(l.file, l.content);
-            fs.writeFileSync(process.env.AIDLC_DEST + '/arquivo.txt', l.file);
-          "
-          cmd=$(cat "$pasta/arquivo.txt")
-          versao=$(MSYS_NO_PATHCONV=1 cmd.exe /c "\"$(cygpath -w "$cmd")\" --version" | tr -d '\r')
-          esperado=$(node -p "require('./apps/cli/package.json').version")
-          echo "aidlc --version -> $versao (esperado $esperado)"
-          [ "$versao" = "$esperado" ]
+          # Pasta com acento, espaço e % (o corpo do .cmd leva o acento e o escape %%): node e cli ficam lá dentro.
+          $pasta = Join-Path $env:RUNNER_TEMP 'Pásta 50% Ação'
+          New-Item -ItemType Directory -Force -Path $pasta | Out-Null
+          $node = (Get-Command node).Source
+          Copy-Item $node (Join-Path $pasta 'node.exe')
+          $repoCli = (Resolve-Path 'apps/cli/src/cli.js').Path
+          # cli.js só roda como programa principal: o envoltório chama `main` do cli do repositório.
+          $env:AIDLC_REPO_CLI = $repoCli
+          Set-Content -Path (Join-Path $pasta 'cli.js') -Encoding utf8 -Value "require(process.env.AIDLC_REPO_CLI).main(process.argv.slice(2)).then((c) => process.exit(c));"
+          $gerar = @'
+          const { launcherFor } = require('./apps/desktop/src/cli-install');
+          const path = require('node:path');
+          const fs = require('node:fs');
+          const d = process.env.AIDLC_DEST;
+          const env = { ...process.env, LOCALAPPDATA: path.join(d, 'local') }; // node e cli ficam fora de %LOCALAPPDATA%: o corpo leva o acento e o %%
+          const l = launcherFor({ platform: 'win32', env, homedir: d, nodePath: path.join(d, 'node.exe'), cliPath: path.join(d, 'cli.js'), controlFile: 'x', dev: false });
+          fs.mkdirSync(path.dirname(l.file), { recursive: true });
+          fs.writeFileSync(l.file, l.content);
+          process.stdout.write(l.file);
+          '@
+          $env:AIDLC_DEST = $pasta
+          $arquivo = $gerar | node -
+          Write-Host "lançador: $arquivo"
+          Get-Content $arquivo | Write-Host
+          $esperado = node -p "require('./apps/cli/package.json').version"
+          $versao = (& $arquivo --version | Out-String).Trim()
+          Write-Host "aidlc --version -> $versao (esperado $esperado)"
+          if ($versao -ne $esperado) { throw "versão inesperada" }
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
