@@ -50,3 +50,8 @@ body.changes { background: var(--bg); color: var(--fg); display: flex; height: 1
 .changes-lista .nome { word-break: break-all; }
 .changes-lista .acao { font-size: 12px; opacity: .7; }
 .changes-diff { flex: 1; min-width: 0; }
+body.pause { overflow: auto; }
+.pause-corpo { padding: var(--s24); max-width: 640px; }
+.pause-corpo textarea { width: 100%; margin-top: var(--s4); }
+.pause-corpo .erro { color: var(--danger, var(--fg)); min-height: 1.4em; }
+.pause-botoes { display: flex; gap: var(--s8); margin-top: var(--s12); }

@@ -64,7 +64,10 @@ const COMANDOS = {
   prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout', 'listModels']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
   editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
   changes: new Set(['changesReady']), // a chave da janela vem do registro
+  pause: new Set(['pauseReady', 'pauseDecide']), // o id da pausa vem do registro
 };
+const PAUSE_ACOES = new Set(['continue', 'redo', 'stop']);
+const NOTA_PAUSA_MAX = 2000;
 
 const dados = app.getPath('userData');
 const stateStore = createJsonStore(path.join(dados, 'state.json'));
@@ -93,6 +96,7 @@ const secundarias = { log: null, prefs: null }; // { win, view, canal? }: uma ja
 const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode falar pelo IPC (Ruling P11)
 const editores = new Map(); // docId -> { win, view, doc, pronto, dirty, liberado, perguntando, publicando, conflito }: uma janela de editor por documento
 const mudancas = new Map(); // `demandId|phaseId` -> { win, view, payload, pronto }: uma janela de mudanças de código por fase
+const pausas = new Map(); // pauseId -> { win, view, info, pronto, encerrada }: uma janela por pausa aberta
 let saindo = false; // a saída já foi decidida: nada mais a perguntar
 let encerrando = false; // a pergunta de saída está em andamento
 let paiDialogo = null; // janela que serve de pai do ui.confirm (a do editor que pergunta)
@@ -475,6 +479,58 @@ function abrirMudancas(c) {
   w.show();
 }
 
+// ---------- Pausa para aprovação ----------
+function enviarPausa(p) {
+  const wc = wcVivo(p.view);
+  if (wc) wc.send('aidlc:message', { type: 'pause', label: p.info.label, name: p.info.name, applied: p.info.applied });
+}
+
+// ui.askPause: uma janela por pausa. Fechada sem decisão, a pausa volta (como na v2); só decidir ou cancelar a execução a encerra.
+function abrirPausa(info) {
+  if (!info || typeof info.id !== 'string' || !info.id) return;
+  const id = info.id;
+  const dados = {
+    id,
+    label: String(info.label || ''),
+    name: String(info.name || 'passo'),
+    applied: (Array.isArray(info.applied) ? info.applied : []).map((x) => String(x)),
+  };
+  const atual = pausas.get(id);
+  if (atual && !atual.win.isDestroyed()) { mostrar(atual.win); return; }
+  const w = new BaseWindow({ width: 640, height: 520, title: `${TITULO}: pausa em ${dados.name}`, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView('pause', { pauseId: id });
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  const p = { win: w, view: v, info: dados, pronto: false, encerrada: false };
+  pausas.set(id, p);
+  w.on('closed', () => {
+    fecharView(v);
+    if (pausas.get(id) !== p) return;
+    pausas.delete(id);
+    // Fechou sem decidir e a execução ainda espera: reabre.
+    if (!p.encerrada && !saindo && win && !win.isDestroyed()) {
+      log('execucao', `[pausa] janela fechada sem decisão em ${dados.name}: reaberta`);
+      abrirPausa(dados);
+    }
+  });
+  w.show();
+}
+
+// ui.closePause (cancelamento da execução) e decisão registrada: fecha a janela sem reabrir.
+function fecharPausa(id) {
+  const p = pausas.get(id);
+  if (!p) return;
+  p.encerrada = true;
+  if (!p.win.isDestroyed()) p.win.close();
+  else pausas.delete(id);
+}
+
 // Pede ao motor para liberar a trava. Com alterações, o motor pergunta (ui.confirm) com a janela do editor como pai.
 // Devolve true se liberou (o motor já fechou o documento por ui.closeDocument) e false se a pessoa cancelou.
 async function liberarEditor(ed, dirtyExtra = false) {
@@ -528,9 +584,10 @@ async function liberarEditores() {
 // ---------- IPC: um canal da tela para o principal ----------
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 
+// `action` é proibida nas mensagens `host` (não pode se passar por ação do motor); só `pauseDecide` a leva, como a decisão da pausa.
 async function tratarShell(kind, msg, info) {
   const cmd = simples(msg) && typeof msg.command === 'string' ? msg.command : null;
-  if (!simples(msg) || msg.type !== 'host' || 'action' in msg || !cmd || !(COMANDOS[kind] || new Set()).has(cmd)) {
+  if (!simples(msg) || msg.type !== 'host' || ('action' in msg && cmd !== 'pauseDecide') || !cmd || !(COMANDOS[kind] || new Set()).has(cmd)) {
     log('app', `mensagem ignorada da página ${kind}: ${String(cmd).slice(0, 40)}`);
     return;
   }
@@ -540,6 +597,30 @@ async function tratarShell(kind, msg, info) {
     if (!m || !wcVivo(m.view)) return;
     m.pronto = true;
     enviarMudancas(m);
+    return;
+  }
+  if (cmd === 'pauseReady') {
+    const p = info && info.pauseId ? pausas.get(info.pauseId) : null;
+    if (!p || !wcVivo(p.view)) return;
+    p.pronto = true;
+    enviarPausa(p);
+    return;
+  }
+  if (cmd === 'pauseDecide') {
+    const p = info && info.pauseId ? pausas.get(info.pauseId) : null; // o id vem do registro, nunca da mensagem
+    if (!p || !wcVivo(p.view)) return;
+    const resposta = (r) => { const wc = wcVivo(p.view); if (wc) wc.send('aidlc:message', { type: 'pause.result', ok: r.ok, motivo: r.motivo || '' }); };
+    const nota = msg.note === undefined ? '' : msg.note;
+    if (typeof msg.action !== 'string' || !PAUSE_ACOES.has(msg.action) || typeof nota !== 'string' || nota.length > NOTA_PAUSA_MAX) {
+      log('app', 'pauseDecide: decisão inválida');
+      resposta({ ok: false, motivo: 'decisão inválida' });
+      return;
+    }
+    if (msg.action === 'redo' && !nota.trim()) { resposta({ ok: false, motivo: 'diga o que ajustar para refazer o passo' }); return; }
+    const r = host.runService.decidePause(info.pauseId, msg.action, nota);
+    if (r && r.ok) fecharPausa(info.pauseId);
+    else if (r && r.motivo === 'esta pausa já foi decidida') fecharPausa(info.pauseId);
+    else resposta(r || { ok: false, motivo: 'não foi possível registrar a decisão' });
     return;
   }
   if (cmd === 'docReady') {
@@ -921,8 +1002,8 @@ app.whenReady().then(() => {
       // Com "Abrir o log da execução", o início de cada execução abre a janela de log no canal `execucao`.
       if (ev && ev.type === 'plan' && config.settings().runInChat) abrirLog('execucao');
     },
-    askPause: (p) => { log('execucao', `[pausa] ${p && p.name ? p.name : ''}: a janela de pausa chega na próxima etapa`); }, // Task 7b
-    closePause: (id) => { log('execucao', `[pausa] encerrada: ${String(id).slice(0, 36)}`); }, // Task 7b
+    askPause: abrirPausa,
+    closePause: fecharPausa,
   };
   // Só no e2e e fora do pacote: deixa o teste chamar as portas `ui` (por exemplo, um aviso com ação) sem montar uma entrega inteira.
   if (!app.isPackaged && process.env.AIDLC_E2E_UI === '1') globalThis.__aidlcUi = ui;

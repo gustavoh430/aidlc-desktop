@@ -89,7 +89,7 @@ test('channel.js não usa innerHTML', () => {
   assert.ok(!ler('channel.js').includes('innerHTML'));
 });
 
-const NOVAS = { status: 'status', log: 'log', prefs: 'prefs' };
+const NOVAS = { status: 'status', log: 'log', prefs: 'prefs', pause: 'pause' };
 
 for (const kind of Object.keys(NOVAS)) {
   test(`página ${kind}: CSP exata, só scripts app:, sem inline e sem innerHTML`, () => {
@@ -334,4 +334,39 @@ test('prefs.js: seção "Conta do GitHub" mostra cada estado e manda só comando
 test('github-oauth.json existe com clientId (vazio até a decisão do Q1)', () => {
   const j = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'github-oauth.json'), 'utf8'));
   assert.equal(typeof j.clientId, 'string');
+});
+
+test('página pause: CSP exata, sem innerHTML; manda só pauseReady/pauseDecide', () => {
+  const j = ler('pause.js');
+  assert.ok(!j.includes('innerHTML'));
+  const d = dom();
+  vm.runInNewContext(j, { document: d.document, window: d.window });
+  assert.deepEqual(d.posts, [{ type: 'host', command: 'pauseReady' }]);
+  d.enviar({ type: 'pause', label: 'PIX-1 · Discovery', name: 'Validar build', applied: ['src/A.java', '<b>x</b>'] });
+  assert.match(d.ids.titulo.textContent, /Validar build/);
+  assert.equal(d.ids['aplicados-secao'].hidden, false);
+  assert.deepEqual(d.ids.aplicados.children.map((li) => li.textContent), ['src/A.java', '<b>x</b>']);
+  // Refazer sem nota (ou só espaços) não envia.
+  d.ids.nota.value = '   ';
+  d.ids['btn-refazer'].listeners.click[0]();
+  assert.equal(d.posts.length, 1);
+  assert.match(d.ids.erro.textContent, /Diga o que ajustar/);
+  // Nota grande demais não envia.
+  d.ids.nota.value = 'x'.repeat(2001);
+  d.ids['btn-refazer'].listeners.click[0]();
+  assert.equal(d.posts.length, 1);
+  // Refazer com nota envia a nota aparada; a decisão recusada libera os botões de novo.
+  d.ids.nota.value = '  mais testes  ';
+  d.ids['btn-refazer'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'pauseDecide', action: 'redo', note: 'mais testes' });
+  assert.equal(d.ids['btn-parar'].disabled, true);
+  d.enviar({ type: 'pause.result', ok: false, motivo: 'esta pausa já foi decidida' });
+  assert.equal(d.ids['btn-parar'].disabled, false);
+  assert.equal(d.ids.erro.textContent, 'esta pausa já foi decidida');
+  // Continuar e Parar não levam nota.
+  d.ids['btn-continuar'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'pauseDecide', action: 'continue', note: '' });
+  d.ids['btn-parar'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'pauseDecide', action: 'stop', note: '' });
+  for (const p of d.posts) assert.ok(p.type === 'host' && ['pauseReady', 'pauseDecide'].includes(p.command));
 });
