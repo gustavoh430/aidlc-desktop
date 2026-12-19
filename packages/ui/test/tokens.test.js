@@ -44,6 +44,10 @@ test('contrato dos dois temas', () => {
 });
 
 for (const [name, mutate] of [
+  ['alias com destino fora do manifesto', t => {
+    t.component.light.extra = { ...t.component.light.accent };
+    t.component.light.ok.$value = '{component.light.extra}';
+  }],
   ['alias inválido', t => { t.component.dark.bg.$value = '{semantic.missing}'; }],
   ['ciclo', t => { t.component.dark.bg.$value = '{component.dark.fg}'; t.component.dark.fg.$value = '{component.dark.bg}'; }],
   ['fonte ausente', t => { delete t.component.dark.font; }],
@@ -53,7 +57,7 @@ for (const [name, mutate] of [
     const { buildTokens } = await import('../scripts/tokens.mjs');
     const input = structuredClone(require('../tokens.json'));
     mutate(input);
-    await assert.rejects(buildTokens(input), /bg|font|missing/i);
+    await assert.rejects(buildTokens(input), /bg|font|missing|extra/i);
   });
 }
 
@@ -91,6 +95,23 @@ if (process.env.AIDLC_TEST_THEMES === '1') {
     for (const p of [sidebar, panel]) await p.locator('#app > *').first().waitFor({ state: 'attached' });
     await sidebar.evaluate(() => window.aidlc.post({ type: 'ui', command: 'openArtifactFile', demandId: 'dm-pix-200', phaseId: 'ph-quality' }));
     const editor = await page('editor');
+    // Alimenta a janela real com um diff local, sem repositório.
+    await app.evaluate(async ({ BrowserWindow, ipcMain }, preload) => {
+      const win = new BrowserWindow({
+        width: 1100, show: false,
+        webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false },
+      });
+      function ready(event, message) {
+        if (event.sender !== win.webContents || message.command !== 'changesReady') return;
+        ipcMain.off('aidlc:post', ready);
+        event.sender.send('aidlc:message', {
+          type: 'changes', files: [{ path: 'teste.txt', before: 'antes', after: 'depois' }],
+        });
+      }
+      ipcMain.on('aidlc:post', ready);
+      await win.loadURL('app://ui/shell/changes.html');
+    }, path.join(cwd, 'src', 'preload.js'));
+    const changes = await page('changes');
     await panel.evaluate(() => { window.UI.confirm('Teste de tema', 'Documento de exemplo', 'Confirmar'); });
     const dialog = panel.locator('dialog[open]');
     await dialog.waitFor();
@@ -105,6 +126,16 @@ if (process.env.AIDLC_TEST_THEMES === '1') {
       }
       await expect(dialog).toHaveCSS('background-color', surface);
       await expect(dialog).toHaveCSS('color', fg);
+      await changes.emulateMedia({ colorScheme });
+      const dark = colorScheme === 'dark';
+      for (const p of [editor, changes]) {
+        const monaco = p.locator('.monaco-editor:has(.view-lines)').first();
+        await expect(monaco).toHaveCSS(
+          'background-color', dark ? 'rgb(30, 30, 30)' : 'rgb(255, 255, 254)');
+        await expect(monaco.locator('.view-lines').first()).toHaveCSS(
+          'color', dark ? 'rgb(212, 212, 212)' : 'rgb(0, 0, 0)');
+      }
+      await expect(changes.locator('.view-lines').last()).toContainText('depois');
       await expect(editor.locator('.monaco-editor .view-lines').first()).toContainText('PIX-200');
     }
   });

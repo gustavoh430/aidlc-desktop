@@ -8,7 +8,10 @@ const manifest = `bg surface muted border border-strong fg fg-muted accent on-ac
 
 function cssValue(token, mode) {
   const alias = token.original.$value.match(/^\{component\.(dark|light)\.([\w-]+)\}$/);
-  if (alias && alias[1] === mode) return `var(--${alias[2]})`;
+  if (alias && alias[1] === mode) {
+    if (!manifest.includes(alias[2])) throw new Error('Destino fora do manifesto: ' + alias[2]);
+    return `var(--${alias[2]})`;
+  }
   const value = token.$value;
   switch (token.$type) {
     case 'dimension': return value.value + value.unit;
