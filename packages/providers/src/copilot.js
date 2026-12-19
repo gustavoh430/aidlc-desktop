@@ -7,6 +7,7 @@ const path = require('node:path');
 const { which, envGet } = require('./which');
 const { budgetGuard, LIMIT_MESSAGE } = require('./tool-rounds');
 const { isAutoName, isAuto, rankModels } = require('./models');
+const { redact } = require('./redact');
 
 const MSG_SEM_CLI = 'GitHub Copilot: instale a Copilot CLI (@github/copilot) e entre com "/login" dentro do comando "copilot".';
 const MSG_LOGIN = 'GitHub Copilot: entre na Copilot CLI com "/login" dentro do comando "copilot".';
@@ -17,14 +18,6 @@ const MSG_CMD_SEM_NODE = 'GitHub Copilot: a Copilot CLI instalada pelo npm (copi
 const MSG_JS_SEM_NODE = 'GitHub Copilot: COPILOT_CLI_PATH aponta para um script .js e o node não foi achado no PATH. Instale o Node.js ou aponte para o executável "copilot".';
 const RECUSA = 'O AI-DLC Workbench não permite esta ação: use só as ferramentas oferecidas.';
 const TOKEN_VARS = ['GITHUB_TOKEN', 'GH_TOKEN', 'COPILOT_GITHUB_TOKEN', 'COPILOT_SDK_AUTH_TOKEN'];
-
-/** Nunca deixa um token ou credencial passar para log ou mensagem. */
-function redact(text) {
-  return String(text == null ? '' : text)
-    .replace(/\b(gh[pousr]|github_pat)_[A-Za-z0-9_]+/g, '[token oculto]')
-    .replace(/\b(bearer|token|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [oculto]')
-    .replace(/\b([A-Za-z_]*(?:token|secret|password|passwd|key)[A-Za-z_]*)\s*[=:]\s*["']?[^\s"']+/gi, '$1=[oculto]');
-}
 
 /** Só a primeira linha de um erro do SDK (o resto pode trazer até 8 KB do stderr da CLI), mascarada e curta. */
 function firstLine(text) { return redact(String(text == null ? '' : text).split(/\r?\n/)[0]).slice(0, 200); }
