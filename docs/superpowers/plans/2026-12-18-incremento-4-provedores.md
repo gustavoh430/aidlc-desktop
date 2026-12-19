@@ -215,6 +215,39 @@ apps/desktop/src/host.js, main.js              ligações
 
 ---
 
+## Verificação do SDK (Task 3, Step 0)
+
+Feita em 2026-12-18 com `@microsoft/copilot-sdk@2.0.16` (a `latest` do npm; gravada exata em `packages/providers/package.json`). Nada foi iniciado contra a rede, a Copilot CLI não foi instalada e não houve login.
+
+**Resultado: D2(a) é viável.** O SDK é carregado e usado sem o pacote nativo da plataforma, com o runtime da Copilot CLI da pessoa como processo filho por stdio.
+
+1. **CJS ou ESM.** O pacote é `"type": "module"`, mas o `exports` tem a condição `require` (`dist/cjs/index.js`). `require('@microsoft/copilot-sdk')` funciona no Node local (24.15) e no Node do Electron 45.8.2 (`ELECTRON_RUN_AS_NODE=1`, Node 24.24.0): `CopilotClient`, `RuntimeConnection.forSpawnedStdio` e `defineTool` são funções. `engines`: `^20.19.0 || >=22.12.0`.
+2. **Sem os pacotes de plataforma.** Numa pasta temporária, `npm install --omit=optional` instala só `@microsoft/copilot-sdk`, `koffi` (só o JavaScript), `zod`, `lossless-json` e `vscode-jsonrpc`. O `require()` funciona, `new CopilotClient({ runtime: forSpawnedStdio({ path }) })` funciona, e `start()` com caminho inexistente falha com "Copilot CLI not found at …" (com `/usr/bin/false`, "CLI server exited with code 1"). Nenhum `.node` nem `koffi` entra no `require.cache`: o `koffi` (FFI nativo) só é carregado por `import()` dinâmico no modo `forInProcess`, e o pacote nativo só é procurado quando não há `path`.
+   - **Para a Task 9:** além de `@microsoft/copilot-sdk-*` (264 MB no darwin-arm64), o pacote do app precisa excluir `@koromix/koffi-*` (traz um `.node`). O `koffi` em si pode ficar (só JS).
+3. **Assinaturas reais** (diferem do ponto de partida do plano):
+   - `new CopilotClient(options)`: `mode: 'empty' | 'coding-agent'` é **obrigatório**; `runtime`, `github: { useLoggedInUser?, token?, clientId? }`, `observability`. Métodos: `start()`, `stop(): Promise<Error[]>`, `forceStop()`, `createSession(config)`, `listModels(): Promise<Model[]>` (com cache), `getAuthStatus(): Promise<{ isAuthenticated, authType?, login?, statusMessage? }>`.
+   - `RuntimeConnection.forSpawnedStdio({ path?, args?, env?, workingDirectory?, baseDirectory? })`. `env` **substitui** o ambiente herdado (o SDK só tira `NODE_DEBUG` e acrescenta as variáveis dele). Sem `path`, usa `COPILOT_CLI_PATH` do `env`; sem os dois, procura o runtime empacotado (o pacote nativo).
+   - O SDK inicia o filho com `spawn(path, [...args, '--headless', '--no-auto-update', '--stdio', ...])`, sem `shell`. Se `path` termina em `.js`, usa `spawn(process.execPath, [path, ...])` — no Electron, `process.execPath` é o próprio Electron, então o provedor nunca passa um `.js` como `path`.
+   - `createSession(config)`: as opções são **aninhadas**: `model`, `systemMessage: { mode: 'replace', content }`, `tools: { definitions, availableTools, excludedTools, manageScheduleEnabled }`, `permissions: { onRequest }`, `events: { streaming, onEvent }`, `github: { telemetryEnabled }`, `instructions`, `skills`, `hooks`, `git`, `state`, `agents`, `mcp`, `enableConfigDiscovery` (padrão `false`).
+   - `CopilotSession`: `send({ prompt }) → Promise<messageId>` (volta quando o pedido é aceito), `on(handler) → unsubscribe`, `abort()`, `disconnect()`.
+   - `defineTool(name, { description, parameters (JSON Schema ou Zod), handler(args, invocation), skipPermission, ... })` devolve `{ name, ...config }`. O retorno do handler pode ser string.
+   - Eventos (`{ type, data, agentId? }`): `assistant.message_delta` (`data.deltaContent`, `data.messageId`, só com `events.streaming: true`), `assistant.message` (`data.content`), `session.idle` (`data.aborted?`), `session.error` (`data.errorType`: authentication, authorization, quota, rate_limit…; `data.message`). Eventos com `agentId` vêm de subagentes.
+   - `Model`: `{ id, name, capabilities: { limits: { max_prompt_tokens?, max_context_window_tokens? } }, policy?: { state: 'enabled' | 'disabled' | 'unconfigured' } }`.
+   - Permissão negada: o handler devolve `{ kind: 'reject', feedback? }`. Ferramentas próprias também pedem permissão (tipo `custom-tool`) se não tiverem `skipPermission: true`.
+4. **`mode: 'empty'` e `availableTools`:**
+   - `availableTools` é uma **lista de permitidos**: só as ferramentas que casam ficam disponíveis (aceita `custom:<nome>`, `builtin:<nome>`, `mcp:<nome>` ou o nome puro; `'*'` sozinho é recusado). Lista vazia = nenhuma ferramenta. Então a lista tem os nomes das ferramentas da fase, como `custom:<nome>`, para nunca casar com uma ferramenta embutida.
+   - `mode: 'empty'` exige `baseDirectory` (vira `COPILOT_HOME` do filho) e `availableTools` em toda sessão, e põe `COPILOT_DISABLE_KEYTAR=1` no filho. Com isso a CLI não acha o login da pessoa (fica no chaveiro do sistema e em `~/.copilot`), o que derruba D5(a).
+   - **Decisão desta tarefa:** `mode: 'coding-agent'`, com as mesmas travas que o `empty` aplicaria, passadas explicitamente na sessão: `availableTools` só com as da fase, `systemMessage` em `replace`, toda permissão recusada, `enableConfigDiscovery: false`, `instructions: { skipCustomInstructions: true, onDemandDiscovery: false }`, `skills: { enabled: false }`, `hooks: { enableRepositoryHooks: false }`, `git: { enableHostGitOperations: false, coauthorEnabled: false }`, `state: { memory: { enabled: false }, enableCrossSessionStore: false }`, `agents: { localDiscoveryOnly: true }`, `mcp: { oauthTokenStorage: 'in-memory' }`, `tools.manageScheduleEnabled: false` e `github.telemetryEnabled: false`.
+   - Custo: em `coding-agent` o SDK põe `COPILOT_RUNTIME_PROCESS_FILE_LOGGING=1` no filho (a CLI grava log em `~/.copilot/logs`, como já faz quando a pessoa a usa), e o filho escreve o stderr dele no stderr do app com o prefixo `[CLI subprocess]`.
+   - Não existe `COPILOT_TELEMETRY_DISABLED` no SDK; o provedor põe a variável no `env` (pedido do plano) e desliga a telemetria de fato com `github.telemetryEnabled: false` em cada sessão.
+5. **Copilot CLI:**
+   - Pacote `@github/copilot` (1.0.129, a mesma versão que o SDK 2.0.16 declara em `COPILOT_CLI_VERSION`); `bin: { copilot: 'npm-loader.js' }`. Também vem por `winget install GitHub.Copilot` (Windows, `.exe`), `brew install copilot-cli` e o script de instalação.
+   - Login: abrir `copilot` e usar o comando `/login` (o README não documenta um subcomando `copilot login`).
+   - `forSpawnedStdio` aceita `args`, e eles vão **antes** das opções do SDK. Então um `copilot.cmd` do npm vira `path: <node.exe do PATH>`, `args: [<pasta do .cmd>\node_modules\@github\copilot\npm-loader.js]` (o caminho é lido do próprio `.cmd`). Sem `node.exe` no PATH ou sem o script, `available()` explica.
+   - `useLoggedInUser: true` (D5a): o app não passa token. `github.token` faria o SDK pôr o token no `env` do filho (`COPILOT_SDK_AUTH_TOKEN`), por isso não é usado.
+
+---
+
 ### Task 4: Provedor CLI
 
 **Files:** Create `packages/providers/src/cli.js`, `test/cli.test.js` e `test/fixtures/fake-agent.js` (lê o stdin e responde; com um argumento, sai com código 3 ou fica parado). Modify `src/index.js`.
