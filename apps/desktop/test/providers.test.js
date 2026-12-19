@@ -118,3 +118,85 @@ test('aviso: só { url } do GitHub e o comando openFailureLog são aceitos', asy
   await executarAcao({ label: 'PR', url: 'https://github.com/a/b/pull/1' }, ctx);
   assert.deepEqual(chamadas, [['panel', { type: 'ui', command: 'openFailureLog', demandId: 'd', phaseId: 'p' }], ['url', 'https://github.com/a/b/pull/1']]);
 });
+
+test('registry: acquire mantém o provedor trocado vivo até soltar; sair descarta tudo', () => {
+  const { reg, settings } = montar({});
+  const l1 = reg.acquire();
+  settings.values.provider = 'claude';
+  const novo = reg.current();
+  assert.notEqual(novo, l1.provider);
+  assert.equal(l1.provider.disposed, 0, 'em uso: não é descartado na troca');
+  l1.release();
+  l1.release(); // idempotente
+  assert.equal(l1.provider.disposed, 1);
+  const l2 = reg.acquire();
+  settings.values.provider = 'copilot';
+  reg.current();
+  reg.dispose();
+  assert.equal(l2.provider.disposed, 1, 'dispose na saída descarta também o que estava em uso');
+  l2.release();
+  assert.equal(l2.provider.disposed, 1, 'sem descarte duplo');
+});
+
+test('host: trocar o provedor durante a execução não a interrompe; o antigo é descartado ao fim', async () => {
+  const { createHost } = require('../src/host');
+  const { createFakeProvider } = require('@aidlc/providers');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { createJsonStore } = require('../src/store');
+  const { createConfig } = require('../src/config');
+  const { dispatch } = require('@aidlc/engine/src/core/actions');
+  const { buildFixture, MARKETPLACE } = require('@aidlc/engine/src/core/fixture');
+  const { makeCtx } = require('@aidlc/engine/src/core/util');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-troca-'));
+  const settings = { values: { provider: 'copilot' }, get(k) { return this.values[k]; } };
+  let libera;
+  let emUso = false;
+  const portao = new Promise((r) => { libera = r; });
+  const fabrica = (id) => () => {
+    const base = createFakeProvider();
+    const p = { ...base, id, disposed: 0, dispose() { this.disposed += 1; } };
+    if (id === 'copilot') p.stream = async (...a) => { emUso = true; await portao; return base.stream(...a); };
+    return p;
+  };
+  const reg = createProviderRegistry({ settings, factories: { copilot: fabrica('copilot'), claude: fabrica('claude') } });
+  const ui = { notify() {}, confirm: async () => true, status() {}, openDocument() {}, showConflict() {}, closeDocument() {}, openLog() {}, openExternal() {}, openSalvaged() {}, showRepoFlow() {}, showChanges() {}, accountChanged() {}, runEvent() {}, confirmCommand: async () => false, askPause() {}, closePause() {} };
+  const stateStore = createJsonStore(path.join(dir, 'state.json'));
+  const host = createHost({ stateStore, prefsStore: createJsonStore(path.join(dir, 'p.json')), send() {}, confirm: async () => true, log() {}, ui, config: createConfig(createJsonStore(path.join(dir, 'c.json'))), storageDir: path.join(dir, 'd'), platform: process.platform, getProvider: () => reg.current(), acquireProvider: () => reg.acquire() });
+  try {
+    let s = buildFixture();
+    for (const a of ['setup.fillExample', 'setup.complete']) s = dispatch(s, a, {}, makeCtx({ listings: MARKETPLACE })).state;
+    s.workspace.currentMemberId = 'mb-bruno';
+    await stateStore.write(s);
+    await host.init({ gitOk: false });
+    await host.handle('panel', { requestId: 'r', action: 'phase.run', payload: { demandId: 'dm-pix-123', phaseId: 'ph-solution' }, stateRevision: host.engine.revision });
+    const antigo = reg.current();
+    for (let i = 0; i < 200 && !emUso; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(emUso, 'a execução chegou ao provedor');
+    settings.values.provider = 'claude'; // a tela de Configurações pediu a lista de modelos do novo provedor
+    reg.current();
+    assert.equal(antigo.disposed, 0, 'a execução ainda usa o antigo');
+    libera();
+    const fase = async () => host.engine.state.demands.find((d) => d.id === 'dm-pix-123').phases.find((p) => p.phaseId === 'ph-solution');
+    for (let i = 0; i < 300 && (await fase()).status !== 'review'; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await fase()).status, 'review', 'a execução terminou com o provedor antigo');
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(antigo.disposed, 1, 'descartado logo depois do fim');
+  } finally { host.dispose(); await stateStore.flush(); fs.rmSync(dir, { recursive: true, force: true }); reg.dispose(); }
+});
+
+test('CLI: cwdDoCodigo devolve a raiz do código só se for uma pasta; senão undefined (pasta temporária)', () => {
+  const { cwdDoCodigo } = require('../src/providers');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-cwd-'));
+  const arq = path.join(dir, 'a.txt');
+  fs.writeFileSync(arq, 'x');
+  try {
+    assert.equal(cwdDoCodigo(() => dir), dir);
+    assert.equal(cwdDoCodigo(() => arq), undefined);
+    assert.equal(cwdDoCodigo(() => path.join(dir, 'nada')), undefined);
+    assert.equal(cwdDoCodigo(() => null), undefined);
+    assert.equal(cwdDoCodigo(() => { throw new Error('x'); }), undefined);
+    const { reg } = montar({ provider: 'cli' }, { cwdFor: () => cwdDoCodigo(() => dir) });
+    assert.equal(reg.current().deps.cwdFor(), dir);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

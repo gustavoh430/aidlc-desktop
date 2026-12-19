@@ -17,7 +17,8 @@ const IDS = ['copilot', 'claude', 'cli'];
  * @param {() => string|null} [o.cwdFor]  pasta onde a CLI roda (a pasta de trabalho), se houver
  */
 function createProviderRegistry({ settings, env, net, log, e2e, factories = {}, platform = process.platform, cwdFor } = {}) {
-  let atual = null; // { key, provider }
+  let atual = null; // { key, provider, refs, retired }
+  const aposentados = new Set(); // trocados, mas ainda em uso por alguma execução
   let ultimoErro = null;
 
   const say = (line) => { if (log) log(line); };
@@ -44,14 +45,37 @@ function createProviderRegistry({ settings, env, net, log, e2e, factories = {}, 
     return make ? make(deps) : createProvider(id, deps);
   }
 
-  /** O provedor da configuração de agora; lança se não der para criá-lo (quem executa transforma isso em "Falhou"). */
-  function current() {
+  function entrada() {
     const k = chaveAtual();
-    if (atual && atual.key === k.key) return atual.provider;
-    if (atual) { const antigo = atual.provider; atual = null; descartar(antigo); }
-    const provider = criar(k);
-    atual = { key: k.key, provider };
-    return provider;
+    if (atual && atual.key === k.key) return atual;
+    if (atual) aposentar(atual);
+    atual = { key: k.key, provider: criar(k), refs: 0, retired: false };
+    return atual;
+  }
+
+  /** Trocar o provedor não interrompe quem o usa: ele só é descartado quando a última execução o solta. */
+  function aposentar(e) {
+    e.retired = true;
+    if (e.refs > 0) aposentados.add(e); else descartar(e.provider);
+  }
+
+  /** O provedor da configuração de agora; lança se não der para criá-lo (quem executa transforma isso em "Falhou"). */
+  function current() { return entrada().provider; }
+
+  /** Empréstimo para uma execução: o provedor fica vivo até `release()` mesmo que a configuração mude. */
+  function acquire() {
+    const e = entrada();
+    e.refs += 1;
+    let solto = false;
+    return {
+      provider: e.provider,
+      release() {
+        if (solto) return;
+        solto = true;
+        e.refs -= 1;
+        if (e.retired && e.refs === 0 && aposentados.delete(e)) descartar(e.provider);
+      },
+    };
   }
 
   /** Modelos do provedor atual, só { id, name }. Qualquer erro vira lista vazia (a tela só perde as sugestões). */
@@ -72,9 +96,19 @@ function createProviderRegistry({ settings, env, net, log, e2e, factories = {}, 
     const a = atual;
     atual = null;
     if (a) descartar(a.provider);
+    for (const e of aposentados) descartar(e.provider);
+    aposentados.clear();
   }
 
-  return { current, listModels, dispose };
+  return { current, acquire, listModels, dispose };
 }
 
-module.exports = { createProviderRegistry };
+/** Pasta do código da fase, se existir e for uma pasta; senão undefined (a CLI usa uma pasta temporária vazia). */
+function cwdDoCodigo(getRoot, fs = require('node:fs')) {
+  try {
+    const r = getRoot();
+    return r && fs.statSync(r).isDirectory() ? r : undefined;
+  } catch (e) { return undefined; }
+}
+
+module.exports = { createProviderRegistry, cwdDoCodigo };

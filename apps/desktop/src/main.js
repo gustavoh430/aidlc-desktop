@@ -31,7 +31,7 @@ const { createLogHub } = require('./log-hub');
 const { SETTINGS, createGithubAuth, safeGithubUrl, messageOf } = require('@aidlc/engine/src/host');
 const { createSecretStore } = require('./secrets');
 const { loginShellPath, mergePath } = require('./shell-env');
-const { createProviderRegistry } = require('./providers');
+const { createProviderRegistry, cwdDoCodigo } = require('./providers');
 const { normalizarAcao, executarAcao } = require('./notice-action');
 const { checkGit } = require('./git-check');
 const { spawn } = require('node:child_process');
@@ -933,12 +933,14 @@ app.whenReady().then(() => {
   registry = createProviderRegistry({
     settings: { get: (k) => config.settings()[k] },
     env: () => process.env,
+    cwdFor: () => cwdDoCodigo(() => host && host.delivery.codeRoot()), // raiz do código da fase; sem ela, a CLI usa uma pasta temporária
     net,
     log: (l) => log('execucao', l),
     e2e: !app.isPackaged && process.env.AIDLC_E2E_PROVIDER === 'falso' ? 'falso' : null,
   });
   host = createHost({
     getProvider: () => registry.current(),
+    acquireProvider: () => registry.acquire(),
     stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, fetch,
     openExternal: ui.openExternal, reveal: (p) => shell.openPath(p), storageDir: dados, platform: process.platform,
   });
