@@ -67,6 +67,7 @@ const CANAIS_LOG = ['app', 'git', 'execucao', 'teams', 'todos'];
 const COMANDOS = {
   status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder', 'sync', 'noticeAction']),
   log: new Set(['logReady', 'logChannel']),
+  teams: new Set(['teamsReady']),
   prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout', 'listModels']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
   editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
   changes: new Set(['changesReady']), // a chave da janela vem do registro
@@ -102,7 +103,7 @@ let loginGithub = null; // { userCode, verificationUri, expiresAt, ctrl }: login
 let erroConta = null;
 let focarConta = false; // a próxima mensagem `account` pede à página que role até a seção
 const views = { sidebar: null, panel: null, status: null };
-const secundarias = { log: null, prefs: null }; // { win, view, canal? }: uma janela de cada
+const secundarias = { log: null, prefs: null, teams: null }; // { win, view, canal? }: uma janela de cada
 const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode falar pelo IPC (Ruling P11)
 const editores = new Map(); // docId -> { win, view, doc, pronto, dirty, liberado, perguntando, publicando, conflito }: uma janela de editor por documento
 const mudancas = new Map(); // `demandId|phaseId` -> { win, view, payload, pronto }: uma janela de mudanças de código por fase
@@ -115,7 +116,7 @@ let tray = null; // bandeja; sem ela (falha ao criar), fechar a janela encerra o
 const APP_ID = 'com.aidlc.workbench'; // o appId do electron-builder.yml: as notificações do Windows saem com o nome do app
 let paiDialogo = null; // janela que serve de pai do ui.confirm (a do editor que pergunta)
 // sidebar/panel: a tela já mandou o primeiro `ready`; status/log/prefs: já mandaram o `*Ready`
-const pronta = { sidebar: false, panel: false, status: false, log: false, prefs: false };
+const pronta = { sidebar: false, panel: false, status: false, log: false, prefs: false, teams: false };
 let acaoAviso = null; // { label, url, timer }: ação do último aviso (R4); a URL nunca vai para a página
 let transitorio = null; // texto temporário da barra de status (ui.status)
 let timerStatus = null;
@@ -214,7 +215,7 @@ function mensagemStatus() {
 }
 
 function enviarPara(kind, msg) {
-  const v = kind === 'log' || kind === 'prefs' ? secundarias[kind] && secundarias[kind].view : views[kind];
+  const v = kind === 'log' || kind === 'prefs' || kind === 'teams' ? secundarias[kind] && secundarias[kind].view : views[kind];
   const wc = wcVivo(v);
   if (wc) wc.send('aidlc:message', msg);
 }
@@ -353,6 +354,24 @@ function abrirLog(canal) {
     return;
   }
   criarShell('log', { width: 900, height: 600, title: `${TITULO}: log` }).canal = c;
+}
+
+// Teams simulado: a janela recebe o canal e as mensagens diretas e é atualizada quando chega uma linha nova no log `teams`.
+function enviarTeams() {
+  if (secundarias.teams && pronta.teams && host) enviarPara('teams', host.teamsNow());
+}
+hub.subscribe((line) => {
+  if (line.channel === 'teams') setImmediate(enviarTeams); // depois que o estado do motor já traz o evento
+});
+
+function abrirTeams() {
+  const atual = secundarias.teams;
+  if (atual && !atual.win.isDestroyed()) {
+    mostrar(atual.win);
+    enviarTeams();
+    return;
+  }
+  criarShell('teams', { width: 720, height: 560, title: `${TITULO}: Teams simulado` });
 }
 
 function abrirPrefs(secao) {
@@ -776,6 +795,10 @@ async function tratarShell(kind, msg, info) {
     if (!secundarias.log) return;
     pronta.log = true;
     enviarPara('log', mensagemLog());
+  } else if (cmd === 'teamsReady') {
+    if (!secundarias.teams) return;
+    pronta.teams = true;
+    enviarTeams();
   } else if (cmd === 'logChannel') {
     if (!secundarias.log || !CANAIS_LOG.includes(msg.channel)) { log('app', 'logChannel: canal desconhecido'); return; }
     secundarias.log.canal = msg.channel;
@@ -993,6 +1016,7 @@ function montarMenu() {
     { id: 'prefs', label: 'Configurações…', accelerator: acelPrefs, click: () => abrirPrefs() },
     { id: 'github', label: 'Entrar no GitHub…', click: () => abrirPrefs('conta') },
     { id: 'log', label: 'Mostrar log', click: () => abrirLog('app') },
+    { id: 'teams', label: 'Mostrar Teams simulado', click: () => abrirTeams() },
     { id: 'folder', label: 'Escolher pasta de trabalho…', click: () => { escolherPasta().catch((e) => log('app', `erro ao escolher a pasta: ${e.message}`)); } },
     { type: 'separator' },
     { id: 'cli', label: 'Instalar o comando aidlc no terminal…', click: () => { instalarComando().catch((e) => log('app', `erro ao instalar o comando: ${e && e.message}`)); } },
@@ -1182,6 +1206,7 @@ app.whenReady().then(() => {
     showConflict: mostrarConflito,
     closeDocument: fecharDocumento,
     openLog: abrirLog,
+    openTeams: abrirTeams,
     openExternal: (url) => { const u = safeGithubUrl(url); if (u) shell.openExternal(u); },
     openSalvaged: abrirSalvos,
     showRepoFlow: () => send('panel', { type: 'repoFlow' }),

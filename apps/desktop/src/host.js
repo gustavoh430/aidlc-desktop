@@ -28,7 +28,7 @@ const strOuNull = (v) => (typeof v === 'string' ? v : null);
 
 function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, acquireProvider, spawnCommand }) {
   // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
-  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery', 'ui.turnsChanged']);
+  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery', 'ui.turnsChanged', 'ui.openTeams']);
   let focusedDemand = null;
   let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
   let gitMessage = null;
@@ -38,12 +38,21 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   let turnsReady = false;
   let turnsBase = true;
   let turnsSig = null; // assinatura da última lista enviada (inclui mine/open): a bandeja acompanha troca de membro e de papel
+  const direct = []; // mensagens diretas simuladas (até 100, mais novas primeiro); somem ao fechar o app
+  const directFor = (t) => {
+    const to = t.people.length ? t.people.join(', ') : `o papel ${t.roleKey}`;
+    const text = `Sua vez: ${t.demandKey} · ${t.phaseName} (${t.kind === 'execute' ? 'executar' : 'revisar'}).`;
+    direct.unshift({ at: new Date().toISOString(), to, text });
+    if (direct.length > 100) direct.length = 100;
+    log('teams', `[Teams simulado → mensagem direta para ${to}] ${text}`);
+  };
   const watchTurns = () => {
     const st = engine.state;
     if (!turnsReady || !st || !st.workspace || tour.active) { turnWatch.reset(); turnsBase = true; turnsSig = null; return; }
     try {
       const turns = turnsFor(st);
       const { added, removed } = turnWatch.update(turns);
+      added.forEach(directFor);
       const sig = turns.map((t) => `${t.demandId}|${t.phaseId}|${t.kind}|${t.mine ? 1 : 0}|${t.open ? 1 : 0}`).join(',');
       if (turnsBase || added.length || removed.length || sig !== turnsSig) { turnsBase = false; turnsSig = sig; ui.turnsChanged({ added, removed, turns }); }
     } catch (e) { log('app', `erro ao ler as vezes: ${e && e.message}`); }
@@ -277,7 +286,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   }
 
   async function servico(msg) {
-    if (msg.command === 'showTeamsLog') { ui.openLog('teams'); return undefined; }
+    if (msg.command === 'showTeamsLog') { ui.openTeams(); return undefined; }
     if (typeof msg.demandId !== 'string' || typeof msg.phaseId !== 'string') {
       log('app', `comando ui sem demandId/phaseId: ${msg.command}`);
       return undefined;
@@ -286,6 +295,13 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     else if (msg.command === 'openFailureLog') await artifacts.openFailureLog(msg.demandId, msg.phaseId);
     else await artifacts.edit(msg.demandId, msg.phaseId); // editArtifact e publishArtifact
     return undefined;
+  }
+
+  /** Conteúdo da janela do Teams simulado: eventos do canal (do estado) e mensagens diretas guardadas. */
+  function teamsNow() {
+    const st = engine.state;
+    const messages = ((st && st.events) || []).filter((e) => e.simulatedTeams).slice(0, 100).map((e) => ({ at: e.at, text: String(e.text) }));
+    return { type: 'teams', channel: (st && st.workspace && st.workspace.channel) || '', messages, direct: direct.slice() };
   }
 
   function statusNow() {
@@ -355,7 +371,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     engine.dispose();
   }
 
-  return { engine, runService, discovery, init, handle, dispose, statusNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
+  return { engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
 }
 
 module.exports = { createHost };

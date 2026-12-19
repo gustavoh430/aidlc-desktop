@@ -140,6 +140,23 @@ test('integracoes: deliver abre o diálogo; o gancho de teste responde "Gravar" 
   }, { timeout: 15_000 }).toBe('review');
 });
 
+test('integracoes: aprovar uma fase mostra a mensagem no canal da janela Teams simulado', async () => {
+  // A Discovery é aprovada pelo TL: troca "quem sou eu" para o Bruno (a squad do exemplo) antes de aprovar.
+  const ws = JSON.parse(fs.readFileSync(path.join(userData, 'state.json'), 'utf8')).workspace;
+  const troca = await acao(panel, 'settings.save', { ...ws, currentMemberId: 'mb-bruno' });
+  expect(troca.type, JSON.stringify(troca)).toBe('state');
+  const r = await acao(panel, 'phase.approve', { demandId: semeado.demandId, phaseId: semeado.phaseId });
+  expect(r.type, JSON.stringify(r)).toBe('state');
+  await app.evaluate(({ Menu }) => { Menu.getApplicationMenu().getMenuItemById('teams').click(); });
+  await expect.poll(() => app.windows().some((p) => p.url().endsWith('/teams.html')), { timeout: 15_000 }).toBe(true);
+  const teams = app.windows().find((p) => p.url().endsWith('/teams.html'));
+  await expect(teams.locator('#canal-titulo')).toContainText('Canal');
+  await expect(teams.locator('#canal-lista')).toContainText('Aprovação:', { timeout: 15_000 });
+  await expect(teams.locator('#canal-lista')).toContainText(semeado.key);
+  await expect(teams.getByText('Simulado: nada é enviado ao Teams.')).toBeVisible();
+  await app.evaluate(({ BaseWindow }) => { BaseWindow.getAllWindows().filter((w) => /Teams simulado/.test(w.title)).forEach((w) => w.close()); });
+});
+
 // Segunda abertura do app com um link no argv: o filho sai com 0 e a primeira instância recebe `second-instance`.
 async function segundaAbertura(link) {
   const electron = require('electron');

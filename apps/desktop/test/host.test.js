@@ -42,6 +42,7 @@ function montar(opts = {}) {
     showWindow() { this.calls.push(['showWindow']); },
     confirmDelivery: async (req) => { ui.calls.push(['confirmDelivery', req]); return opts.confirmDelivery === undefined ? false : opts.confirmDelivery; },
     turnsChanged(c) { this.calls.push(['turnsChanged', c]); },
+    openTeams() { this.calls.push(['openTeams']); },
   };
   const config = createConfig(createJsonStore(path.join(pasta, 'config.json')));
   const host = createHost({
@@ -281,12 +282,13 @@ test('host: openFailureLog sem falha avisa com info', async () => {
   } finally { await t.limpar(); }
 });
 
-test('host: showTeamsLog abre o log teams', async () => {
+test('host: showTeamsLog abre a janela do Teams simulado', async () => {
   const t = montar();
   try {
     await t.host.init();
     await t.host.handle('panel', { type: 'ui', command: 'showTeamsLog' });
-    assert.deepEqual(t.ui.calls.find((c) => c[0] === 'openLog'), ['openLog', 'teams']);
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'openTeams'), [['openTeams']]);
+    assert.equal(t.ui.calls.filter((c) => c[0] === 'openLog').length, 0);
   } finally { await t.limpar(); }
 });
 
@@ -770,5 +772,24 @@ test('host: trocar o membro atual atualiza a bandeja (mine muda) sem vezes novas
     assert.deepEqual(v[0].added, []);
     assert.deepEqual(v[0].removed, []);
     assert.ok(v[0].turns.length > 0 && v[0].turns.some((x) => x.mine !== undefined));
+  } finally { await t.limpar(); }
+});
+
+test('host: nova vez gera mensagem direta para as pessoas do papel e linha no log teams', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    assert.deepEqual(t.host.teamsNow().direct, []);
+    t.logs.length = 0;
+    await rodar(t);
+    await esperaFase(t, 'review');
+    await new Promise((r) => setTimeout(r, 100));
+    const tn = t.host.teamsNow();
+    assert.equal(tn.type, 'teams');
+    assert.equal(tn.direct.length, 1);
+    assert.match(tn.direct[0].text, /^Sua vez: .+ · .+ \(revisar\)\.$/);
+    assert.ok(tn.direct[0].to.length > 0 && typeof tn.direct[0].at === 'string');
+    assert.ok(t.logs.some((l) => /^\[Teams simulado → mensagem direta para .+\] Sua vez: .+ \(revisar\)\.$/.test(l)));
+    assert.ok(tn.messages.every((m) => typeof m.text === 'string' && typeof m.at === 'string') && tn.messages.length <= 100);
   } finally { await t.limpar(); }
 });
