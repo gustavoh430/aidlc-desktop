@@ -89,7 +89,7 @@ test('channel.js não usa innerHTML', () => {
   assert.ok(!ler('channel.js').includes('innerHTML'));
 });
 
-const NOVAS = { status: 'status', log: 'log', prefs: 'prefs', pause: 'pause' };
+const NOVAS = { status: 'status', log: 'log', prefs: 'prefs', pause: 'pause', chat: 'chat' };
 
 for (const kind of Object.keys(NOVAS)) {
   test(`página ${kind}: CSP exata, só scripts app:, sem inline e sem innerHTML`, () => {
@@ -369,4 +369,49 @@ test('página pause: CSP exata, sem innerHTML; manda só pauseReady/pauseDecide'
   d.ids['btn-parar'].listeners.click[0]();
   assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'pauseDecide', action: 'stop', note: '' });
   for (const p of d.posts) assert.ok(p.type === 'host' && ['pauseReady', 'pauseDecide'].includes(p.command));
+});
+
+test('página chat: só comandos chat*, sem action, sem innerHTML; mostra a conversa com textContent', () => {
+  const j = ler('chat.js');
+  assert.ok(!j.includes('innerHTML'));
+  const d = dom();
+  vm.runInNewContext(j, { document: d.document, window: d.window });
+  assert.deepEqual(d.posts, [{ type: 'host', command: 'chatReady' }]);
+  d.enviar({ type: 'chat', view: { demandKey: 'PIX-1', title: 'Limite', messages: [{ role: 'agent', text: '<b>Qual?</b>' }], status: 'open', canComplete: false, artifactTitle: 'História' } });
+  assert.match(d.ids.titulo.textContent, /PIX-1/);
+  assert.equal(d.ids.mensagens.children.length, 1);
+  assert.equal(d.ids.mensagens.children[0].children[1].textContent, '<b>Qual?</b>');
+  assert.equal(d.ids['btn-concluir'].disabled, true);
+  assert.equal(d.ids['btn-gerar'].hidden, true);
+  // Enviar: texto aparado, campo limpo, só `chatSend` com `text`; vazio não envia.
+  d.ids.texto.value = '   ';
+  d.ids['btn-enviar'].listeners.click[0]();
+  assert.equal(d.posts.length, 1);
+  d.ids.texto.value = '  O cliente quer limite.  ';
+  d.ids['btn-enviar'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'chatSend', text: 'O cliente quer limite.' });
+  assert.equal(d.ids.texto.value, '');
+  // Ocupado: nada novo sai até a visão voltar.
+  d.enviar({ type: 'chat.busy', busy: true });
+  assert.equal(d.ids['btn-enviar'].disabled, true);
+  d.ids.texto.value = 'outra';
+  d.ids['btn-enviar'].listeners.click[0]();
+  assert.equal(d.posts.length, 2);
+  d.enviar({ type: 'chat', view: { demandKey: 'PIX-1', title: 'Limite', messages: [], status: 'open', canComplete: true, summary: 'Resumo', artifactTitle: 'História' } });
+  assert.equal(d.ids['resumo-secao'].hidden, false);
+  assert.equal(d.ids.resumo.textContent, 'Resumo');
+  d.ids['btn-concluir'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'chatComplete' });
+  d.enviar({ type: 'chat', view: { demandKey: 'PIX-1', title: 'Limite', messages: [], status: 'complete', canComplete: false, artifactTitle: 'História' } });
+  assert.equal(d.ids['btn-gerar'].hidden, false);
+  assert.equal(d.ids['btn-gerar'].textContent, 'Gerar História');
+  d.ids['btn-gerar'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'chatGenerate' });
+  d.ids['btn-reabrir'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'chatReopen' });
+  // Quem não é executor: nada para escrever.
+  d.enviar({ type: 'chat', view: { demandKey: 'PIX-1', title: 'Limite', messages: [], status: 'open', readOnly: true, error: 'Fase do PO.', canComplete: false } });
+  assert.equal(d.ids.texto.disabled, true);
+  assert.equal(d.ids.erro.textContent, 'Fase do PO.');
+  for (const p of d.posts) assert.ok(p.type === 'host' && !('action' in p) && ['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate'].includes(p.command));
 });

@@ -65,7 +65,9 @@ const COMANDOS = {
   editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
   changes: new Set(['changesReady']), // a chave da janela vem do registro
   pause: new Set(['pauseReady', 'pauseDecide']), // o id da pausa vem do registro
+  chat: new Set(['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate']), // o demandId vem do registro; nenhum leva `action`
 };
+const CHAT_TEXTO_MAX = 4000;
 const PAUSE_ACOES = new Set(['continue', 'redo', 'stop']);
 const NOTA_PAUSA_MAX = 2000;
 
@@ -97,6 +99,7 @@ const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode fala
 const editores = new Map(); // docId -> { win, view, doc, pronto, dirty, liberado, perguntando, publicando, conflito }: uma janela de editor por documento
 const mudancas = new Map(); // `demandId|phaseId` -> { win, view, payload, pronto }: uma janela de mudanças de código por fase
 const pausas = new Map(); // pauseId -> { win, view, info, pronto, encerrada }: uma janela por pausa aberta
+const conversas = new Map(); // demandId -> { win, view, pronto }: uma janela de conversa por demanda
 let saindo = false; // a saída já foi decidida: nada mais a perguntar
 let encerrando = false; // a pergunta de saída está em andamento
 let paiDialogo = null; // janela que serve de pai do ui.confirm (a do editor que pergunta)
@@ -531,6 +534,79 @@ function fecharPausa(id) {
   else pausas.delete(id);
 }
 
+// ---------- Conversa de discovery com o PO ----------
+function enviarChat(c, v) {
+  const wc = wcVivo(c.view);
+  if (wc) wc.send('aidlc:message', { type: 'chat', view: v });
+}
+
+// ui.openChat: uma janela por demanda; o demandId só existe aqui, no registro (Ruling P11).
+function abrirChat(info) {
+  if (!info || typeof info.demandId !== 'string' || !info.demandId) return;
+  const demandId = info.demandId;
+  const atual = conversas.get(demandId);
+  if (atual && !atual.win.isDestroyed()) { mostrar(atual.win); return; }
+  const v0 = host.discovery.view(demandId);
+  const w = new BaseWindow({ width: 760, height: 640, title: `${TITULO}: conversa de ${v0.demandKey || 'discovery'}`, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView('chat', { demandId });
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  const c = { win: w, view: v, pronto: false };
+  conversas.set(demandId, c);
+  w.on('closed', () => {
+    fecharView(v);
+    if (conversas.get(demandId) === c) conversas.delete(demandId);
+  });
+  w.show();
+}
+
+/** Executa um comando da conversa e devolve a visão nova; `busy` liga a espera enquanto o agente pensa. */
+async function tratarChat(cmd, msg, info) {
+  const c = info && info.demandId ? conversas.get(info.demandId) : null; // o id vem do registro, nunca da mensagem
+  if (!c || !wcVivo(c.view)) return;
+  const id = info.demandId;
+  const busy = (b) => { const wc = wcVivo(c.view); if (wc) wc.send('aidlc:message', { type: 'chat.busy', busy: b }); };
+  const d = host.discovery;
+  if (cmd === 'chatReady') {
+    c.pronto = true;
+    const v = d.view(id);
+    enviarChat(c, v);
+    // Conversa aberta e vazia: o agente faz a primeira pergunta.
+    if (v.status === 'open' && !v.readOnly && !v.messages.length) {
+      busy(true);
+      try { enviarChat(c, await d.send(id, '')); } finally { busy(false); }
+    }
+    return;
+  }
+  if (cmd === 'chatSend') {
+    if (typeof msg.text !== 'string' || !msg.text.trim() || msg.text.length > CHAT_TEXTO_MAX) { log('app', 'chatSend: texto inválido'); return; }
+    busy(true);
+    try { enviarChat(c, await d.send(id, msg.text)); } finally { busy(false); }
+    return;
+  }
+  if (cmd === 'chatComplete') { enviarChat(c, await d.complete(id)); return; }
+  if (cmd === 'chatReopen') {
+    const v = await d.reopen(id);
+    enviarChat(c, v);
+    if (v.status === 'open' && !v.readOnly && !v.messages.length) {
+      busy(true);
+      try { enviarChat(c, await d.send(id, '')); } finally { busy(false); }
+    }
+    return;
+  }
+  if (cmd === 'chatGenerate') {
+    const phaseId = d.phaseId(id);
+    if (phaseId) await host.handle('panel', { requestId: 'chat', action: 'phase.run', payload: { demandId: id, phaseId }, stateRevision: host.engine.revision });
+    enviarChat(c, d.view(id));
+  }
+}
+
 // Pede ao motor para liberar a trava. Com alterações, o motor pergunta (ui.confirm) com a janela do editor como pai.
 // Devolve true se liberou (o motor já fechou o documento por ui.closeDocument) e false se a pessoa cancelou.
 async function liberarEditor(ed, dirtyExtra = false) {
@@ -592,6 +668,7 @@ async function tratarShell(kind, msg, info) {
     return;
   }
   await hostPronto;
+  if (kind === 'chat') { await tratarChat(cmd, msg, info); return; }
   if (cmd === 'changesReady') {
     const m = info && info.chave ? mudancas.get(info.chave) : null;
     if (!m || !wcVivo(m.view)) return;
@@ -1002,6 +1079,7 @@ app.whenReady().then(() => {
       // Com "Abrir o log da execução", o início de cada execução abre a janela de log no canal `execucao`.
       if (ev && ev.type === 'plan' && config.settings().runInChat) abrirLog('execucao');
     },
+    openChat: abrirChat,
     askPause: abrirPausa,
     closePause: fecharPausa,
   };

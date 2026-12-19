@@ -11,7 +11,6 @@ const { createFakeProvider } = require('@aidlc/providers');
 const { TOURS } = require('@aidlc/engine/src/core/tour');
 
 const AVISO_DEMO = 'AI-DLC: no modo demo isso fica desligado (nada vai para o repositório, o chat ou o editor). Saia do tour para usar.';
-const AVISO_AINDA = 'AI-DLC: isso ainda não está disponível no app desktop.';
 
 function montar(opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-host-'));
@@ -37,6 +36,7 @@ function montar(opts = {}) {
     accountChanged() { this.calls.push(['accountChanged']); },
     runEvent(ev) { this.calls.push(['runEvent', ev]); },
     confirmCommand: async (req) => { ui.calls.push(['confirmCommand', req]); return opts.confirmCommand === undefined ? false : opts.confirmCommand; },
+    openChat(i) { this.calls.push(['openChat', i]); },
     askPause(p) { this.calls.push(['askPause', p]); },
     closePause(id) { this.calls.push(['closePause', id]); },
   };
@@ -129,13 +129,30 @@ test('reset confirmado: o motor processa', async () => {
   } finally { await t.limpar(); }
 });
 
-test('openChat fora do demo: aviso de indisponível', async () => {
+test('openChat fora do demo: sem demanda com conversa pronta, avisa e não abre janela', async () => {
   const t = montar();
   try {
     await t.host.init();
     t.enviadas.length = 0;
-    await t.host.handle('panel', { type: 'ui', command: 'openChat' });
-    assert.deepEqual(t.enviadas, [{ kind: 'panel', msg: { type: 'error', requestId: null, message: AVISO_AINDA } }]);
+    await t.host.handle('panel', { type: 'ui', command: 'openChat', query: '@aidlc /discovery ZZZ-999 ' });
+    assert.deepEqual(t.enviadas, []);
+    assert.ok(!t.ui.calls.some((c) => c[0] === 'openChat'));
+    assert.ok(t.ui.calls.some((c) => c[0] === 'notify' && c[1] === 'info'));
+  } finally { await t.limpar(); }
+});
+
+test('openChat: abre a conversa da demanda da chave, com o demandId vindo do estado', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    await t.host.handle('panel', { requestId: 'a', action: 'setup.fillExample', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('panel', { requestId: 'b', action: 'setup.complete', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('panel', { requestId: 'c', action: 'demand.create', payload: { title: 'Limite noturno', workflowId: 'wf-padrao' }, stateRevision: t.host.engine.revision });
+    const d = t.host.engine.state.demands.find((x) => x.title === 'Limite noturno');
+    t.ui.calls.length = 0;
+    await t.host.handle('panel', { type: 'ui', command: 'openChat', query: `@aidlc /discovery ${d.key} ` });
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'openChat'), [['openChat', { demandId: d.id }]]);
   } finally { await t.limpar(); }
 });
 
@@ -175,7 +192,8 @@ for (const tour of TOURS) {
       assert.ok(t.enviadas.some((e) => e.msg.type === 'navigate' || e.msg.type === 'state'), 'navigate ou state de demo');
       t.enviadas.length = 0;
       await t.host.handle('panel', { type: 'ui', command: 'openChat' });
-      assert.deepEqual(t.enviadas, [{ kind: 'panel', msg: { type: 'error', requestId: null, message: tour.guide ? AVISO_AINDA : AVISO_DEMO } }]); // tour guia roda nas telas reais (sem demo)
+      // O tour guia roda nas telas reais (sem demo): o openChat só avisa, sem erro nem janela.
+      assert.deepEqual(t.enviadas, tour.guide ? [] : [{ kind: 'panel', msg: { type: 'error', requestId: null, message: AVISO_DEMO } }]);
       t.enviadas.length = 0;
       await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'exit' });
       // guia (cadastro) roda nas telas reais: não há demo, então a saída só devolve a sidebar à lista de demandas.
@@ -314,17 +332,15 @@ const fakeSecrets = (token = null) => {
 const respostaApi = (status, body = {}) => async () => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 const gh = (fetch) => createGithubAuth({ fetch, clientId: 'cid-falso' });
 
-test('host: openChat segue adiado (AVISO_AINDA) e os comandos novos não são mais adiados', async () => {
+test('host: nenhum comando ui fica adiado (openChat saiu da lista)', async () => {
   const t = montar();
   try {
     await configurar(t);
     t.enviadas.length = 0;
-    await t.host.handle('panel', { type: 'ui', command: 'openChat' });
-    assert.equal(t.enviadas.at(-1).msg.message, AVISO_AINDA);
     t.enviadas.length = 0;
     await t.host.handle('panel', { type: 'ui', command: 'syncNow' });
     await t.host.handle('panel', { type: 'ui', command: 'codeDiff', demandId: 'nao', phaseId: 'existe' });
-    assert.ok(!t.enviadas.some((e) => e.msg.message === AVISO_AINDA));
+    assert.ok(!t.enviadas.some((e) => /ainda não está disponível/.test(e.msg.message || '')));
   } finally { await t.limpar(); }
 });
 
