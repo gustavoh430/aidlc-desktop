@@ -159,6 +159,16 @@ packages/ui/shell/teams.html, teams.js            ← janela do Teams simulado
 
 **Step 0 — conferir o SDK instalado antes de escrever código** (como na Task 3 do incremento 4). Registrar no plano, numa seção "Verificação do SDK do MCP": o caminho do `require` em CommonJS (esperado, com `.js`: `@modelcontextprotocol/sdk/server/mcp.js`, `…/server/stdio.js`, `…/client/index.js`, `…/inMemory.js`); a assinatura de `registerTool` com `inputSchema` em zod; o formato do resultado `{ content: [{ type: 'text', text }], structuredContent?, isError }`; o nome do cliente em `mcp.server.getClientVersion()?.name`. `zod` entra como dependência direta, com versão exata compatível com o peer do SDK. Se algo divergir, vale o que o pacote instalado faz.
 
+#### Verificação do SDK do MCP
+
+Conferido no pacote instalado (`@modelcontextprotocol/sdk` 1.32.3, `zod` 4.6.7), com testes passando:
+
+- `require` em CommonJS funciona com `.js`, como esperado: `@modelcontextprotocol/sdk/server/mcp.js` (`McpServer`), `…/server/stdio.js` (`StdioServerTransport`), `…/client/index.js` (`Client`), `…/inMemory.js` (`InMemoryTransport.createLinkedPair()`). O pacote traz `dist/cjs` e `dist/esm`.
+- `registerTool(name, { title, description, inputSchema, outputSchema?, annotations?, _meta? }, cb)`. `inputSchema` é um **objeto de formas zod** (`{ demanda: z.string() }`), não um `z.object`. O callback recebe `(args, extra)`.
+- Resultado: `{ content: [{ type: 'text', text }], structuredContent?, isError? }`. `structuredContent` sem `outputSchema` é aceito e chega ao cliente. Entrada inválida (string maior que 200, `conteudo` acima de 200 KB) volta como `isError: true`, sem chamar o callback.
+- Nome do cliente: `mcp.server.getClientVersion()?.name` (preenchido depois do `initialize`).
+- `zod`: peer do SDK é `^3.25 || ^4.0`; entra direta com `4.6.7` exata, a mesma já usada pelos SDKs dos provedores (uma cópia só na árvore).
+
 **Interfaces (Produces):**
 - **Protocolo do canal (`protocol.js`).** Uma linha JSON por mensagem, UTF-8, terminada em `\n`.
   - Linha de no máximo 2 MiB.
