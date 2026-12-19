@@ -8,6 +8,9 @@ const path = require('node:path');
 
 const TAMANHOS = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
 const build = path.join(__dirname, '..', 'build');
+const tray = path.join(__dirname, '..', 'assets', 'tray');
+// Ícones da bandeja: `tray` colorido (Windows/Linux) e `trayTemplate` monocromático (macOS, o nome termina em Template), em 1x e 2x.
+const TRAY = [['tray', 16], ['tray@2x', 32], ['trayTemplate', 16], ['trayTemplate@2x', 32]];
 
 async function renderizar() {
   const svg = fs.readFileSync(path.join(build, 'icon.svg'), 'utf8');
@@ -19,11 +22,25 @@ async function renderizar() {
   });
   await janela.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent('<!doctype html><meta charset="utf-8"><body></body>'));
   const dataUrlSvg = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  // Template: sem o fundo, só o glifo em preto sobre transparente (o macOS pinta conforme o tema da barra de menus).
+  const svgTemplate = svg.replace(/<rect [^>]*\/>\s*/, '').replace(/#22C55E/g, '#000000');
+  if (svgTemplate === svg || svgTemplate.includes('<rect')) throw new Error('Não foi possível montar o ícone Template a partir do icon.svg');
+  const dataUrlTemplate = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgTemplate);
   const script = `(async () => {
-    const img = new Image();
-    img.src = ${JSON.stringify(dataUrlSvg)};
-    await img.decode();
+    const carregar = async (src) => { const i = new Image(); i.src = src; await i.decode(); return i; };
+    const img = await carregar(${JSON.stringify(dataUrlSvg)});
+    const imgTemplate = await carregar(${JSON.stringify(dataUrlTemplate)});
     const saida = {};
+    for (const [nome, n] of ${JSON.stringify(TRAY)}) {
+      const c = document.createElement('canvas');
+      c.width = n; c.height = n;
+      const ctx = c.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.clearRect(0, 0, n, n);
+      ctx.drawImage(nome.startsWith('trayTemplate') ? imgTemplate : img, 0, 0, n, n);
+      saida[nome] = c.toDataURL('image/png');
+    }
     for (const n of ${JSON.stringify(TAMANHOS)}) {
       const c = document.createElement('canvas');
       c.width = n; c.height = n;
@@ -39,6 +56,15 @@ async function renderizar() {
   const resultado = await janela.webContents.executeJavaScript(script);
   janela.destroy();
 
+  fs.mkdirSync(tray, { recursive: true });
+  for (const [nome] of TRAY) {
+    const dataUrl = resultado[nome];
+    const prefixo = 'data:image/png;base64,';
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith(prefixo)) throw new Error(`Sem PNG para ${nome}`);
+    const png = Buffer.from(dataUrl.slice(prefixo.length), 'base64');
+    fs.writeFileSync(path.join(tray, `${nome}.png`), png);
+    console.log(`tray/${nome}.png ${png.length} bytes`);
+  }
   fs.mkdirSync(path.join(build, 'icons'), { recursive: true });
   for (const n of TAMANHOS) {
     const dataUrl = resultado[n];

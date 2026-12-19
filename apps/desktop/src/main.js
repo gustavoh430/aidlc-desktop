@@ -4,7 +4,7 @@
 // A lógica (motor, tours, roteamento) fica em host.js, que não conhece o Electron.
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents, safeStorage, shell, clipboard, net } = require('electron');
+const { app, BaseWindow, WebContentsView, protocol, ipcMain, session, dialog, Menu, screen, webContents, safeStorage, shell, clipboard, net, Tray, nativeImage, Notification } = require('electron');
 
 // 1º: pasta de dados (testes). Vem antes do lock, que vale por pasta de dados.
 // Em desenvolvimento (não empacotado) sem AIDLC_USER_DATA, usa outra pasta: não divide estado nem trava com o app instalado.
@@ -26,12 +26,17 @@ const { createJsonStore } = require('./store');
 const { resolveAppUrl, contentType } = require('./app-protocol');
 const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
+const { createControlServer } = require('./control-server');
+const { createTray } = require('./tray');
+const { planTurnNotices } = require('./turn-notices');
+const { parseDeepLink, createLinkQueue, linkDoArgv } = require('./deep-link');
 const { createConfig } = require('./config');
 const { createLogHub } = require('./log-hub');
 const { createRunEventSink } = require('./run-events');
 const { SETTINGS, createGithubAuth, safeGithubUrl, messageOf } = require('@aidlc/engine/src/host');
 const { createSecretStore } = require('./secrets');
 const { loginShellPath, mergePath } = require('./shell-env');
+const cliInstall = require('./cli-install');
 const { createProviderRegistry, cwdDoCodigo } = require('./providers');
 const { normalizarAcao, executarAcao } = require('./notice-action');
 const { checkGit } = require('./git-check');
@@ -62,6 +67,7 @@ const CANAIS_LOG = ['app', 'git', 'execucao', 'teams', 'todos'];
 const COMANDOS = {
   status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder', 'sync', 'noticeAction']),
   log: new Set(['logReady', 'logChannel']),
+  teams: new Set(['teamsReady']),
   prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout', 'listModels']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
   editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
   changes: new Set(['changesReady']), // a chave da janela vem do registro
@@ -87,6 +93,8 @@ let win = null;
 let host = null;
 let config = null;
 let hostPronto = null;
+let controle = null;
+let controlePronto = Promise.resolve();
 let ui = null;
 let registry = null; // provedor ativo (apps/desktop/src/providers.js)
 let secrets = null;
@@ -95,7 +103,7 @@ let loginGithub = null; // { userCode, verificationUri, expiresAt, ctrl }: login
 let erroConta = null;
 let focarConta = false; // a próxima mensagem `account` pede à página que role até a seção
 const views = { sidebar: null, panel: null, status: null };
-const secundarias = { log: null, prefs: null }; // { win, view, canal? }: uma janela de cada
+const secundarias = { log: null, prefs: null, teams: null }; // { win, view, canal? }: uma janela de cada
 const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode falar pelo IPC (Ruling P11)
 const editores = new Map(); // docId -> { win, view, doc, pronto, dirty, liberado, perguntando, publicando, conflito }: uma janela de editor por documento
 const mudancas = new Map(); // `demandId|phaseId` -> { win, view, payload, pronto }: uma janela de mudanças de código por fase
@@ -103,9 +111,12 @@ const pausas = new Map(); // pauseId -> { win, view, info, pronto, encerrada }: 
 const conversas = new Map(); // demandId -> { win, view, pronto }: uma janela de conversa por demanda
 let saindo = false; // a saída já foi decidida: nada mais a perguntar
 let encerrando = false; // a pergunta de saída está em andamento
+let saindoJa = false; // a saída começou (before-quit, fim da sessão): fechar a janela não pode virar "esconder"
+let tray = null; // bandeja; sem ela (falha ao criar), fechar a janela encerra o app como antes
+const APP_ID = 'com.aidlc.workbench'; // o appId do electron-builder.yml: as notificações do Windows saem com o nome do app
 let paiDialogo = null; // janela que serve de pai do ui.confirm (a do editor que pergunta)
 // sidebar/panel: a tela já mandou o primeiro `ready`; status/log/prefs: já mandaram o `*Ready`
-const pronta = { sidebar: false, panel: false, status: false, log: false, prefs: false };
+const pronta = { sidebar: false, panel: false, status: false, log: false, prefs: false, teams: false };
 let acaoAviso = null; // { label, url, timer }: ação do último aviso (R4); a URL nunca vai para a página
 let transitorio = null; // texto temporário da barra de status (ui.status)
 let timerStatus = null;
@@ -173,6 +184,29 @@ function confirmarComando({ label, command, root, signal }) {
   return p.then((r) => r.response === 0, () => false);
 }
 
+// ui.showWindow: mostra e foca a janela principal (a que o pedido do canal de controle quer ver).
+function mostrarJanela() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (process.platform === 'darwin') app.focus({ steal: true });
+}
+
+// ui.confirmDelivery: um agente externo quer gravar um artefato. Padrão "Cancelar"; fechar a caixa ou o prazo (signal) valem como recusa.
+// Só no e2e e fora do pacote: AIDLC_E2E_CONFIRM=gravar responde "Gravar" sozinho (registrado no log).
+function confirmarEntrega({ message, detail, signal }) {
+  if (!app.isPackaged && process.env.AIDLC_E2E_CONFIRM === 'gravar') {
+    log('app', '[e2e] AIDLC_E2E_CONFIRM=gravar: entrega externa confirmada sem diálogo');
+    return Promise.resolve(true);
+  }
+  mostrarJanela();
+  const opcoes = { type: 'warning', title: TITULO, buttons: ['Gravar', 'Cancelar'], defaultId: 1, cancelId: 1, noLink: true, signal, message: `AI-DLC · ${message}`, detail };
+  const pai = paiDialogo && !paiDialogo.isDestroyed() ? paiDialogo : win && !win.isDestroyed() ? win : null;
+  const p = pai ? dialog.showMessageBox(pai, opcoes) : dialog.showMessageBox(opcoes);
+  return p.then((r) => r.response === 0, () => false);
+}
+
 // ---------- Barra de status ----------
 function mensagemStatus() {
   const s = host.statusNow();
@@ -181,7 +215,7 @@ function mensagemStatus() {
 }
 
 function enviarPara(kind, msg) {
-  const v = kind === 'log' || kind === 'prefs' ? secundarias[kind] && secundarias[kind].view : views[kind];
+  const v = kind === 'log' || kind === 'prefs' || kind === 'teams' ? secundarias[kind] && secundarias[kind].view : views[kind];
   const wc = wcVivo(v);
   if (wc) wc.send('aidlc:message', msg);
 }
@@ -320,6 +354,24 @@ function abrirLog(canal) {
     return;
   }
   criarShell('log', { width: 900, height: 600, title: `${TITULO}: log` }).canal = c;
+}
+
+// Teams simulado: a janela recebe o canal e as mensagens diretas e é atualizada quando chega uma linha nova no log `teams`.
+function enviarTeams() {
+  if (secundarias.teams && pronta.teams && host) enviarPara('teams', host.teamsNow());
+}
+hub.subscribe((line) => {
+  if (line.channel === 'teams') setImmediate(enviarTeams); // depois que o estado do motor já traz o evento
+});
+
+function abrirTeams() {
+  const atual = secundarias.teams;
+  if (atual && !atual.win.isDestroyed()) {
+    mostrar(atual.win);
+    enviarTeams();
+    return;
+  }
+  criarShell('teams', { width: 720, height: 560, title: `${TITULO}: Teams simulado` });
 }
 
 function abrirPrefs(secao) {
@@ -743,6 +795,10 @@ async function tratarShell(kind, msg, info) {
     if (!secundarias.log) return;
     pronta.log = true;
     enviarPara('log', mensagemLog());
+  } else if (cmd === 'teamsReady') {
+    if (!secundarias.teams) return;
+    pronta.teams = true;
+    enviarTeams();
   } else if (cmd === 'logChannel') {
     if (!secundarias.log || !CANAIS_LOG.includes(msg.channel)) { log('app', 'logChannel: canal desconhecido'); return; }
     secundarias.log.canal = msg.channel;
@@ -898,6 +954,12 @@ function criarJanela() {
   win.on('close', (e) => {
     if (!saindo && temEditorEditavel()) { e.preventDefault(); app.quit(); }
   });
+  // Manter na bandeja ao fechar: com a bandeja viva e a saída não iniciada, fechar só esconde (depois da regra do editor).
+  win.on('close', (e) => {
+    if (e.defaultPrevented || saindoJa || saindo || !tray || !config || !config.settings().closeToTray) return;
+    e.preventDefault();
+    win.hide();
+  });
   win.on('focus', agendarStatus); // a pasta de trabalho pode ter sumido (Foco 5)
   win.on('closed', () => {
     for (const k of [...KINDS, 'status']) {
@@ -911,6 +973,41 @@ function criarJanela() {
   });
 }
 
+// ---------- Comando aidlc e MCP ----------
+function opcoesCli() {
+  return {
+    platform: process.platform, env: process.env, exec: execP,
+    cliPath: cliInstall.resolveCliPath(), controlFile: path.join(dados, 'control.json'), dev: !app.isPackaged,
+  };
+}
+
+async function instalarComando() {
+  await Promise.resolve(hostPronto).catch(() => {}); // o PATH do shell de login só entra depois do aplicarPath
+  const pai = win && !win.isDestroyed() ? win : undefined;
+  const caixa = (o) => (pai ? dialog.showMessageBox(pai, o) : dialog.showMessageBox(o));
+  try {
+    const r = await cliInstall.installCli({ ...opcoesCli(), homedir: require('node:os').homedir(), fs, execPath: process.execPath });
+    const partes = [`Comando instalado em ${r.file}.`, `Ele usa o Node de ${r.nodePath}.`];
+    if (r.pathHint) partes.push(r.pathHint);
+    else partes.push('Abra um novo terminal e rode: aidlc status');
+    await caixa({ type: 'info', title: TITULO, message: 'Comando aidlc instalado', detail: partes.join('\n\n'), buttons: ['OK'] });
+  } catch (e) {
+    await caixa({ type: 'error', title: TITULO, message: 'Não foi possível instalar o comando aidlc', detail: e && e.message ? e.message : String(e), buttons: ['OK'] });
+  }
+}
+
+async function copiarMcp(flavor) {
+  await Promise.resolve(hostPronto).catch(() => {});
+  const pai = win && !win.isDestroyed() ? win : undefined;
+  const caixa = (o) => (pai ? dialog.showMessageBox(pai, o) : dialog.showMessageBox(o));
+  try {
+    await cliInstall.copyMcpConfig({ ...opcoesCli(), flavor, fs, clipboard });
+    await caixa({ type: 'info', title: TITULO, message: 'Configuração do MCP copiada. Cole no arquivo de MCP do seu agente.', buttons: ['OK'] });
+  } catch (e) {
+    await caixa({ type: 'error', title: TITULO, message: 'Não foi possível copiar a configuração do MCP', detail: e && e.message ? e.message : String(e), buttons: ['OK'] });
+  }
+}
+
 // ---------- Menu ----------
 function montarMenu() {
   const mac = process.platform === 'darwin';
@@ -919,7 +1016,12 @@ function montarMenu() {
     { id: 'prefs', label: 'Configurações…', accelerator: acelPrefs, click: () => abrirPrefs() },
     { id: 'github', label: 'Entrar no GitHub…', click: () => abrirPrefs('conta') },
     { id: 'log', label: 'Mostrar log', click: () => abrirLog('app') },
+    { id: 'teams', label: 'Mostrar Teams simulado', click: () => abrirTeams() },
     { id: 'folder', label: 'Escolher pasta de trabalho…', click: () => { escolherPasta().catch((e) => log('app', `erro ao escolher a pasta: ${e.message}`)); } },
+    { type: 'separator' },
+    { id: 'cli', label: 'Instalar o comando aidlc no terminal…', click: () => { instalarComando().catch((e) => log('app', `erro ao instalar o comando: ${e && e.message}`)); } },
+    { id: 'mcp', label: 'Copiar configuração do MCP (Claude Code e Cursor)', click: () => { copiarMcp('mcpServers').catch((e) => log('app', `erro ao copiar o MCP: ${e && e.message}`)); } },
+    { id: 'mcp-vscode', label: 'Copiar configuração do MCP (VS Code)', click: () => { copiarMcp('servers').catch((e) => log('app', `erro ao copiar o MCP: ${e && e.message}`)); } },
   ];
   if (mac) {
     // `{ role: 'appMenu' }` não aceita itens extras: o submenu é montado à mão.
@@ -968,17 +1070,48 @@ function montarMenu() {
 }
 
 // ---------- Ciclo de vida ----------
-app.on('second-instance', () => {
+// Links aidlc:// (só navegam dentro do app). Ficam guardados até o host estar pronto (`linkFila.ready()` depois de hostPronto).
+async function aplicarLink(raw) {
+  const link = parseDeepLink(raw);
+  mostrarJanela();
+  if (!link) {
+    log('app', `link aidlc:// inválido ignorado: ${String(raw).slice(0, 80)}`);
+    if (ui) ui.notify('warn', 'Link do AI-DLC inválido.');
+    return;
+  }
+  if (link.kind === 'open') return;
+  const r = await host.integration.open({ demanda: link.key });
+  if (r && r.ok) return;
+  const texto = r && r.code === 'NOT_FOUND' ? `Link do AI-DLC: a demanda ${link.key} não existe nesta squad.` : `Link do AI-DLC: ${(r && r.message) || 'não foi possível abrir.'}`;
+  log('app', `link aidlc://demanda/${link.key} não aplicado: ${r && r.code}`);
+  ui.notify('warn', texto);
+}
+const linkFila = createLinkQueue({ apply: aplicarLink });
+
+// macOS entrega o link por `open-url` (também antes de `ready`); Windows e Linux, pelo argv da abertura.
+app.on('open-url', (e, url) => { e.preventDefault(); linkFila.push(url); });
+const linkInicial = linkDoArgv(process.argv);
+if (linkInicial) linkFila.push(linkInicial);
+
+app.on('second-instance', (_e, argv) => {
+  const l = linkDoArgv(argv);
+  if (l) linkFila.push(l); // o aplicar já mostra a janela
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
 });
 
-app.on('window-all-closed', () => app.quit());
+// Com a bandeja viva a janela só se esconde; sem ela, fechar tudo encerra o app.
+app.on('window-all-closed', () => { if (!tray) app.quit(); });
+// macOS: clique no Dock traz a janela de volta.
+app.on('activate', () => mostrarJanela());
+// Windows: desligar o computador ou sair da sessão não pode ficar preso na janela escondida.
+app.on('session-end', () => { saindoJa = true; });
 
 app.on('before-quit', (e) => {
   if (saindo) return;
+  saindoJa = true;
   e.preventDefault();
   if (encerrando) return;
   encerrando = true;
@@ -987,7 +1120,7 @@ app.on('before-quit', (e) => {
     .catch((err) => { log('app', `erro ao liberar travas na saída: ${err && err.message ? err.message : err}`); return false; })
     .then((ok) => {
       encerrando = false;
-      if (!ok) return;
+      if (!ok) { saindoJa = false; return; }
       saindo = true;
       salvarJanela(); // app.exit não emite `close` na janela
       try {
@@ -1000,13 +1133,15 @@ app.on('before-quit', (e) => {
       } catch (err) {
         log('app', `erro ao encerrar o provedor: ${err.message}`);
       }
-      Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush()]).then(() => app.exit(0));
+      if (tray) { tray.dispose(); tray = null; }
+      // O canal de controle fecha (e apaga o control.json) antes do app.exit.
+      Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush(), controlePronto.then(() => controle && controle.stop())]).then(() => app.exit(0));
     });
 });
 
 const execP = (file, args, opts) => new Promise((resolve, reject) => {
   // spawn (e não execFile): stdin fechado e conclusão no 'exit', sem esperar um daemon que herdou a saída.
-  const filho = spawn(file, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+  const filho = spawn(file, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, ...(opts && opts.env ? { env: opts.env } : {}) });
   let stdout = '';
   let fim = false;
   const encerrar = (fn, v) => { if (fim) return; fim = true; clearTimeout(t); fn(v); };
@@ -1051,6 +1186,7 @@ function criarGithub() {
 }
 
 app.whenReady().then(() => {
+  if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
@@ -1070,6 +1206,7 @@ app.whenReady().then(() => {
     showConflict: mostrarConflito,
     closeDocument: fecharDocumento,
     openLog: abrirLog,
+    openTeams: abrirTeams,
     openExternal: (url) => { const u = safeGithubUrl(url); if (u) shell.openExternal(u); },
     openSalvaged: abrirSalvos,
     showRepoFlow: () => send('panel', { type: 'repoFlow' }),
@@ -1080,7 +1217,28 @@ app.whenReady().then(() => {
     openChat: abrirChat,
     askPause: abrirPausa,
     closePause: fecharPausa,
+    showWindow: mostrarJanela,
+    confirmDelivery: confirmarEntrega,
+    // "Sua vez": a bandeja mostra as vezes minhas e as novas viram notificação (planejadas em turn-notices.js).
+    turnsChanged: ({ added, turns }) => {
+      if (!tray) return;
+      tray.update(turns);
+      tray.notify(planTurnNotices(added));
+    },
   };
+  try {
+    tray = createTray({
+      Tray, Menu, nativeImage, Notification, platform: process.platform,
+      iconDir: path.join(__dirname, '..', 'assets', 'tray'),
+      enabled: () => config.settings().notifyTurn,
+      onOpen: mostrarJanela,
+      onDemand: (demandId) => { Promise.resolve(host.integration.open({ demanda: demandId })).catch((e) => log('app', `erro ao abrir a demanda: ${e && e.message}`)); },
+      onQuit: () => app.quit(),
+    });
+  } catch (e) {
+    tray = null; // sem bandeja (por exemplo, Linux sem suporte): fechar a janela encerra o app
+    log('app', `bandeja indisponível: ${e && e.message}`);
+  }
   // Só no e2e e fora do pacote: deixa o teste chamar as portas `ui` (por exemplo, um aviso com ação) sem montar uma entrega inteira.
   if (!app.isPackaged && process.env.AIDLC_E2E_UI === '1') globalThis.__aidlcUi = ui;
   secrets = criarCofre();
@@ -1107,6 +1265,17 @@ app.whenReady().then(() => {
     const g = await checkGit({ platform: process.platform, env: process.env, exec: execP, gitBin });
     return host.init({ gitOk: g.ok, gitMessage: g.ok ? null : g.message });
   })();
+  // Canal de controle (comando `aidlc` e MCP): só liga depois que o motor está pronto; sem ele o app segue normal.
+  controle = createControlServer({
+    userData: dados,
+    log: (l) => log('app', l),
+    handler: (method, params) => host.integration[method](params),
+  });
+  // Só o app instalado (ou o dev com AIDLC_DEV_PROTOCOL=1) vira o cliente do esquema aidlc://: o e2e e o CI não mexem no registro.
+  if (app.isPackaged) app.setAsDefaultProtocolClient('aidlc');
+  else if (process.env.AIDLC_DEV_PROTOCOL === '1' && process.argv[1]) app.setAsDefaultProtocolClient('aidlc', process.execPath, [path.resolve(process.argv[1])]);
+  hostPronto.then(() => linkFila.ready(), () => {});
+  controlePronto = hostPronto.then(() => controle.start()).catch((e) => { log('app', `canal de controle desligado: ${e && e.message}`); });
   hostPronto.catch((e) => {
     dialog.showErrorBox(TITULO, `Não foi possível ler os dados do app: ${e && e.message ? e.message : e}. Nada foi alterado.`);
     app.exit(1);

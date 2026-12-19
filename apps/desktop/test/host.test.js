@@ -39,6 +39,10 @@ function montar(opts = {}) {
     openChat(i) { this.calls.push(['openChat', i]); },
     askPause(p) { this.calls.push(['askPause', p]); },
     closePause(id) { this.calls.push(['closePause', id]); },
+    showWindow() { this.calls.push(['showWindow']); },
+    confirmDelivery: async (req) => { ui.calls.push(['confirmDelivery', req]); return opts.confirmDelivery === undefined ? false : opts.confirmDelivery; },
+    turnsChanged(c) { this.calls.push(['turnsChanged', c]); },
+    openTeams() { this.calls.push(['openTeams']); },
   };
   const config = createConfig(createJsonStore(path.join(pasta, 'config.json')));
   const host = createHost({
@@ -92,6 +96,19 @@ test('ação desconhecida: erro, sem chamar o motor', async () => {
     await t.host.handle('panel', { requestId: 'x', action: 'nao.existe', payload: {}, stateRevision: 0 });
     assert.equal(t.enviadas.length, 1);
     assert.deepEqual(t.enviadas[0], { kind: 'panel', msg: { type: 'error', requestId: 'x', message: 'Ação desconhecida.' } });
+  } finally { await t.limpar(); }
+});
+
+test('phase.deliver não está na lista de ações das páginas: só o serviço de integração a chama', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    for (const kind of ['panel', 'sidebar']) {
+      t.enviadas.length = 0;
+      await t.host.handle(kind, { requestId: 'd1', action: 'phase.deliver', payload: { demandId: 'dm-pix-123', phaseId: 'ph-solution', content: 'x' }, stateRevision: 0 });
+      assert.deepEqual(t.enviadas, [{ kind, msg: { type: 'error', requestId: 'd1', message: 'Ação desconhecida.' } }]);
+    }
   } finally { await t.limpar(); }
 });
 
@@ -265,12 +282,13 @@ test('host: openFailureLog sem falha avisa com info', async () => {
   } finally { await t.limpar(); }
 });
 
-test('host: showTeamsLog abre o log teams', async () => {
+test('host: showTeamsLog abre a janela do Teams simulado', async () => {
   const t = montar();
   try {
     await t.host.init();
     await t.host.handle('panel', { type: 'ui', command: 'showTeamsLog' });
-    assert.deepEqual(t.ui.calls.find((c) => c[0] === 'openLog'), ['openLog', 'teams']);
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'openTeams'), [['openTeams']]);
+    assert.equal(t.ui.calls.filter((c) => c[0] === 'openLog').length, 0);
   } finally { await t.limpar(); }
 });
 
@@ -657,4 +675,121 @@ test('host: as portas novas da execução são conferidas na montagem', () => {
     assert.throws(mk({ notify() {} }, () => null), /Portas faltando: ui\.runEvent, ui\.confirmCommand, ui\.askPause, ui\.closePause/);
     assert.throws(mk({ notify() {}, runEvent() {}, confirmCommand() {}, askPause() {}, closePause() {} }, undefined), /Portas faltando: getProvider/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('host: expõe o serviço de integração; open mostra a janela e navega a barra lateral', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    assert.equal(typeof t.host.integration.status, 'function');
+    await t.host.handle('sidebar', { requestId: 'ex', action: 'setup.fillExample', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('sidebar', { requestId: 'co', action: 'setup.complete', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('sidebar', { requestId: 'dc', action: 'demand.create', payload: { title: 'Limite noturno', workflowId: 'wf-padrao' }, stateRevision: t.host.engine.revision });
+    const st = await t.host.integration.status({});
+    assert.equal(st.ok, true);
+    assert.ok(st.demands.length > 0);
+    t.ui.calls.length = 0; t.enviadas.length = 0;
+    const key = st.demands[0].key;
+    assert.deepEqual(await t.host.integration.open({ demanda: key }), { ok: true });
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'showWindow'), [['showWindow']]);
+    const id = t.host.engine.state.demands.find((d) => d.key === key).id;
+    assert.deepEqual(t.enviadas.filter((e) => e.msg.type === 'navigate'), [{ kind: 'sidebar', msg: { type: 'navigate', screen: 'lifecycle', params: { demandId: id } } }]);
+    // sem demanda: só mostra a janela
+    t.ui.calls.length = 0; t.enviadas.length = 0;
+    await t.host.integration.open({});
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'showWindow'), [['showWindow']]);
+    assert.equal(t.enviadas.filter((e) => e.msg.type === 'navigate').length, 0);
+  } finally { await t.limpar(); }
+});
+
+test('host: entrega externa recusada durante o tour (modo demonstração); sem showWindow/confirmDelivery a montagem falha', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'start', tourId: TOURS.find((x) => !x.guide).id });
+    const r = await t.host.integration.deliver({ demanda: 'X', fase: 'y', conteudo: 'z' });
+    assert.equal(r.ok, false);
+    assert.equal(r.code, 'DEMO');
+    assert.equal(t.ui.calls.filter((c) => c[0] === 'confirmDelivery').length, 0);
+  } finally { await t.limpar(); }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-host-'));
+  try {
+    const ui = { notify() {}, confirm: async () => true, runEvent() {}, confirmCommand: async () => false, askPause() {}, closePause() {} };
+    assert.throws(() => createHost({
+      stateStore: createJsonStore(path.join(dir, 's.json')), prefsStore: createJsonStore(path.join(dir, 'p.json')),
+      send() {}, confirm: async () => true, log() {}, ui, config: createConfig(createJsonStore(path.join(dir, 'c.json'))),
+      getProvider: () => createFakeProvider(),
+    }), /Portas faltando: ui\.showWindow, ui\.confirmDelivery/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- Bandeja e "Sua vez" (Task 8) ----------
+const vezes = (t) => t.ui.calls.filter((c) => c[0] === 'turnsChanged').map((c) => c[1]);
+
+test('host: abrir o app não notifica (a primeira leitura é a base); a nova vez depois de uma ação chega uma vez', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    assert.ok(vezes(t).every((v) => v.added.length === 0), 'nada novo ao abrir');
+    t.ui.calls.length = 0;
+    await rodar(t);
+    await esperaFase(t, 'review');
+    await new Promise((r) => setTimeout(r, 100));
+    const novas = vezes(t).filter((v) => v.added.length);
+    assert.equal(novas.length, 1, JSON.stringify(vezes(t).map((v) => v.added.map((a) => a.phaseId + ':' + a.kind))));
+    assert.deepEqual(novas[0].added.map((a) => [a.phaseId, a.kind]), [['ph-solution', 'approve']]);
+    assert.ok(Array.isArray(novas[0].turns) && Array.isArray(novas[0].removed));
+  } finally { await t.limpar(); }
+});
+
+test('host: modo demonstração (tour) não emite vezes e a leitura seguinte é uma nova base', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'start', tourId: TOURS.find((x) => !x.guide).id });
+    t.ui.calls.length = 0;
+    await t.host.engine.handle({ requestId: 'r', action: 'phase.run', payload: { demandId: 'dm-pix-123', phaseId: 'ph-solution' }, stateRevision: t.host.engine.revision });
+    await esperaFase(t, 'review');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(vezes(t), []);
+  } finally { await t.limpar(); }
+});
+
+test('host: trocar o membro atual atualiza a bandeja (mine muda) sem vezes novas para notificar', async () => {
+  const t = montar();
+  try {
+    await prontoParaExecutar(t); // mb-bruno
+    const antes = t.host.engine.state.workspace.currentMemberId;
+    t.ui.calls.length = 0;
+    const outro = t.host.engine.state.workspace.members.find((m) => m.id !== antes).id;
+    await t.host.handle('sidebar', { requestId: 'sw', action: 'settings.save', payload: { ...t.host.engine.state.workspace, currentMemberId: outro }, stateRevision: t.host.engine.revision });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.notEqual(t.host.engine.state.workspace.currentMemberId, antes, 'o membro mudou');
+    const v = vezes(t);
+    assert.equal(v.length, 1);
+    assert.deepEqual(v[0].added, []);
+    assert.deepEqual(v[0].removed, []);
+    assert.ok(v[0].turns.length > 0 && v[0].turns.some((x) => x.mine !== undefined));
+  } finally { await t.limpar(); }
+});
+
+test('host: nova vez gera mensagem direta para as pessoas do papel e linha no log teams', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    assert.deepEqual(t.host.teamsNow().direct, []);
+    t.logs.length = 0;
+    await rodar(t);
+    await esperaFase(t, 'review');
+    await new Promise((r) => setTimeout(r, 100));
+    const tn = t.host.teamsNow();
+    assert.equal(tn.type, 'teams');
+    assert.equal(tn.direct.length, 1);
+    assert.match(tn.direct[0].text, /^Sua vez: .+ · .+ \(revisar\)\.$/);
+    assert.ok(tn.direct[0].to.length > 0 && typeof tn.direct[0].at === 'string');
+    assert.ok(t.logs.some((l) => /^\[Teams simulado → mensagem direta para .+\] Sua vez: .+ \(revisar\)\.$/.test(l)));
+    assert.ok(tn.messages.every((m) => typeof m.text === 'string' && typeof m.at === 'string') && tn.messages.length <= 100);
+  } finally { await t.limpar(); }
 });

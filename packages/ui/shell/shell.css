@@ -72,3 +72,12 @@ body.chat .erro { color: var(--danger, var(--fg)); }
 .chat-rodape { padding: var(--s8) var(--s16) var(--s12); border-top: 1px solid var(--border); }
 .chat-rodape textarea { width: 100%; }
 .chat-botoes { display: flex; gap: var(--s8); margin-top: var(--s8); flex-wrap: wrap; }
+
+body.teams { background: var(--bg); color: var(--fg); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.teams-corpo { flex: 1; overflow: auto; padding: var(--s12) var(--s16); }
+.teams-corpo h2 { margin: var(--s12) 0 var(--s8); }
+.teams-lista { list-style: none; margin: 0; padding: 0; }
+.teams-msg { padding: var(--s4) 0; border-bottom: 1px solid var(--border); word-break: break-word; }
+.teams-msg .hora { color: var(--fg-muted); font-family: var(--mono); font-size: 11px; }
+.teams-vazio { color: var(--fg-muted); padding: var(--s4) 0; }
+.teams-rodape { padding: var(--s8) var(--s16); background: var(--surface); border-top: 1px solid var(--border); color: var(--fg-muted); font-size: 11px; }

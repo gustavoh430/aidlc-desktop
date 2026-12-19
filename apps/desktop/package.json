@@ -6,7 +6,9 @@
   "license": "UNLICENSED",
   "main": "src/main.js",
   "dependencies": {
+    "@aidlc/cli": "0.0.0",
     "@aidlc/engine": "0.0.0",
+    "@aidlc/mcp": "0.0.0",
     "@aidlc/providers": "0.0.0",
     "@aidlc/ui": "0.0.0",
     "electron-log": "5.4.4"
