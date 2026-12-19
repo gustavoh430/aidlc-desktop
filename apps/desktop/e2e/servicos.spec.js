@@ -8,8 +8,7 @@ const path = require('node:path');
 const CWD = path.resolve(__dirname, '..');
 const RAIZ = path.resolve(CWD, '..', '..');
 
-// No Windows os clones gerenciados vão para %LOCALAPPDATA%\aidlc\r: aponta para uma pasta temporária, ao lado do userData, para não sujar a do usuário.
-const pastasDoSistema = (userData) => ({ LOCALAPPDATA: `${userData}-local`, APPDATA: `${userData}-roaming` });
+const { pastasDoSistema } = require('./pastas-do-sistema');
 
 function ambiente(userData) {
   const env = { ...process.env, AIDLC_USER_DATA: userData, ...pastasDoSistema(userData) };

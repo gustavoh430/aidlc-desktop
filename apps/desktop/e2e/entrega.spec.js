@@ -27,8 +27,7 @@ const git = (args, cwd) => execFileSync('git', args, { cwd, env: envGit(), encod
 const achar = (a, sufixo) => a.windows().find((p) => p.url().endsWith(sufixo));
 const dir = (n) => { const d = path.join(base, 'Entrega-Ação', `${n}-${++seq}`); fs.mkdirSync(d, { recursive: true }); return d; };
 
-// No Windows os clones gerenciados vão para %LOCALAPPDATA%\aidlc\r: aponta para uma pasta temporária, ao lado do userData, para não sujar a do usuário.
-const pastasDoSistema = (userData) => ({ LOCALAPPDATA: `${userData}-local`, APPDATA: `${userData}-roaming` });
+const { pastasDoSistema } = require('./pastas-do-sistema');
 
 function ambiente(userData) {
   const env = { ...envGit(), AIDLC_USER_DATA: userData, ...pastasDoSistema(userData) };
@@ -217,10 +216,10 @@ test('por aplicação, com a pasta de trabalho em outro repositório: o PR sai d
   await expect.poll(() => git(['branch', '--list', 'aidlc/*'], apiBare) && git(['branch', '--list', 'aidlc/*'], appBare), { timeout: 90_000 }).toMatch(/aidlc\//);
   expect(git(['branch', '--list', 'aidlc/*'], apiBare)).toMatch(/aidlc\//);
   expect(git(['show', `${git(['branch', '--list', 'aidlc/*'], apiBare).replace('*', '').trim()}:src/Limite.java`], apiBare)).toContain('class X');
-  // A pasta de trabalho (outro repositório) não foi tocada, e os clones gerenciados ficam em userData.
+  // A pasta de trabalho (outro repositório) não foi tocada, e os clones das aplicações ficam na raiz gerenciada (no Windows, em %LOCALAPPDATA%).
   expect(git(['branch', '--list'], outro)).not.toMatch(/aidlc/);
   expect(git(['status', '--porcelain'], outro)).toBe('');
-  for (const r of [apiBare, appBare]) expect(fs.existsSync(appCloneParent(r, { storageDir: s.ud, platform: process.platform }))).toBe(true);
+  for (const r of [apiBare, appBare]) expect(fs.existsSync(appCloneParent(r, { storageDir: s.ud, platform: process.platform, env: pastasDoSistema(s.ud) }))).toBe(true);
   await fechar();
 });
 

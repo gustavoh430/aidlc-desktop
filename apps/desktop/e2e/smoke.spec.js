@@ -11,8 +11,7 @@ const CWD = path.resolve(__dirname, '..');
 const RAIZ = path.resolve(CWD, '..', '..');
 const BALAO = '.tour-pop:not([hidden])'; // de packages/ui/media/tour.js
 
-// No Windows os clones gerenciados vão para %LOCALAPPDATA%\aidlc\r: aponta para uma pasta temporária, ao lado do userData, para não sujar a do usuário.
-const pastasDoSistema = (userData) => ({ LOCALAPPDATA: `${userData}-local`, APPDATA: `${userData}-roaming` });
+const { pastasDoSistema } = require('./pastas-do-sistema');
 
 // O terminal do VS Code herda ELECTRON_RUN_AS_NODE, que faz o Electron subir como Node.
 function ambiente(userData) {
