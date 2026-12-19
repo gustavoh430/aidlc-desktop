@@ -79,8 +79,8 @@ jobs:
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
-          # Lê todos os resumos (engine, mcp, providers, cli e desktop, no mínimo 5); soma mínima = 208 (engine) + 10 (mcp) + 66 (providers) + 9 (cli) + 226 (desktop) = 519.
-          min=519
+          # Lê todos os resumos (engine, mcp, providers, cli e desktop, no mínimo 5); soma mínima = 208 (engine) + 10 (mcp) + 66 (providers) + 10 (cli) + 227 (desktop) = 521.
+          min=521
           limpo=$(tr -d '\r' < test-output.txt)
           get() { printf '%s\n' "$limpo" | grep -E "^(ℹ|#) $1 [0-9]+" | grep -Eo '[0-9]+$' || true; }
           totais=$(get tests); falhas=$(get fail)
@@ -203,6 +203,51 @@ jobs:
           versao=$(node "$cli" --version)
           echo "aidlc --version -> $versao (esperado $esperado)"
           [ "$versao" = "$esperado" ] || { echo "::error::Versão do comando no pacote: $versao (esperado $esperado)."; exit 1; }
+          # MCP por stdio no pacote: initialize + initialized + tools/list devolve as 5 ferramentas.
+          saida=$(printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | (AIDLC_CONTROL_FILE="$RUNNER_TEMP/nao-existe.json" node "$cli" mcp & pid=$!; sleep 8; kill $pid 2>/dev/null; wait $pid 2>/dev/null) || true)
+          for t in aidlc_status aidlc_proximo_passo aidlc_ler_artefato aidlc_entregar_passo aidlc_abrir; do
+            echo "$saida" | grep -q "\"$t\"" || { echo "::error::Ferramenta MCP ausente no pacote: $t"; exit 1; }
+          done
+      - name: Comando aidlc e MCP no pacote (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $cli = (Resolve-Path 'apps/desktop/release/win-unpacked/resources/app.asar.unpacked/node_modules/@aidlc/cli/src/cli.js').Path
+          $esperado = (node -p "require('./apps/cli/package.json').version").Trim()
+          $versao = (node $cli --version).Trim()
+          Write-Host "aidlc --version -> $versao (esperado $esperado)"
+          if ($versao -ne $esperado) { Write-Error "Versão do comando no pacote: $versao (esperado $esperado)."; exit 1 }
+          # MCP por stdio no pacote: initialize + initialized + tools/list devolve as 5 ferramentas.
+          $env:AIDLC_CONTROL_FILE = Join-Path $env:RUNNER_TEMP 'nao-existe.json'
+          $linhas = @(
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}',
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+          )
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = (Get-Command node).Source
+          $psi.ArgumentList.Add($cli); $psi.ArgumentList.Add('mcp')
+          $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.UseShellExecute = $false
+          $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          foreach ($l in $linhas) { $proc.StandardInput.WriteLine($l) }
+          $proc.StandardInput.Flush()
+          $saida = ''
+          $fim = (Get-Date).AddSeconds(20)
+          while ((Get-Date) -lt $fim -and $saida -notmatch '"id":2') {
+            $t = $proc.StandardOutput.ReadLineAsync()
+            if ($t.Wait(5000)) { $saida += $t.Result + "`n" }
+          }
+          $proc.Kill()
+          foreach ($n in 'aidlc_status', 'aidlc_proximo_passo', 'aidlc_ler_artefato', 'aidlc_entregar_passo', 'aidlc_abrir') {
+            if ($saida -notmatch [regex]::Escape("`"$n`"")) { Write-Error "Ferramenta MCP ausente no pacote: $n"; exit 1 }
+          }
       - name: Enviar instalador
         uses: actions/upload-artifact@v7
         with:

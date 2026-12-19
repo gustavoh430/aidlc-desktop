@@ -207,6 +207,16 @@ test('install: Windows acrescenta a pasta uma vez só; PATH de 1500 caracteres v
   assert.ok(reg.chamadas.every((c) => !/setx/i.test(c.file)));
 });
 
+test('install: Windows com falha do PowerShell grava o .cmd e devolve pathOk false com a dica em pt-BR', async () => {
+  const reg = fakeRegistry('C:\\x');
+  const args = winBase(reg, { exec: async (file, a) => { if (file === 'powershell') throw new Error('saiu com 1'); return reg.exec(file, a); } });
+  const r = await installCli(args);
+  assert.equal(r.file, `${BIN}\\aidlc.cmd`);
+  assert.equal(r.pathOk, false);
+  assert.equal(r.pathHint, `O comando foi gravado, mas não foi possível pôr a pasta no PATH do usuário. Acrescente esta pasta ao PATH: ${BIN}`);
+  assert.ok(args.fs.gravados.some((g) => g.op === 'write'), 'o .cmd foi gravado');
+});
+
 test('mcpConfig: os dois formatos com nodePath e args [cliPath, "mcp"]; env só com dev', () => {
   const base = { nodePath: '/n/node', cliPath: '/c/cli.js', controlFile: '/d/control.json' };
   assert.deepEqual(JSON.parse(mcpConfig({ ...base, dev: false, flavor: 'mcpServers' })), { mcpServers: { aidlc: { command: '/n/node', args: ['/c/cli.js', 'mcp'] } } });

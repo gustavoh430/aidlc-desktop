@@ -6,7 +6,7 @@ const { formatResult } = require('../src/format');
 test('format: status mostra a vez de cada fase', () => {
   const t = formatResult('status', { demands: [{ key: 'AB-1', title: 'Login', phases: [
     { key: 'req', name: 'Requisitos', statusLabel: 'Pronta', turn: { kind: 'execute', mine: true, people: ['Ana'] } },
-    { key: 'des', name: 'Design', statusLabel: 'Em revisão', turn: { kind: 'review', mine: false, people: ['Bia', 'Caio'] } },
+    { key: 'des', name: 'Design', statusLabel: 'Em revisão', turn: { kind: 'approve', mine: false, people: ['Bia', 'Caio'] } },
     { key: 'cod', name: 'Código', statusLabel: 'Bloqueada', turn: null },
   ] }] });
   assert.match(t, /AB-1 · Requisitos: Pronta — Sua vez \(executar\)/);

@@ -90,7 +90,7 @@ aidlc entregar AB-123 requisitos requisitos.md   # entrega o artefato (use - par
 O servidor MCP (`aidlc mcp`, por stdio) oferece `aidlc_status`, `aidlc_proximo_passo`, `aidlc_ler_artefato`, `aidlc_entregar_passo` e `aidlc_abrir`. Veja [packages/mcp/README.md](packages/mcp/README.md). No menu do app:
 
 1. Escolha **Copiar configuração do MCP (Claude Code e Cursor)** ou **Copiar configuração do MCP (VS Code)**.
-2. Cole o conteúdo no arquivo de MCP do agente: `.mcp.json` do projeto ou `claude mcp add-json` no Claude Code, `~/.cursor/mcp.json` no Cursor, `.vscode/mcp.json` no VS Code.
+2. Cole o JSON copiado no arquivo de MCP do agente: `.mcp.json` do projeto no Claude Code, `~/.cursor/mcp.json` no Cursor, `.vscode/mcp.json` no VS Code. Se preferir a linha de comando do Claude Code, use só o objeto interno: `claude mcp add-json aidlc '<o objeto de "aidlc" do JSON copiado>'`.
 
 ### Links `aidlc://`
 
@@ -102,7 +102,7 @@ O app põe um ícone na bandeja (Windows) ou na barra de menus (macOS) e avisa c
 
 ### Teams simulado
 
-**Mostrar Teams simulado** (menu do app, ou o menu da bandeja) abre uma janela própria com o canal da squad e as mensagens diretas. É uma simulação: nenhuma mensagem é enviada a lugar nenhum.
+**Mostrar Teams simulado** (menu do app: **AI-DLC Workbench** no macOS, **Arquivo** no Windows; não está no menu da bandeja, que tem Abrir, Sua vez e Sair) abre uma janela própria com o canal da squad e as mensagens diretas. É uma simulação: nenhuma mensagem é enviada a lugar nenhum.
 
 ## Problemas comuns
 

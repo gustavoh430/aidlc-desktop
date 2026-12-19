@@ -1,7 +1,7 @@
 'use strict';
 // Texto pt-BR legível para cada método do canal (sem cores: o CLI reaproveita).
 
-const KIND_PT = { execute: 'executar', review: 'revisar' };
+const KIND_PT = { execute: 'executar', approve: 'revisar' };
 const kindPt = (k) => KIND_PT[k] || String(k || '');
 const people = (p) => (Array.isArray(p) && p.length ? p.join(', ') : 'ninguém definido');
 

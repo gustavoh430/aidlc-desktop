@@ -123,7 +123,13 @@ async function installCli({ platform = process.platform, env = process.env, home
     return { file, nodePath: node.path, pathOk, pathHint: pathOk ? null : hintFor(env.SHELL, home) };
   }
   fs.writeFileSync(file, content, 'utf8'); // UTF-8 sem BOM
-  await pathWindows({ env, exec, bin: p.dirname(file) });
+  const bin = p.dirname(file);
+  try {
+    await pathWindows({ env, exec, bin });
+  } catch {
+    // O lançador já foi gravado: só o PATH do usuário falhou.
+    return { file, nodePath: node.path, pathOk: false, pathHint: `O comando foi gravado, mas não foi possível pôr a pasta no PATH do usuário. Acrescente esta pasta ao PATH: ${bin}` };
+  }
   return { file, nodePath: node.path, pathOk: true, pathHint: null };
 }
 

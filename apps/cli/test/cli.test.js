@@ -30,7 +30,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-cli-'));
 
 const STATUS = {
   demands: [{ key: 'DEM-1', title: 'Login', phases: [
-    { name: 'Requisitos', status: 'in_review', statusLabel: 'Em revisão', turn: { mine: true, kind: 'review', people: ['ana'] } },
+    { name: 'Requisitos', status: 'in_review', statusLabel: 'Em revisão', turn: { mine: true, kind: 'approve', people: ['ana'] } },
     { name: 'Design', status: 'pending', statusLabel: 'Pendente', turn: { mine: false, kind: 'execute', people: ['bia'] } },
   ] }],
 };
@@ -171,5 +171,38 @@ test('cli: mcp inicia o servidor stdio', async () => {
     assert.equal(reply.result.serverInfo.name, 'aidlc');
   } finally {
     child.kill();
+  }
+});
+
+test('cli: saída grande (>64 KB) em pipe chega inteira (sem process.exit truncando)', async () => {
+  const dir = tmp();
+  const sock = process.platform === 'win32' ? `\\\\.\\pipe\\aidlc-test-${crypto.randomBytes(6).toString('hex')}` : path.join(dir, 'g.sock');
+  const GRANDE = 300000;
+  const sockets = new Set();
+  const server = net.createServer((c) => {
+    sockets.add(c);
+    c.on('error', () => {});
+    const dec = createLineDecoder((m) => {
+      c.write(encode({ v: 1, id: m.id, ok: true, result: { fileName: 'a.md', version: 1, state: 'ok', content: 'x'.repeat(GRANDE) } }));
+    });
+    c.on('data', (d) => dec.push(d));
+  });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(sock, resolve); });
+  try {
+    const file = path.join(dir, 'control.json');
+    fs.writeFileSync(file, JSON.stringify({ v: 1, path: sock, token: TOKEN, pid: 1 }));
+    const child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'cli.js'), 'ler', 'DEM-1', 'Requisitos'], {
+      env: { ...process.env, AIDLC_CONTROL_FILE: file }, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let bytes = 0;
+    child.stdout.on('data', (d) => { bytes += d.length; });
+    let err = '';
+    child.stderr.on('data', (d) => { err += d; });
+    const code = await new Promise((resolve, reject) => { child.on('error', reject); child.on('close', resolve); });
+    assert.equal(code, 0, err);
+    assert.ok(bytes >= GRANDE, `saída truncada: ${bytes} bytes`);
+  } finally {
+    for (const s of sockets) s.destroy();
+    server.close();
   }
 });

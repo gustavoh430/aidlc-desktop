@@ -171,10 +171,10 @@ async function main(argv, { stdout = process.stdout, stderr = process.stderr, st
 
 if (require.main === module) {
   main(process.argv.slice(2)).then(
-    (code) => process.exit(code),
+    (code) => { process.exitCode = code; }, // sem process.exit: ele truncaria a saída em pipe (64 KB)
     (e) => {
       process.stderr.write(`${(e && e.message) || 'Erro inesperado.'}\n`);
-      process.exit(1);
+      process.exitCode = 1;
     },
   );
 }
