@@ -39,6 +39,8 @@ function montar(opts = {}) {
     openChat(i) { this.calls.push(['openChat', i]); },
     askPause(p) { this.calls.push(['askPause', p]); },
     closePause(id) { this.calls.push(['closePause', id]); },
+    showWindow() { this.calls.push(['showWindow']); },
+    confirmDelivery: async (req) => { ui.calls.push(['confirmDelivery', req]); return opts.confirmDelivery === undefined ? false : opts.confirmDelivery; },
   };
   const config = createConfig(createJsonStore(path.join(pasta, 'config.json')));
   const host = createHost({
@@ -669,5 +671,53 @@ test('host: as portas novas da execução são conferidas na montagem', () => {
     });
     assert.throws(mk({ notify() {} }, () => null), /Portas faltando: ui\.runEvent, ui\.confirmCommand, ui\.askPause, ui\.closePause/);
     assert.throws(mk({ notify() {}, runEvent() {}, confirmCommand() {}, askPause() {}, closePause() {} }, undefined), /Portas faltando: getProvider/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('host: expõe o serviço de integração; open mostra a janela e navega a barra lateral', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    assert.equal(typeof t.host.integration.status, 'function');
+    await t.host.handle('sidebar', { requestId: 'ex', action: 'setup.fillExample', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('sidebar', { requestId: 'co', action: 'setup.complete', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('sidebar', { requestId: 'dc', action: 'demand.create', payload: { title: 'Limite noturno', workflowId: 'wf-padrao' }, stateRevision: t.host.engine.revision });
+    const st = await t.host.integration.status({});
+    assert.equal(st.ok, true);
+    assert.ok(st.demands.length > 0);
+    t.ui.calls.length = 0; t.enviadas.length = 0;
+    const key = st.demands[0].key;
+    assert.deepEqual(await t.host.integration.open({ demanda: key }), { ok: true });
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'showWindow'), [['showWindow']]);
+    const id = t.host.engine.state.demands.find((d) => d.key === key).id;
+    assert.deepEqual(t.enviadas.filter((e) => e.msg.type === 'navigate'), [{ kind: 'sidebar', msg: { type: 'navigate', screen: 'lifecycle', params: { demandId: id } } }]);
+    // sem demanda: só mostra a janela
+    t.ui.calls.length = 0; t.enviadas.length = 0;
+    await t.host.integration.open({});
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'showWindow'), [['showWindow']]);
+    assert.equal(t.enviadas.filter((e) => e.msg.type === 'navigate').length, 0);
+  } finally { await t.limpar(); }
+});
+
+test('host: entrega externa recusada durante o tour (modo demonstração); sem showWindow/confirmDelivery a montagem falha', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'start', tourId: TOURS.find((x) => !x.guide).id });
+    const r = await t.host.integration.deliver({ demanda: 'X', fase: 'y', conteudo: 'z' });
+    assert.equal(r.ok, false);
+    assert.equal(r.code, 'DEMO');
+    assert.equal(t.ui.calls.filter((c) => c[0] === 'confirmDelivery').length, 0);
+  } finally { await t.limpar(); }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-host-'));
+  try {
+    const ui = { notify() {}, confirm: async () => true, runEvent() {}, confirmCommand: async () => false, askPause() {}, closePause() {} };
+    assert.throws(() => createHost({
+      stateStore: createJsonStore(path.join(dir, 's.json')), prefsStore: createJsonStore(path.join(dir, 'p.json')),
+      send() {}, confirm: async () => true, log() {}, ui, config: createConfig(createJsonStore(path.join(dir, 'c.json'))),
+      getProvider: () => createFakeProvider(),
+    }), /Portas faltando: ui\.showWindow, ui\.confirmDelivery/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

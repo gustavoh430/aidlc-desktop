@@ -26,6 +26,7 @@ const { createJsonStore } = require('./store');
 const { resolveAppUrl, contentType } = require('./app-protocol');
 const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
+const { createControlServer } = require('./control-server');
 const { createConfig } = require('./config');
 const { createLogHub } = require('./log-hub');
 const { createRunEventSink } = require('./run-events');
@@ -87,6 +88,8 @@ let win = null;
 let host = null;
 let config = null;
 let hostPronto = null;
+let controle = null;
+let controlePronto = Promise.resolve();
 let ui = null;
 let registry = null; // provedor ativo (apps/desktop/src/providers.js)
 let secrets = null;
@@ -168,6 +171,29 @@ function confirmarComando({ label, command, root, signal }) {
     message: `AI-DLC · ${label} quer executar um comando na pasta da aplicação.`,
     detail: `Comando: ${command}\nPasta: ${root}\n\nO comando foi declarado na definição da skill/agente (chave "comandos"). Ele roda com as permissões do seu usuário.`,
   };
+  const pai = paiDialogo && !paiDialogo.isDestroyed() ? paiDialogo : win && !win.isDestroyed() ? win : null;
+  const p = pai ? dialog.showMessageBox(pai, opcoes) : dialog.showMessageBox(opcoes);
+  return p.then((r) => r.response === 0, () => false);
+}
+
+// ui.showWindow: mostra e foca a janela principal (a que o pedido do canal de controle quer ver).
+function mostrarJanela() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (process.platform === 'darwin') app.focus({ steal: true });
+}
+
+// ui.confirmDelivery: um agente externo quer gravar um artefato. Padrão "Cancelar"; fechar a caixa ou o prazo (signal) valem como recusa.
+// Só no e2e e fora do pacote: AIDLC_E2E_CONFIRM=gravar responde "Gravar" sozinho (registrado no log).
+function confirmarEntrega({ message, detail, signal }) {
+  if (!app.isPackaged && process.env.AIDLC_E2E_CONFIRM === 'gravar') {
+    log('app', '[e2e] AIDLC_E2E_CONFIRM=gravar: entrega externa confirmada sem diálogo');
+    return Promise.resolve(true);
+  }
+  mostrarJanela();
+  const opcoes = { type: 'warning', title: TITULO, buttons: ['Gravar', 'Cancelar'], defaultId: 1, cancelId: 1, noLink: true, signal, message: `AI-DLC · ${message}`, detail };
   const pai = paiDialogo && !paiDialogo.isDestroyed() ? paiDialogo : win && !win.isDestroyed() ? win : null;
   const p = pai ? dialog.showMessageBox(pai, opcoes) : dialog.showMessageBox(opcoes);
   return p.then((r) => r.response === 0, () => false);
@@ -1000,7 +1026,8 @@ app.on('before-quit', (e) => {
       } catch (err) {
         log('app', `erro ao encerrar o provedor: ${err.message}`);
       }
-      Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush()]).then(() => app.exit(0));
+      // O canal de controle fecha (e apaga o control.json) antes do app.exit.
+      Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush(), controlePronto.then(() => controle && controle.stop())]).then(() => app.exit(0));
     });
 });
 
@@ -1080,6 +1107,8 @@ app.whenReady().then(() => {
     openChat: abrirChat,
     askPause: abrirPausa,
     closePause: fecharPausa,
+    showWindow: mostrarJanela,
+    confirmDelivery: confirmarEntrega,
   };
   // Só no e2e e fora do pacote: deixa o teste chamar as portas `ui` (por exemplo, um aviso com ação) sem montar uma entrega inteira.
   if (!app.isPackaged && process.env.AIDLC_E2E_UI === '1') globalThis.__aidlcUi = ui;
@@ -1107,6 +1136,13 @@ app.whenReady().then(() => {
     const g = await checkGit({ platform: process.platform, env: process.env, exec: execP, gitBin });
     return host.init({ gitOk: g.ok, gitMessage: g.ok ? null : g.message });
   })();
+  // Canal de controle (comando `aidlc` e MCP): só liga depois que o motor está pronto; sem ele o app segue normal.
+  controle = createControlServer({
+    userData: dados,
+    log: (l) => log('app', l),
+    handler: (method, params) => host.integration[method](params),
+  });
+  controlePronto = hostPronto.then(() => controle.start()).catch((e) => { log('app', `canal de controle desligado: ${e && e.message}`); });
   hostPronto.catch((e) => {
     dialog.showErrorBox(TITULO, `Não foi possível ler os dados do app: ${e && e.message ? e.message : e}. Nada foi alterado.`);
     app.exit(1);

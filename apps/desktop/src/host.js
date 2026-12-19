@@ -4,10 +4,12 @@
 const { Engine } = require('@aidlc/engine');
 const { Tour } = require('@aidlc/engine/src/tour');
 const { ACTIONS } = require('@aidlc/engine/src/core/actions');
-const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, createRunService, createDiscoveryService, checkPorts, messageOf } = require('@aidlc/engine/src/host');
+const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, createRunService, createDiscoveryService, createIntegrationService, checkPorts, messageOf } = require('@aidlc/engine/src/host');
 const { asLlm } = require('@aidlc/providers');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const lc = require('@aidlc/engine/src/core/lifecycle');
+const { dispatch } = require('@aidlc/engine/src/core/actions');
+const { makeCtx } = require('@aidlc/engine/src/core/util');
 const { squadKey } = require('./config');
 
 const AVISO_DEMO = 'AI-DLC: no modo demo isso fica desligado (nada vai para o repositório, o chat ou o editor). Saia do tour para usar.';
@@ -24,7 +26,7 @@ const strOuNull = (v) => (typeof v === 'string' ? v : null);
 
 function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, acquireProvider, spawnCommand }) {
   // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
-  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause']);
+  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery']);
   let focusedDemand = null;
   let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
   let gitMessage = null;
@@ -97,6 +99,17 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     getProvider: () => (acquireProvider ? acquireProvider() : { provider: getProvider(), release() {} }),
     log: (l) => log('execucao', l),
     model: () => config.settings().model,
+  });
+  // Pedidos do MCP e do comando `aidlc` (canal de controle). `isDemo` vale no demo e em qualquer tour ativo.
+  const integration = createIntegrationService({
+    engine, act, dispatch, makeCtx: () => makeCtx({ listings: engine.listings }),
+    confirmDelivery: (req) => ui.confirmDelivery(req),
+    isDemo: () => tour.active,
+    focus: (demandId) => {
+      ui.showWindow();
+      if (demandId) send('sidebar', { type: 'navigate', screen: 'lifecycle', params: { demandId } });
+    },
+    log: (l) => log('app', `[integração] ${l}`),
   });
   let login = null;
   let background = Promise.resolve();
@@ -322,7 +335,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     engine.dispose();
   }
 
-  return { engine, runService, discovery, init, handle, dispose, statusNow, account, refreshAccount, settled: () => background, repoService, delivery, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
+  return { engine, runService, discovery, init, handle, dispose, statusNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
 }
 
 module.exports = { createHost };
