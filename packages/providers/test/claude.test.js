@@ -193,3 +193,20 @@ test('createProvider("claude") devolve o provedor Claude', () => {
   const p = createProvider('claude', { makeClient: () => fakeClient([]) });
   assert.equal(p.id, 'claude');
 });
+
+test('claude: complete envia uma só fala do usuário, sem system nem tools, e cancela por signal', async () => {
+  const c = fakeClient([{ chunks: ['ok'], message: texto('ok') }]);
+  assert.equal(await prov(c).complete({ name: 'claude-opus-5-5' }, 'oi'), 'ok');
+  const req = c.chamadas[0];
+  assert.deepEqual(req.messages, [{ role: 'user', content: 'oi' }]);
+  assert.ok(!('system' in req) && !('tools' in req));
+  const h = fakeClient([{ hang: true }]);
+  const ac = new AbortController();
+  const pr = prov(h).complete({ name: 'm' }, 'oi', { signal: ac.signal });
+  setTimeout(() => ac.abort(), 10);
+  await assert.rejects(pr, { message: 'cancelada' });
+  assert.equal(h.streams[0].abortou, true);
+  const e = fakeClient([]);
+  e.beta.messages.stream = () => { throw new Anthropic.APIConnectionError({ message: 'x' }); };
+  await assert.rejects(prov(e).complete({ name: 'm' }, 'oi'), { message: 'Claude: sem conexão com a API.' });
+});

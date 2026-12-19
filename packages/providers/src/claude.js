@@ -61,12 +61,15 @@ function createClaudeProvider({ makeClient, fetch, platform = process.platform, 
 
   async function pickModel(preferencia) { return { name: isAutoName(preferencia) ? DEFAULT_MODEL : String(preferencia) }; }
 
-  async function stream(model, messages, onChars, { signal, tools } = {}) {
+  function stream(model, messages, onChars, { signal, tools } = {}) {
+    const [system, ...rest] = messages;
+    return run(model, system, rest.map((content) => ({ role: 'user', content })), onChars, { signal, tools });
+  }
+
+  async function run(model, system, convo, onChars, { signal, tools }) {
     const name = (model && model.name) || DEFAULT_MODEL;
     const canceled = () => new Error('cancelada');
     if (signal && signal.aborted) throw canceled();
-    const [system, ...rest] = messages;
-    const convo = rest.map((content) => ({ role: 'user', content }));
     const defs = tools && tools.defs && tools.defs.length
       ? tools.defs.map((d) => ({ name: d.name, description: d.description, input_schema: d.inputSchema || d.input_schema || { type: 'object', properties: {} } }))
       : null;
@@ -75,7 +78,8 @@ function createClaudeProvider({ makeClient, fetch, platform = process.platform, 
 
     async function call(round, last, emit) {
       if (signal && signal.aborted) throw canceled();
-      const params = { model: name, max_tokens: MAX_TOKENS, system, messages: convo, output_config: { effort: 'high' } };
+      const params = { model: name, max_tokens: MAX_TOKENS, messages: convo, output_config: { effort: 'high' } };
+      if (system) params.system = system;
       if (defs) params.tools = defs; // mantidas também na última rodada: o histórico tem tool_use
       if (FALLBACK_MODELS.has(name)) { params.betas = [FALLBACK_BETA]; params.fallbacks = 'default'; }
       const s = getClient().beta.messages.stream(params);
@@ -129,6 +133,8 @@ function createClaudeProvider({ makeClient, fetch, platform = process.platform, 
     listModels,
     pickModel,
     stream,
+    /** Uma única fala do usuário, sem system e sem ferramentas. */
+    complete(model, prompt, { signal } = {}) { return run(model, null, [{ role: 'user', content: prompt }], null, { signal }); },
     dispose() { client = null; },
   };
 }
