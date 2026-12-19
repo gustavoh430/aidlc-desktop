@@ -29,7 +29,7 @@
 - Testes sem rede e sem SDK real: as fábricas dos clientes chegam por injeção. O e2e usa o provedor falso, ligado por `AIDLC_E2E_PROVIDER=falso` e só com `!app.isPackaged`.
 - Commits em pt-BR, estilo convencional, terminando com `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Sem push.
 
-## Decisões a confirmar com o usuário antes de executar
+## Decisões (confirmadas pelo usuário em 2026-12-18: D1 autorizado, D2(a), D3, D4, D5(a))
 
 - **D1 — Downloads.** A autorização da spec (10.5) cita npm, Electron, electron-builder e Playwright. Este incremento precisa de `@anthropic-ai/sdk` e `@microsoft/copilot-sdk`.
   - Recomendado: autorizar os dois.
