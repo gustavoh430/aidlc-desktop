@@ -1,0 +1,17 @@
+{
+  "name": "@aidlc/providers",
+  "private": true,
+  "version": "0.0.0",
+  "license": "UNLICENSED",
+  "main": "src/index.js",
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.23.0",
+    "@microsoft/copilot-sdk": "2.0.16"
+  }
+}

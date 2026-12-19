@@ -77,7 +77,7 @@ test('normalizeSettings corrige inválidos', () => {
 });
 test('normalizeSettings(undefined) dá os padrões', () => {
   const { values, problems } = normalizeSettings(undefined);
-  assert.deepEqual(values, { copilotGeneration: true, model: 'auto', parallelApps: 3, chatDetail: 'resumo', runInChat: true });
+  assert.deepEqual(values, { copilotGeneration: true, model: 'auto', provider: 'copilot', cliCommand: SETTINGS.cliCommand.default, parallelApps: 3, chatDetail: 'resumo', runInChat: true });
   assert.deepEqual(problems, []);
   assert.ok(Object.isFrozen(SETTINGS));
 });
@@ -87,4 +87,17 @@ test('validateSetting', () => {
   assert.equal(typeof validateSetting('model', 'a'.repeat(61)), 'string');
   assert.equal(typeof validateSetting('nada', 1), 'string');
   for (const [k, v] of [['parallelApps', 6], ['runInChat', false], ['model', 'gpt-4.1'], ['chatDetail', 'completo'], ['copilotGeneration', true]]) assert.equal(validateSetting(k, v), null);
+});
+test('provider inválido volta a copilot com o problema', () => {
+  const { values, problems } = normalizeSettings({ provider: 'gemini' });
+  assert.equal(values.provider, 'copilot');
+  assert.deepEqual(problems, [`${SETTINGS.provider.label}: valor inválido, usando o padrão (copilot).`]);
+  for (const v of ['copilot', 'claude', 'cli']) assert.equal(validateSetting('provider', v), null);
+  assert.equal(typeof validateSetting('provider', 'gemini'), 'string');
+});
+test('cliCommand vazio é inválido', () => {
+  assert.equal(typeof validateSetting('cliCommand', ''), 'string');
+  assert.equal(typeof validateSetting('cliCommand', 'x'.repeat(301)), 'string');
+  assert.equal(validateSetting('cliCommand', 'codex exec -'), null);
+  assert.equal(normalizeSettings({ cliCommand: '' }).values.cliCommand, SETTINGS.cliCommand.default);
 });

@@ -4,14 +4,13 @@
 const { Engine } = require('@aidlc/engine');
 const { Tour } = require('@aidlc/engine/src/tour');
 const { ACTIONS } = require('@aidlc/engine/src/core/actions');
-const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, messageOf } = require('@aidlc/engine/src/host');
+const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, createRunService, createDiscoveryService, checkPorts, messageOf } = require('@aidlc/engine/src/host');
+const { asLlm } = require('@aidlc/providers');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const lc = require('@aidlc/engine/src/core/lifecycle');
 const { squadKey } = require('./config');
 
 const AVISO_DEMO = 'AI-DLC: no modo demo isso fica desligado (nada vai para o repositório, o chat ou o editor). Saia do tour para usar.';
-const AVISO_AINDA = 'AI-DLC: isso ainda não está disponível no app desktop.';
-// Ruling P3/Q6: só o chat continua adiado (incremento 4).
-const ADIADOS = new Set(['openChat']);
 // Comandos do repositório e da entrega (Ruling Q6); no demo, ficam desligados.
 const REPOSITORIO = new Set(['cloneRepo', 'recloneRepo', 'syncNow', 'addToWorkspace', 'openConfigFolder', 'codeDiff', 'openPr']);
 // Comandos atendidos pelos serviços do host (no demo, ficam desligados).
@@ -22,7 +21,9 @@ const ACOES = new Set([...ACTIONS, 'repo.check', 'repo.init', 'repo.connect', 'r
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 const strOuNull = (v) => (typeof v === 'string' ? v : null);
 
-function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch }) {
+function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, acquireProvider, spawnCommand }) {
+  // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
+  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause']);
   let focusedDemand = null;
   let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
   let gitMessage = null;
@@ -55,6 +56,13 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       ui.notify('info', `AI-DLC · equipe: ${msg}`);
     },
     onSalvage: (items, reason) => repoService.onSalvage(items, reason),
+    // Ligação tardia: o serviço de execução precisa do motor e do serviço de entrega, que vêm depois.
+    // `run` rejeita de propósito (provedor indisponível, falhas): o motor leva a rejeição à fase "Falhou", nunca ao principal.
+    pipeline: async (...a) => {
+      const holder = { lease: null };
+      try { return await leases.run(holder, () => runService.run(...a)); } finally { if (holder.lease) holder.lease.release(); }
+    },
+    realRuns: () => runService.realRuns(),
   });
 
   const act = createAct(engine);
@@ -69,6 +77,25 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     onUnauthorized: () => { if (secrets) secrets.clear(); login = null; ui.notify('warn', messageOf('UNAUTHORIZED')); if (ui.accountChanged) ui.accountChanged(); },
     workFolder: () => { const f = folderNow(); return f && f.exists ? f.path : null; },
     cloneWithFallback: repoService.cloneWithFallback,
+  });
+  // Cada execução empresta o provedor (acquireProvider) e o devolve ao fim: trocar o provedor em Configurações não derruba a que está rodando.
+  const leases = new AsyncLocalStorage();
+  const providerForRun = () => {
+    const h = leases.getStore();
+    if (!h || !acquireProvider) return getProvider();
+    if (!h.lease) h.lease = acquireProvider();
+    return h.lease.provider;
+  };
+  const runService = createRunService({
+    engine, asLlm, getProvider: providerForRun, ui, log, git, delivery, platform, spawnCommand,
+    settings: { get: (k) => config.settings()[k] },
+  });
+  // A conversa de discovery pega o provedor emprestado a cada pergunta (e o solta): trocar o provedor não a derruba.
+  const discovery = createDiscoveryService({
+    engine, act, asLlm,
+    getProvider: () => (acquireProvider ? acquireProvider() : { provider: getProvider(), release() {} }),
+    log: (l) => log('execucao', l),
+    model: () => config.settings().model,
   });
   let login = null;
   let background = Promise.resolve();
@@ -206,6 +233,15 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     }
   }
 
+  /** "Conversar com o agente": acha a demanda pela chave da consulta (ou pelo foco) e pede à casca a janela dela. */
+  function abrirChat(msg) {
+    const r = discovery.resolve(typeof msg.query === 'string' ? msg.query : '', focusedDemand);
+    if (r.message) { ui.notify('info', r.message); return undefined; }
+    if (typeof ui.openChat === 'function') ui.openChat({ demandId: r.demandId });
+    else log('app', 'openChat: a casca não abre janelas de conversa');
+    return undefined;
+  }
+
   async function servico(msg) {
     if (msg.command === 'showTeamsLog') { ui.openLog('teams'); return undefined; }
     if (typeof msg.demandId !== 'string' || typeof msg.phaseId !== 'string') {
@@ -257,7 +293,10 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
         if (tour.demo) return aviso(kind, AVISO_DEMO);
         return repositorio(msg);
       }
-      if (ADIADOS.has(msg.command)) return aviso(kind, tour.demo ? AVISO_DEMO : AVISO_AINDA);
+      if (msg.command === 'openChat') {
+        if (tour.demo) return aviso(kind, AVISO_DEMO);
+        return abrirChat(msg);
+      }
       log('app', `comando ui ignorado: ${String(msg.command)}`);
       return undefined;
     }
@@ -282,7 +321,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     engine.dispose();
   }
 
-  return { engine, init, handle, dispose, statusNow, account, refreshAccount, settled: () => background, repoService, delivery, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
+  return { engine, runService, discovery, init, handle, dispose, statusNow, account, refreshAccount, settled: () => background, repoService, delivery, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
 }
 
 module.exports = { createHost };

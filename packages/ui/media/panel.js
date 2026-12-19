@@ -531,7 +531,7 @@
         p.conversation = p.conversation || { enabled: false, questions: [] };
         p.conversation.enabled = e.target.checked;
         if (e.target.checked && !p.conversation.questions.length) p.conversation.questions = ['Qual problema queremos resolver e para quem?', 'Como isso acontece hoje?', 'Como saberemos que deu certo?'];
-      }) }), 'Conversa com o PO antes de gerar (chat @aidlc ou questionário)'),
+      }) }), 'Conversa com o PO antes de gerar (conversa com o agente ou questionário)'),
       p.conversation && p.conversation.enabled ? U.field('Roteiro de perguntas (uma por linha)', h('textarea', { id: 'ph-conv', rows: 6, maxlength: 4000,
         value: p.conversation.questions.join('\n'),
         oninput: (e) => textEdit((v) => { p.conversation.questions = v.split('\n').map((x) => x.trim()).filter(Boolean); })(e.target.value) }),
@@ -951,7 +951,7 @@
             placeholder: isAgent ? 'Você é… Seu trabalho é… Regras: …' : 'Ao aplicar esta skill, garanta que o artefato…',
             oninput: (e) => { f.instructions = e.target.value; const c = document.getElementById('it-instr-count'); if (c) c.textContent = `${e.target.value.length.toLocaleString('pt-BR')} caracteres`; } }),
             { error: errors.instructions, help: h('span', {}, 'Markdown livre, até 100.000 caracteres. ', h('span', { id: 'it-instr-count', class: 'mono' }, `${(f.instructions || '').length.toLocaleString('pt-BR')} caracteres`)) }), 'it-def'),
-          isAgent ? U.tag(U.field('Modelo preferido (opcional)', U.input('it-model', f.model, (v) => { f.model = v; }, { class: 'mono', maxlength: 60, placeholder: 'auto (ou ex.: gpt-4.1, claude-sonnet-4)' }), { error: errors.model, help: 'Família do modelo do Copilot, ou auto. Vazio ou auto: o modelo escolhido no chat (inclusive o Auto) ou a configuração "aidlcFig.model".' }), 'it-model') : null,
+          isAgent ? U.tag(U.field('Modelo preferido (opcional)', U.input('it-model', f.model, (v) => { f.model = v; }, { class: 'mono', maxlength: 60, placeholder: 'auto (ou ex.: gpt-4.1, claude-sonnet-4)' }), { error: errors.model, help: 'Nome do modelo no provedor escolhido, ou auto. Vazio ou auto: o modelo definido em Configurações ("Modelo").' }), 'it-model') : null,
           h('div', { class: 'kv' }, h('span', { class: 'muted' }, 'Versão'), h('span', { class: 'mono' }, f.id ? `${f.version} → próxima patch ao salvar` : '0.1.0'), h('span', { class: 'muted' }, 'Origem'), h('span', {}, 'Local')),
           isAgent
             ? U.tag(U.field('Tags de skills compatíveis', U.input('it-tags', tagsText(f.compatibleSkillTags), (v) => { f.compatibleSkillTags = v; U.rerender(); }, { placeholder: 'ex.: security, compliance' }), { required: true, error: errors.compatibleSkillTags, help: 'Uma skill é compatível se tiver ao menos uma destas tags (RN-02).' }), 'it-tags')

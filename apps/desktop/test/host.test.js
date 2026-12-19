@@ -7,10 +7,10 @@ const path = require('node:path');
 const { createJsonStore } = require('../src/store');
 const { createHost } = require('../src/host');
 const { createConfig } = require('../src/config');
+const { createFakeProvider } = require('@aidlc/providers');
 const { TOURS } = require('@aidlc/engine/src/core/tour');
 
 const AVISO_DEMO = 'AI-DLC: no modo demo isso fica desligado (nada vai para o repositório, o chat ou o editor). Saia do tour para usar.';
-const AVISO_AINDA = 'AI-DLC: isso ainda não está disponível no app desktop.';
 
 function montar(opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-host-'));
@@ -34,6 +34,11 @@ function montar(opts = {}) {
     showRepoFlow() { this.calls.push(['showRepoFlow']); },
     showChanges(c) { this.calls.push(['showChanges', c]); },
     accountChanged() { this.calls.push(['accountChanged']); },
+    runEvent(ev) { this.calls.push(['runEvent', ev]); },
+    confirmCommand: async (req) => { ui.calls.push(['confirmCommand', req]); return opts.confirmCommand === undefined ? false : opts.confirmCommand; },
+    openChat(i) { this.calls.push(['openChat', i]); },
+    askPause(p) { this.calls.push(['askPause', p]); },
+    closePause(id) { this.calls.push(['closePause', id]); },
   };
   const config = createConfig(createJsonStore(path.join(pasta, 'config.json')));
   const host = createHost({
@@ -44,6 +49,7 @@ function montar(opts = {}) {
     ui, config,
     secrets: opts.secrets, github: opts.github, reveal: (p) => { ui.calls.push(['reveal', p]); },
     storageDir: path.join(dir, 'dados'), platform: process.platform, fetch: opts.fetch || (async () => { throw new Error('sem rede'); }),
+    getProvider: opts.getProvider || (() => createFakeProvider()),
   });
   const limpar = async () => { host.dispose(); await stateStore.flush(); await prefsStore.flush(); fs.rmSync(dir, { recursive: true, force: true }); };
   return { host, enviadas, logs, ui, config, pasta, stateStore, limpar };
@@ -123,13 +129,30 @@ test('reset confirmado: o motor processa', async () => {
   } finally { await t.limpar(); }
 });
 
-test('openChat fora do demo: aviso de indisponível', async () => {
+test('openChat fora do demo: sem demanda com conversa pronta, avisa e não abre janela', async () => {
   const t = montar();
   try {
     await t.host.init();
     t.enviadas.length = 0;
-    await t.host.handle('panel', { type: 'ui', command: 'openChat' });
-    assert.deepEqual(t.enviadas, [{ kind: 'panel', msg: { type: 'error', requestId: null, message: AVISO_AINDA } }]);
+    await t.host.handle('panel', { type: 'ui', command: 'openChat', query: '@aidlc /discovery ZZZ-999 ' });
+    assert.deepEqual(t.enviadas, []);
+    assert.ok(!t.ui.calls.some((c) => c[0] === 'openChat'));
+    assert.ok(t.ui.calls.some((c) => c[0] === 'notify' && c[1] === 'info'));
+  } finally { await t.limpar(); }
+});
+
+test('openChat: abre a conversa da demanda da chave, com o demandId vindo do estado', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    await t.host.handle('panel', { requestId: 'a', action: 'setup.fillExample', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('panel', { requestId: 'b', action: 'setup.complete', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('panel', { requestId: 'c', action: 'demand.create', payload: { title: 'Limite noturno', workflowId: 'wf-padrao' }, stateRevision: t.host.engine.revision });
+    const d = t.host.engine.state.demands.find((x) => x.title === 'Limite noturno');
+    t.ui.calls.length = 0;
+    await t.host.handle('panel', { type: 'ui', command: 'openChat', query: `@aidlc /discovery ${d.key} ` });
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'openChat'), [['openChat', { demandId: d.id }]]);
   } finally { await t.limpar(); }
 });
 
@@ -169,7 +192,8 @@ for (const tour of TOURS) {
       assert.ok(t.enviadas.some((e) => e.msg.type === 'navigate' || e.msg.type === 'state'), 'navigate ou state de demo');
       t.enviadas.length = 0;
       await t.host.handle('panel', { type: 'ui', command: 'openChat' });
-      assert.deepEqual(t.enviadas, [{ kind: 'panel', msg: { type: 'error', requestId: null, message: tour.guide ? AVISO_AINDA : AVISO_DEMO } }]); // tour guia roda nas telas reais (sem demo)
+      // O tour guia roda nas telas reais (sem demo): o openChat só avisa, sem erro nem janela.
+      assert.deepEqual(t.enviadas, tour.guide ? [] : [{ kind: 'panel', msg: { type: 'error', requestId: null, message: AVISO_DEMO } }]);
       t.enviadas.length = 0;
       await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'exit' });
       // guia (cadastro) roda nas telas reais: não há demo, então a saída só devolve a sidebar à lista de demandas.
@@ -308,17 +332,15 @@ const fakeSecrets = (token = null) => {
 const respostaApi = (status, body = {}) => async () => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 const gh = (fetch) => createGithubAuth({ fetch, clientId: 'cid-falso' });
 
-test('host: openChat segue adiado (AVISO_AINDA) e os comandos novos não são mais adiados', async () => {
+test('host: nenhum comando ui fica adiado (openChat saiu da lista)', async () => {
   const t = montar();
   try {
     await configurar(t);
     t.enviadas.length = 0;
-    await t.host.handle('panel', { type: 'ui', command: 'openChat' });
-    assert.equal(t.enviadas.at(-1).msg.message, AVISO_AINDA);
     t.enviadas.length = 0;
     await t.host.handle('panel', { type: 'ui', command: 'syncNow' });
     await t.host.handle('panel', { type: 'ui', command: 'codeDiff', demandId: 'nao', phaseId: 'existe' });
-    assert.ok(!t.enviadas.some((e) => e.msg.message === AVISO_AINDA));
+    assert.ok(!t.enviadas.some((e) => /ainda não está disponível/.test(e.msg.message || '')));
   } finally { await t.limpar(); }
 });
 
@@ -545,4 +567,94 @@ test('sem Git e com clone antigo no disco: nada é ligado, a ação local funcio
       assert.deepEqual(abertos, []);
     } finally { Repo.prototype.check = orig; }
   } finally { await t.limpar(); }
+});
+
+// ---------- Execução real com o provedor do registry (Task 7a) ----------
+const { dispatch } = require('@aidlc/engine/src/core/actions');
+const { buildFixture, MARKETPLACE } = require('@aidlc/engine/src/core/fixture');
+const { makeCtx } = require('@aidlc/engine/src/core/util');
+
+async function prontoParaExecutar(t) {
+  let s = buildFixture();
+  for (const a of ['setup.fillExample', 'setup.complete']) s = dispatch(s, a, {}, makeCtx({ listings: MARKETPLACE })).state;
+  s.workspace.currentMemberId = 'mb-bruno';
+  await t.stateStore.write(s);
+  await t.host.init({ gitOk: false });
+  await ready(t.host);
+}
+async function esperaFase(t, status, demandId = 'dm-pix-123', phaseId = 'ph-solution') {
+  for (let i = 0; i < 300; i++) {
+    const d = t.host.engine.state.demands.find((x) => x.id === demandId);
+    const inst = d.phases.find((p) => p.phaseId === phaseId);
+    if (inst.status === status) return inst;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`a fase não chegou a "${status}": ${JSON.stringify(t.host.engine.state.demands[0].phases.map((p) => p.status))}`);
+}
+const rodar = (t, id = 'ph-solution') => t.host.handle('panel', { requestId: 'run', action: 'phase.run', payload: { demandId: 'dm-pix-123', phaseId: id }, stateRevision: t.host.engine.revision });
+
+test('host: o pipeline usa o provedor do registry (falso) e a fase ganha o artefato', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    await rodar(t);
+    assert.ok(!t.enviadas.some((e) => e.msg.type === 'error'), JSON.stringify(t.enviadas.filter((e) => e.msg.type === 'error')));
+    const inst = await esperaFase(t, 'review');
+    const art = inst.artifacts[inst.artifacts.length - 1];
+    assert.ok(art.content.startsWith('# '));
+    assert.equal(art.provenance.simulated, false);
+    assert.ok(t.ui.calls.some((c) => c[0] === 'runEvent' && c[1].type === 'plan'), 'o plano da execução vai para a porta runEvent');
+    assert.ok(t.logs.some((l) => /pipeline com \d+ passo/.test(l)));
+  } finally { await t.limpar(); }
+});
+
+test('host: provedor que falha (getProvider lança, indisponível ou rejeita) deixa a fase "Falhou" com o motivo, sem rejeição não tratada', async () => {
+  const soltas = [];
+  const onRej = (e) => soltas.push(e);
+  process.on('unhandledRejection', onRej);
+  try {
+    const casos = [
+      ['getProvider lança', () => { throw new Error('SDK ausente'); }, /SDK ausente/],
+      ['indisponível', () => ({ available: async () => ({ ok: false, motivo: 'Claude: entre com "ant auth login"' }) }), /ant auth login/],
+      ['available rejeita', () => ({ available: async () => { throw new Error('queda de rede'); } }), /queda de rede/],
+    ];
+    for (const [nome, getProvider, motivo] of casos) {
+      const t = montar({ getProvider });
+      try {
+        await prontoParaExecutar(t);
+        await rodar(t);
+        const inst = await esperaFase(t, 'failed');
+        assert.match(inst.failure.reason, motivo, nome);
+        assert.ok(t.host.engine.state.events.some((ev) => ev.type === 'phase.failed' && motivo.test(ev.text)), nome);
+        assert.ok(t.ui.calls.some((c) => c[0] === 'notify' && c[1] === 'warn' && /a execução de PIX-123 · .* falhou/.test(c[2])), nome);
+        assert.ok(t.ui.calls.some((c) => c[0] === 'runEvent' && c[1].type === 'error'), nome);
+      } finally { await t.limpar(); }
+    }
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(soltas, []);
+  } finally { process.off('unhandledRejection', onRej); }
+});
+
+test('host: "Geração com IA" desligada não chama o provedor', async () => {
+  let chamado = 0;
+  const t = montar({ getProvider: () => { chamado += 1; return createFakeProvider(); } });
+  try {
+    t.config.setSetting('copilotGeneration', false);
+    await prontoParaExecutar(t);
+    await rodar(t);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(chamado, 0);
+  } finally { await t.limpar(); }
+});
+
+test('host: as portas novas da execução são conferidas na montagem', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-host-portas-'));
+  try {
+    const mk = (ui, getProvider) => () => createHost({
+      stateStore: createJsonStore(path.join(dir, 's.json')), prefsStore: createJsonStore(path.join(dir, 'p.json')), send() {}, confirm: async () => true, log() {},
+      ui, config: createConfig(createJsonStore(path.join(dir, 'c.json'))), storageDir: dir, platform: process.platform, getProvider,
+    });
+    assert.throws(mk({ notify() {} }, () => null), /Portas faltando: ui\.runEvent, ui\.confirmCommand, ui\.askPause, ui\.closePause/);
+    assert.throws(mk({ notify() {}, runEvent() {}, confirmCommand() {}, askPause() {}, closePause() {} }, undefined), /Portas faltando: getProvider/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

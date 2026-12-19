@@ -28,9 +28,12 @@ const { fitBounds } = require('./window-state');
 const { createHost } = require('./host');
 const { createConfig } = require('./config');
 const { createLogHub } = require('./log-hub');
+const { createRunEventSink } = require('./run-events');
 const { SETTINGS, createGithubAuth, safeGithubUrl, messageOf } = require('@aidlc/engine/src/host');
 const { createSecretStore } = require('./secrets');
 const { loginShellPath, mergePath } = require('./shell-env');
+const { createProviderRegistry, cwdDoCodigo } = require('./providers');
+const { normalizarAcao, executarAcao } = require('./notice-action');
 const { checkGit } = require('./git-check');
 const { spawn } = require('node:child_process');
 const oauth = require('./github-oauth.json');
@@ -59,10 +62,15 @@ const CANAIS_LOG = ['app', 'git', 'execucao', 'teams', 'todos'];
 const COMANDOS = {
   status: new Set(['statusReady', 'openLog', 'openPrefs', 'chooseFolder', 'sync', 'noticeAction']),
   log: new Set(['logReady', 'logChannel']),
-  prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
+  prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout', 'listModels']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
   editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
   changes: new Set(['changesReady']), // a chave da janela vem do registro
+  pause: new Set(['pauseReady', 'pauseDecide']), // o id da pausa vem do registro
+  chat: new Set(['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate']), // o demandId vem do registro; nenhum leva `action`
 };
+const CHAT_TEXTO_MAX = 4000;
+const PAUSE_ACOES = new Set(['continue', 'redo', 'stop']);
+const NOTA_PAUSA_MAX = 2000;
 
 const dados = app.getPath('userData');
 const stateStore = createJsonStore(path.join(dados, 'state.json'));
@@ -80,6 +88,7 @@ let host = null;
 let config = null;
 let hostPronto = null;
 let ui = null;
+let registry = null; // provedor ativo (apps/desktop/src/providers.js)
 let secrets = null;
 let githubAuth = null;
 let loginGithub = null; // { userCode, verificationUri, expiresAt, ctrl }: login por device flow em andamento (só no principal)
@@ -90,6 +99,8 @@ const secundarias = { log: null, prefs: null }; // { win, view, canal? }: uma ja
 const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode falar pelo IPC (Ruling P11)
 const editores = new Map(); // docId -> { win, view, doc, pronto, dirty, liberado, perguntando, publicando, conflito }: uma janela de editor por documento
 const mudancas = new Map(); // `demandId|phaseId` -> { win, view, payload, pronto }: uma janela de mudanças de código por fase
+const pausas = new Map(); // pauseId -> { win, view, info, pronto, encerrada }: uma janela por pausa aberta
+const conversas = new Map(); // demandId -> { win, view, pronto }: uma janela de conversa por demanda
 let saindo = false; // a saída já foi decidida: nada mais a perguntar
 let encerrando = false; // a pergunta de saída está em andamento
 let paiDialogo = null; // janela que serve de pai do ui.confirm (a do editor que pergunta)
@@ -150,6 +161,18 @@ function confirmarUi(message, button = 'Confirmar') {
   return p.then((r) => r.response === 0);
 }
 
+// ui.confirmCommand: o comando vem da definição da skill/agente; só roda se a pessoa confirmar. Cancelar a execução fecha a caixa (signal).
+function confirmarComando({ label, command, root, signal }) {
+  const opcoes = {
+    type: 'warning', title: TITULO, buttons: ['Executar', 'Cancelar'], defaultId: 1, cancelId: 1, noLink: true, signal,
+    message: `AI-DLC · ${label} quer executar um comando na pasta da aplicação.`,
+    detail: `Comando: ${command}\nPasta: ${root}\n\nO comando foi declarado na definição da skill/agente (chave "comandos"). Ele roda com as permissões do seu usuário.`,
+  };
+  const pai = paiDialogo && !paiDialogo.isDestroyed() ? paiDialogo : win && !win.isDestroyed() ? win : null;
+  const p = pai ? dialog.showMessageBox(pai, opcoes) : dialog.showMessageBox(opcoes);
+  return p.then((r) => r.response === 0, () => false);
+}
+
 // ---------- Barra de status ----------
 function mensagemStatus() {
   const s = host.statusNow();
@@ -184,11 +207,11 @@ const DURACAO_ACAO_MS = 15_000;
 function mostrarAcao(action) {
   if (acaoAviso) clearTimeout(acaoAviso.timer);
   acaoAviso = null;
-  const url = action && typeof action.label === 'string' && action.label ? safeGithubUrl(action.url) : null;
-  if (url) {
+  const guardada = normalizarAcao(action, safeGithubUrl); // { label, url } ou { label, command: 'openFailureLog', demandId, phaseId }
+  if (guardada) {
     const timer = setTimeout(() => { acaoAviso = null; enviarPara('status', { type: 'statusAction', label: null }); }, DURACAO_ACAO_MS);
     timer.unref();
-    acaoAviso = { label: action.label, url, timer };
+    acaoAviso = { ...guardada, timer };
   }
   enviarPara('status', { type: 'statusAction', label: acaoAviso ? acaoAviso.label : null });
 }
@@ -199,8 +222,8 @@ function usarAcaoAviso() {
   clearTimeout(a.timer);
   acaoAviso = null;
   enviarPara('status', { type: 'statusAction', label: null });
-  const u = safeGithubUrl(a.url);
-  if (u) shell.openExternal(u);
+  executarAcao(a, { host, openExternal: (u) => shell.openExternal(u), safeUrl: safeGithubUrl })
+    .catch((e) => log('app', `erro na ação do aviso: ${e && e.message ? e.message : e}`));
 }
 
 // Itens não publicados: cada um abre numa janela só leitura própria (docId novo por item).
@@ -460,6 +483,131 @@ function abrirMudancas(c) {
   w.show();
 }
 
+// ---------- Pausa para aprovação ----------
+function enviarPausa(p) {
+  const wc = wcVivo(p.view);
+  if (wc) wc.send('aidlc:message', { type: 'pause', label: p.info.label, name: p.info.name, applied: p.info.applied });
+}
+
+// ui.askPause: uma janela por pausa. Fechada sem decisão, a pausa volta (como na v2); só decidir ou cancelar a execução a encerra.
+function abrirPausa(info) {
+  if (!info || typeof info.id !== 'string' || !info.id) return;
+  const id = info.id;
+  const dados = {
+    id,
+    label: String(info.label || ''),
+    name: String(info.name || 'passo'),
+    applied: (Array.isArray(info.applied) ? info.applied : []).map((x) => String(x)),
+  };
+  const atual = pausas.get(id);
+  if (atual && !atual.win.isDestroyed()) { mostrar(atual.win); return; }
+  const w = new BaseWindow({ width: 640, height: 520, title: `${TITULO}: pausa em ${dados.name}`, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView('pause', { pauseId: id });
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  const p = { win: w, view: v, info: dados, pronto: false, encerrada: false };
+  pausas.set(id, p);
+  w.on('closed', () => {
+    fecharView(v);
+    if (pausas.get(id) !== p) return;
+    pausas.delete(id);
+    // Fechou sem decidir e a execução ainda espera: reabre.
+    if (!p.encerrada && !saindo && win && !win.isDestroyed()) {
+      log('execucao', `[pausa] janela fechada sem decisão em ${dados.name}: reaberta`);
+      abrirPausa(dados);
+    }
+  });
+  w.show();
+}
+
+// ui.closePause (cancelamento da execução) e decisão registrada: fecha a janela sem reabrir.
+function fecharPausa(id) {
+  const p = pausas.get(id);
+  if (!p) return;
+  p.encerrada = true;
+  if (!p.win.isDestroyed()) p.win.close();
+  else pausas.delete(id);
+}
+
+// ---------- Conversa de discovery com o PO ----------
+function enviarChat(c, v) {
+  const wc = wcVivo(c.view);
+  if (wc) wc.send('aidlc:message', { type: 'chat', view: v });
+}
+
+// ui.openChat: uma janela por demanda; o demandId só existe aqui, no registro (Ruling P11).
+function abrirChat(info) {
+  if (!info || typeof info.demandId !== 'string' || !info.demandId) return;
+  const demandId = info.demandId;
+  const atual = conversas.get(demandId);
+  if (atual && !atual.win.isDestroyed()) { mostrar(atual.win); return; }
+  const v0 = host.discovery.view(demandId);
+  const w = new BaseWindow({ width: 760, height: 640, title: `${TITULO}: conversa de ${v0.demandKey || 'discovery'}`, parent: win || undefined, backgroundColor: FUNDO, minimizable: false, show: false });
+  const v = criarView('chat', { demandId });
+  w.contentView.addChildView(v);
+  const ajustar = () => {
+    if (w.isDestroyed()) return;
+    const [cw, ch] = w.getContentSize();
+    v.setBounds({ x: 0, y: 0, width: cw, height: ch });
+  };
+  ajustar();
+  w.on('resize', ajustar);
+  const c = { win: w, view: v, pronto: false };
+  conversas.set(demandId, c);
+  w.on('closed', () => {
+    fecharView(v);
+    if (conversas.get(demandId) === c) conversas.delete(demandId);
+  });
+  w.show();
+}
+
+/** Executa um comando da conversa e devolve a visão nova; `busy` liga a espera enquanto o agente pensa. */
+async function tratarChat(cmd, msg, info) {
+  const c = info && info.demandId ? conversas.get(info.demandId) : null; // o id vem do registro, nunca da mensagem
+  if (!c || !wcVivo(c.view)) return;
+  const id = info.demandId;
+  const busy = (b) => { const wc = wcVivo(c.view); if (wc) wc.send('aidlc:message', { type: 'chat.busy', busy: b }); };
+  const d = host.discovery;
+  if (cmd === 'chatReady') {
+    c.pronto = true;
+    const v = d.view(id);
+    enviarChat(c, v);
+    // Conversa aberta e vazia: o agente faz a primeira pergunta.
+    if (v.status === 'open' && !v.readOnly && !v.messages.length) {
+      busy(true);
+      try { enviarChat(c, await d.send(id, '')); } finally { busy(false); }
+    }
+    return;
+  }
+  if (cmd === 'chatSend') {
+    if (typeof msg.text !== 'string' || !msg.text.trim() || msg.text.length > CHAT_TEXTO_MAX) { log('app', 'chatSend: texto inválido'); return; }
+    busy(true);
+    try { enviarChat(c, await d.send(id, msg.text)); } finally { busy(false); }
+    return;
+  }
+  if (cmd === 'chatComplete') { enviarChat(c, await d.complete(id)); return; }
+  if (cmd === 'chatReopen') {
+    const v = await d.reopen(id);
+    enviarChat(c, v);
+    if (v.status === 'open' && !v.readOnly && !v.messages.length) {
+      busy(true);
+      try { enviarChat(c, await d.send(id, '')); } finally { busy(false); }
+    }
+    return;
+  }
+  if (cmd === 'chatGenerate') {
+    const phaseId = d.phaseId(id);
+    if (phaseId) await host.handle('panel', { requestId: 'chat', action: 'phase.run', payload: { demandId: id, phaseId }, stateRevision: host.engine.revision });
+    enviarChat(c, d.view(id));
+  }
+}
+
 // Pede ao motor para liberar a trava. Com alterações, o motor pergunta (ui.confirm) com a janela do editor como pai.
 // Devolve true se liberou (o motor já fechou o documento por ui.closeDocument) e false se a pessoa cancelou.
 async function liberarEditor(ed, dirtyExtra = false) {
@@ -513,18 +661,44 @@ async function liberarEditores() {
 // ---------- IPC: um canal da tela para o principal ----------
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 
+// `action` é proibida nas mensagens `host` (não pode se passar por ação do motor); só `pauseDecide` a leva, como a decisão da pausa.
 async function tratarShell(kind, msg, info) {
   const cmd = simples(msg) && typeof msg.command === 'string' ? msg.command : null;
-  if (!simples(msg) || msg.type !== 'host' || 'action' in msg || !cmd || !(COMANDOS[kind] || new Set()).has(cmd)) {
+  if (!simples(msg) || msg.type !== 'host' || ('action' in msg && cmd !== 'pauseDecide') || !cmd || !(COMANDOS[kind] || new Set()).has(cmd)) {
     log('app', `mensagem ignorada da página ${kind}: ${String(cmd).slice(0, 40)}`);
     return;
   }
   await hostPronto;
+  if (kind === 'chat') { await tratarChat(cmd, msg, info); return; }
   if (cmd === 'changesReady') {
     const m = info && info.chave ? mudancas.get(info.chave) : null;
     if (!m || !wcVivo(m.view)) return;
     m.pronto = true;
     enviarMudancas(m);
+    return;
+  }
+  if (cmd === 'pauseReady') {
+    const p = info && info.pauseId ? pausas.get(info.pauseId) : null;
+    if (!p || !wcVivo(p.view)) return;
+    p.pronto = true;
+    enviarPausa(p);
+    return;
+  }
+  if (cmd === 'pauseDecide') {
+    const p = info && info.pauseId ? pausas.get(info.pauseId) : null; // o id vem do registro, nunca da mensagem
+    if (!p || !wcVivo(p.view)) return;
+    const resposta = (r) => { const wc = wcVivo(p.view); if (wc) wc.send('aidlc:message', { type: 'pause.result', ok: r.ok, motivo: r.motivo || '' }); };
+    const nota = msg.note === undefined ? '' : msg.note;
+    if (typeof msg.action !== 'string' || !PAUSE_ACOES.has(msg.action) || typeof nota !== 'string' || nota.length > NOTA_PAUSA_MAX) {
+      log('app', 'pauseDecide: decisão inválida');
+      resposta({ ok: false, motivo: 'decisão inválida' });
+      return;
+    }
+    if (msg.action === 'redo' && !nota.trim()) { resposta({ ok: false, motivo: 'diga o que ajustar para refazer o passo' }); return; }
+    const r = host.runService.decidePause(info.pauseId, msg.action, nota);
+    if (r && r.ok) fecharPausa(info.pauseId);
+    else if (r && r.motivo === 'esta pausa já foi decidida') fecharPausa(info.pauseId);
+    else resposta(r || { ok: false, motivo: 'não foi possível registrar a decisão' });
     return;
   }
   if (cmd === 'docReady') {
@@ -560,6 +734,11 @@ async function tratarShell(kind, msg, info) {
   else if (cmd === 'openLog') abrirLog('app');
   else if (cmd === 'openPrefs') abrirPrefs();
   else if (cmd === 'chooseFolder') await escolherPasta();
+  else if (cmd === 'listModels') {
+    if (!secundarias.prefs) return;
+    const models = await registry.listModels(); // erro vira lista vazia
+    enviarPara('prefs', { type: 'models', models });
+  }
   else if (cmd === 'logReady') {
     if (!secundarias.log) return;
     pronta.log = true;
@@ -816,6 +995,11 @@ app.on('before-quit', (e) => {
       } catch (err) {
         log('app', `erro ao encerrar o motor: ${err.message}`);
       }
+      try {
+        if (registry) registry.dispose(); // o runtime do Copilot, compartilhado entre execuções, só para aqui
+      } catch (err) {
+        log('app', `erro ao encerrar o provedor: ${err.message}`);
+      }
       Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush()]).then(() => app.exit(0));
     });
 });
@@ -891,13 +1075,29 @@ app.whenReady().then(() => {
     showRepoFlow: () => send('panel', { type: 'repoFlow' }),
     showChanges: abrirMudancas,
     accountChanged: () => enviarConta(),
+    confirmCommand: confirmarComando,
+    runEvent: createRunEventSink({ log, openLog: abrirLog, runInChat: () => config.settings().runInChat }),
+    openChat: abrirChat,
+    askPause: abrirPausa,
+    closePause: fecharPausa,
   };
   // Só no e2e e fora do pacote: deixa o teste chamar as portas `ui` (por exemplo, um aviso com ação) sem montar uma entrega inteira.
   if (!app.isPackaged && process.env.AIDLC_E2E_UI === '1') globalThis.__aidlcUi = ui;
   secrets = criarCofre();
   const { github, fetch } = criarGithub();
   githubAuth = github;
+  // O provedor escolhido em Configurações; o env é lido ao criá-lo, com o PATH do shell de login já mesclado (aplicarPath).
+  registry = createProviderRegistry({
+    settings: { get: (k) => config.settings()[k] },
+    env: () => process.env,
+    cwdFor: () => cwdDoCodigo(() => host && host.delivery.codeRoot()), // raiz do código da fase; sem ela, a CLI usa uma pasta temporária
+    net,
+    log: (l) => log('execucao', l),
+    e2e: !app.isPackaged && process.env.AIDLC_E2E_PROVIDER === 'falso' ? 'falso' : null,
+  });
   host = createHost({
+    getProvider: () => registry.current(),
+    acquireProvider: () => registry.acquire(),
     stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, fetch,
     openExternal: ui.openExternal, reveal: (p) => shell.openPath(p), storageDir: dados, platform: process.platform,
   });

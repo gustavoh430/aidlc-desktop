@@ -89,7 +89,7 @@ test('channel.js não usa innerHTML', () => {
   assert.ok(!ler('channel.js').includes('innerHTML'));
 });
 
-const NOVAS = { status: 'status', log: 'log', prefs: 'prefs' };
+const NOVAS = { status: 'status', log: 'log', prefs: 'prefs', pause: 'pause', chat: 'chat' };
 
 for (const kind of Object.keys(NOVAS)) {
   test(`página ${kind}: CSP exata, só scripts app:, sem inline e sem innerHTML`, () => {
@@ -206,24 +206,40 @@ test('log.js: pede logReady, mostra linhas, acrescenta ao vivo e troca de canal'
   assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'logChannel', channel: 'teams' });
 });
 
-test('prefs.js: monta 5 campos, mostra problemas e salva ao mudar', () => {
+test('prefs.js: monta 7 campos, mostra problemas e salva ao mudar', () => {
   const d = dom();
   vm.runInNewContext(ler('prefs.js'), { document: d.document, window: d.window });
   assert.deepEqual(d.posts, [{ type: 'host', command: 'prefsReady' }]);
   const schema = {
     copilotGeneration: { type: 'boolean', default: true, label: 'Geração com IA', description: 'a' },
     model: { type: 'string', default: 'auto', min: 1, max: 60, label: 'Modelo', description: 'b' },
+    provider: { type: 'enum', default: 'copilot', values: ['copilot', 'claude', 'cli'], label: 'Provedor de IA', description: 'p' },
+    cliCommand: { type: 'string', default: 'x', min: 1, max: 300, label: 'Comando da CLI', description: 'q' },
     parallelApps: { type: 'integer', default: 3, min: 1, max: 6, label: 'Aplicações em paralelo', description: 'c' },
     chatDetail: { type: 'enum', default: 'resumo', values: ['resumo', 'completo'], label: 'Detalhe da execução', description: 'd' },
     runInChat: { type: 'boolean', default: true, label: 'Executar com acompanhamento', description: 'e' },
   };
-  const values = { copilotGeneration: true, model: 'auto', parallelApps: 3, chatDetail: 'resumo', runInChat: true };
+  const values = { copilotGeneration: true, model: 'auto', provider: 'copilot', cliCommand: 'x', parallelApps: 3, chatDetail: 'resumo', runInChat: true };
   d.enviar({ type: 'prefs', schema, values, problems: ['Aplicações em paralelo: valor inválido, usando o padrão (3).'], folder: { path: '/x/y', exists: true } });
   const campos = d.ids.campos.find((e) => e.dataset && e.dataset.key);
-  assert.equal(campos.length, 5);
+  assert.equal(campos.length, 7);
+  // abrir a página pede os modelos; o datalist começa vazio e só a mensagem "models" o preenche
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'listModels' });
+  const lista = d.ids.campos.find((e) => e.tag === 'datalist');
+  assert.equal(lista.length, 1);
+  assert.equal(lista[0].children.length, 0);
+  const modelo = campos.find((e) => e.dataset.key === 'model');
+  assert.equal(modelo.attrs.list, lista[0].id);
+  d.enviar({ type: 'models', models: [{ id: 'gpt-4.1', name: 'GPT-4.1' }, { id: '<b>x</b>', name: '<b>x</b>' }] });
+  assert.deepEqual(lista[0].children.map((o) => [o.value, o.textContent]), [['gpt-4.1', 'GPT-4.1'], ['<b>x</b>', '<b>x</b>']]);
+  const prov = campos.find((e) => e.dataset.key === 'provider');
+  const antes = d.posts.length;
+  prov.value = 'claude';
+  prov.listeners.change[0]();
+  assert.deepEqual(d.posts.slice(antes), [{ type: 'host', command: 'prefsSave', key: 'provider', value: 'claude' }, { type: 'host', command: 'listModels' }]);
   assert.match(d.ids.problemas.text(), /valor inválido/);
   assert.match(d.ids.pasta.text(), /\/x\/y/);
-  assert.match(d.ids.aviso.text(), /passam a valer quando a execução das fases chegar ao app/);
+  assert.match(d.ids.aviso.text(), /valem para as próximas execuções de fase/);
   const num = campos.find((e) => e.dataset.key === 'parallelApps');
   num.value = '4';
   num.listeners.change[0]();
@@ -318,4 +334,92 @@ test('prefs.js: seção "Conta do GitHub" mostra cada estado e manda só comando
 test('github-oauth.json existe com clientId (vazio até a decisão do Q1)', () => {
   const j = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'github-oauth.json'), 'utf8'));
   assert.equal(typeof j.clientId, 'string');
+});
+
+test('página pause: CSP exata, sem innerHTML; manda só pauseReady/pauseDecide', () => {
+  const j = ler('pause.js');
+  assert.ok(!j.includes('innerHTML'));
+  const d = dom();
+  vm.runInNewContext(j, { document: d.document, window: d.window });
+  assert.deepEqual(d.posts, [{ type: 'host', command: 'pauseReady' }]);
+  d.enviar({ type: 'pause', label: 'PIX-1 · Discovery', name: 'Validar build', applied: ['src/A.java', '<b>x</b>'] });
+  assert.match(d.ids.titulo.textContent, /Validar build/);
+  assert.equal(d.ids['aplicados-secao'].hidden, false);
+  assert.deepEqual(d.ids.aplicados.children.map((li) => li.textContent), ['src/A.java', '<b>x</b>']);
+  // Refazer sem nota (ou só espaços) não envia.
+  d.ids.nota.value = '   ';
+  d.ids['btn-refazer'].listeners.click[0]();
+  assert.equal(d.posts.length, 1);
+  assert.match(d.ids.erro.textContent, /Diga o que ajustar/);
+  // Nota grande demais não envia.
+  d.ids.nota.value = 'x'.repeat(2001);
+  d.ids['btn-refazer'].listeners.click[0]();
+  assert.equal(d.posts.length, 1);
+  // Refazer com nota envia a nota aparada; a decisão recusada libera os botões de novo.
+  d.ids.nota.value = '  mais testes  ';
+  d.ids['btn-refazer'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'pauseDecide', action: 'redo', note: 'mais testes' });
+  assert.equal(d.ids['btn-parar'].disabled, true);
+  d.enviar({ type: 'pause.result', ok: false, motivo: 'esta pausa já foi decidida' });
+  assert.equal(d.ids['btn-parar'].disabled, false);
+  assert.equal(d.ids.erro.textContent, 'esta pausa já foi decidida');
+  // Continuar e Parar não levam nota.
+  d.ids['btn-continuar'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'pauseDecide', action: 'continue', note: '' });
+  d.ids['btn-parar'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'pauseDecide', action: 'stop', note: '' });
+  for (const p of d.posts) assert.ok(p.type === 'host' && ['pauseReady', 'pauseDecide'].includes(p.command));
+});
+
+test('página chat: só comandos chat*, sem action, sem innerHTML; mostra a conversa com textContent', () => {
+  const j = ler('chat.js');
+  assert.ok(!j.includes('innerHTML'));
+  const d = dom();
+  vm.runInNewContext(j, { document: d.document, window: d.window });
+  assert.deepEqual(d.posts, [{ type: 'host', command: 'chatReady' }]);
+  d.enviar({ type: 'chat', view: { demandKey: 'PIX-1', title: 'Limite', messages: [{ role: 'agent', text: '<b>Qual?</b>' }], status: 'open', canComplete: false, artifactTitle: 'História' } });
+  assert.match(d.ids.titulo.textContent, /PIX-1/);
+  assert.equal(d.ids.mensagens.children.length, 1);
+  assert.equal(d.ids.mensagens.children[0].children[1].textContent, '<b>Qual?</b>');
+  assert.equal(d.ids['btn-concluir'].disabled, true);
+  assert.equal(d.ids['btn-gerar'].hidden, true);
+  // Enviar: texto aparado, campo limpo, só `chatSend` com `text`; vazio não envia.
+  d.ids.texto.value = '   ';
+  d.ids['btn-enviar'].listeners.click[0]();
+  assert.equal(d.posts.length, 1);
+  d.ids.texto.value = '  O cliente quer limite.  ';
+  d.ids['btn-enviar'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'chatSend', text: 'O cliente quer limite.' });
+  assert.equal(d.ids.texto.value, '');
+  // Ocupado: nada novo sai até a visão voltar.
+  d.enviar({ type: 'chat.busy', busy: true });
+  assert.equal(d.ids['btn-enviar'].disabled, true);
+  d.ids.texto.value = 'outra';
+  d.ids['btn-enviar'].listeners.click[0]();
+  assert.equal(d.posts.length, 2);
+  d.enviar({ type: 'chat', view: { demandKey: 'PIX-1', title: 'Limite', messages: [], status: 'open', canComplete: true, summary: 'Resumo', artifactTitle: 'História' } });
+  assert.equal(d.ids['resumo-secao'].hidden, false);
+  assert.equal(d.ids.resumo.textContent, 'Resumo');
+  d.ids['btn-concluir'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'chatComplete' });
+  d.enviar({ type: 'chat', view: { demandKey: 'PIX-1', title: 'Limite', messages: [], status: 'complete', canComplete: false, artifactTitle: 'História' } });
+  assert.equal(d.ids['btn-gerar'].hidden, false);
+  assert.equal(d.ids['btn-gerar'].textContent, 'Gerar História');
+  d.ids['btn-gerar'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'chatGenerate' });
+  d.ids['btn-reabrir'].listeners.click[0]();
+  assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'chatReopen' });
+  // Quem não é executor: nada para escrever.
+  d.enviar({ type: 'chat', view: { demandKey: 'PIX-1', title: 'Limite', messages: [], status: 'open', readOnly: true, error: 'Fase do PO.', canComplete: false } });
+  assert.equal(d.ids.texto.disabled, true);
+  assert.equal(d.ids.erro.textContent, 'Fase do PO.');
+  for (const p of d.posts) assert.ok(p.type === 'host' && !('action' in p) && ['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate'].includes(p.command));
+});
+
+test('os textos da interface não mandam o usuário a um chat @aidlc nem a configurações do VS Code', () => {
+  for (const f of ['sidebar.js', 'panel.js']) {
+    const fonte = fs.readFileSync(path.join(UI, 'media', f), 'utf8');
+    assert.ok(!/chat @aidlc/.test(fonte), `${f}: "chat @aidlc"`);
+    assert.ok(!/aidlcFig\.model|modelo do Copilot/.test(fonte), `${f}: configuração do VS Code`);
+  }
 });

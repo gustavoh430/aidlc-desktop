@@ -3,13 +3,17 @@ const SETTINGS = Object.freeze({
   copilotGeneration: Object.freeze({ type: 'boolean', default: true, label: 'Geração com IA',
     description: 'Executar as fases de verdade: o agente e cada skill da fase rodam em sequência no modelo de IA, com as instruções cadastradas no catálogo. Desligado: progresso simulado e template.' }),
   model: Object.freeze({ type: 'string', default: 'auto', min: 1, max: 60, label: 'Modelo',
-    description: 'Modelo de IA usado nas fases. "auto" (padrão): o melhor modelo disponível (evita os mini). Ou uma família (ex.: gpt-4.1, claude-sonnet-4). A chave "modelo:" da definição do agente tem prioridade.' }),
+    description: 'Modelo de IA usado nas fases, do provedor escolhido (GitHub Copilot, Claude ou a CLI). "auto" (padrão): o melhor modelo disponível do provedor (evita os mini). Ou um nome da lista (ex.: gpt-4.1, claude-sonnet-4). A chave "modelo:" da definição do agente tem prioridade.' }),
+  provider: Object.freeze({ type: 'enum', default: 'copilot', values: Object.freeze(['copilot', 'claude', 'cli']), label: 'Provedor de IA',
+    description: 'Quem executa as fases e a conversa: GitHub Copilot (Copilot CLI instalada e logada), Claude (ant auth login) ou uma CLI (comando abaixo).' }),
+  cliCommand: Object.freeze({ type: 'string', default: 'codex exec --sandbox read-only --skip-git-repo-check --model {modelo} -', min: 1, max: 300, label: 'Comando da CLI',
+    description: 'Usado com o provedor "cli". O prompt vai pela entrada padrão; {modelo} é trocado pelo modelo escolhido. Use o modo somente leitura da sua CLI. Predefinições: Codex (padrão) e Cursor (confira em cursor-agent --help se ele lê o prompt pela entrada padrão).' }),
   parallelApps: Object.freeze({ type: 'integer', default: 3, min: 1, max: 6, label: 'Aplicações em paralelo',
     description: 'Fases com "por-aplicacao: sim": quantos repositórios trabalham ao mesmo tempo.' }),
   chatDetail: Object.freeze({ type: 'enum', default: 'resumo', values: Object.freeze(['resumo', 'completo']), label: 'Detalhe da execução',
-    description: 'Quanto da execução aparece no acompanhamento. "resumo": uma linha por passo (leituras, tamanho e tempo), arquivos aplicados, comandos, pausas e o resultado; mais rápido. "completo": também o texto gerado por cada passo, em tempo real (mais lento em fases longas).' }),
-  runInChat: Object.freeze({ type: 'boolean', default: true, label: 'Executar com acompanhamento',
-    description: 'Executar as fases com acompanhamento passo a passo: as leituras do código e o texto gerado pelo modelo. Desligado: a fase roda em segundo plano e o registro fica no log da execução.' }),
+    description: 'resumo: uma linha por passo; completo: também o texto gerado, no log da execução.' }),
+  runInChat: Object.freeze({ type: 'boolean', default: true, label: 'Abrir o log da execução',
+    description: 'Ao executar uma fase, abrir a janela de log no canal da execução.' }),
 });
 
 function validateSetting(key, value) {

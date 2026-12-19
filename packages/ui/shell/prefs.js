@@ -15,7 +15,23 @@
     aidlc.post({ type: 'host', command: 'chooseFolder' });
   });
 
-  function salvar(key, value) { aidlc.post({ type: 'host', command: 'prefsSave', key: key, value: value }); }
+  function salvar(key, value) {
+    aidlc.post({ type: 'host', command: 'prefsSave', key: key, value: value });
+    if (key === 'provider') aidlc.post({ type: 'host', command: 'listModels' });
+  }
+
+  // Sugestões do campo "model": só a mensagem { type: 'models' } preenche esta lista.
+  var modelosEl = document.createElement('datalist');
+  modelosEl.id = 'modelos';
+  function montarModelos(lista) {
+    var itens = (Array.isArray(lista) ? lista : []).map(function (it) {
+      var o = document.createElement('option');
+      o.value = String(it && it.id);
+      o.textContent = String(it && it.name ? it.name : it && it.id);
+      return o;
+    });
+    modelosEl.replaceChildren.apply(modelosEl, itens);
+  }
 
   function entrada(key, s, valor) {
     var el;
@@ -50,6 +66,7 @@
       el.type = 'text';
       el.value = String(valor);
       el.addEventListener('change', function () { salvar(key, el.value); });
+      if (key === 'model') el.setAttribute('list', modelosEl.id);
     }
     el.id = 'campo-' + key;
     el.dataset.key = key;
@@ -67,7 +84,7 @@
   function montar(m) {
     schema = m.schema || {};
     problemas = Array.isArray(m.problems) ? m.problems.slice() : [];
-    avisoEl.textContent = 'Estas opções passam a valer quando a execução das fases chegar ao app.';
+    avisoEl.textContent = 'As opções valem para as próximas execuções de fase; trocar o provedor também atualiza a lista de modelos.';
     montarProblemas();
     erros = {};
     var linhas = Object.keys(schema).map(function (key) {
@@ -86,10 +103,12 @@
       erro.setAttribute('role', 'alert');
       erros[key] = erro;
       linha.append(rotulo, ent, desc, erro);
+      if (key === 'model') linha.append(modelosEl);
       return linha;
     });
     campos.replaceChildren.apply(campos, linhas);
     mostrarPasta(m.folder);
+    aidlc.post({ type: 'host', command: 'listModels' });
   }
 
   function mostrarPasta(f) {
@@ -146,6 +165,7 @@
     if (!m) return;
     if (m.type === 'account') montarConta(m);
     else if (m.type === 'prefs') montar(m);
+    else if (m.type === 'models') montarModelos(m.models);
     else if (m.type === 'prefs.saved' && erros[m.key]) {
       erros[m.key].textContent = m.error ? String(m.error) : '';
       if (!m.error && schema[m.key]) {
