@@ -14,11 +14,20 @@ const MSG_SEM_ACESSO = 'GitHub Copilot: a conta da Copilot CLI não tem acesso a
 const MSG_COTA = 'GitHub Copilot: a cota de uso da conta acabou. Tente de novo mais tarde ou troque de plano.';
 const MSG_OFFLINE = 'GitHub Copilot: sem conexão com o GitHub.';
 const MSG_CMD_SEM_NODE = 'GitHub Copilot: a Copilot CLI instalada pelo npm (copilot.cmd) precisa do node.exe no PATH. Instale o Node.js ou a CLI com "winget install GitHub.Copilot".';
+const MSG_JS_SEM_NODE = 'GitHub Copilot: COPILOT_CLI_PATH aponta para um script .js e o node não foi achado no PATH. Instale o Node.js ou aponte para o executável "copilot".';
 const RECUSA = 'O AI-DLC Workbench não permite esta ação: use só as ferramentas oferecidas.';
 const TOKEN_VARS = ['GITHUB_TOKEN', 'GH_TOKEN', 'COPILOT_GITHUB_TOKEN', 'COPILOT_SDK_AUTH_TOKEN'];
 
-/** Nunca deixa um token do GitHub passar para log ou mensagem. */
-function redact(text) { return String(text == null ? '' : text).replace(/\b(gh[pousr]|github_pat)_[A-Za-z0-9_]+/g, '[token oculto]'); }
+/** Nunca deixa um token ou credencial passar para log ou mensagem. */
+function redact(text) {
+  return String(text == null ? '' : text)
+    .replace(/\b(gh[pousr]|github_pat)_[A-Za-z0-9_]+/g, '[token oculto]')
+    .replace(/\b(bearer|token|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [oculto]')
+    .replace(/\b([A-Za-z_]*(?:token|secret|password|passwd|key)[A-Za-z_]*)\s*[=:]\s*["']?[^\s"']+/gi, '$1=[oculto]');
+}
+
+/** Só a primeira linha de um erro do SDK (o resto pode trazer até 8 KB do stderr da CLI), mascarada e curta. */
+function firstLine(text) { return redact(String(text == null ? '' : text).split(/\r?\n/)[0]).slice(0, 200); }
 
 /** Caminho do script JS que um `.cmd` do npm (cmd-shim) chama, ou null. */
 function npmShimTarget(cmdPath, fs) {
@@ -41,6 +50,10 @@ function findCopilotCli({ platform = process.platform, env = process.env, fs = n
   if (explicito) found = { path: String(explicito), ext: win ? path.win32.extname(String(explicito)).toLowerCase() : '' };
   else found = (win && which('copilot.exe', { platform, env, fs })) || which('copilot', { platform, env, fs });
   if (!found) return null;
+  if (/\.[cm]?js$/i.test(found.path)) { // o SDK abriria um .js com process.execPath (o Electron, no app)
+    const node = which(win ? 'node.exe' : 'node', { platform, env, fs });
+    return node ? { path: node.path, args: [found.path] } : { motivo: MSG_JS_SEM_NODE };
+  }
   if (!win || (found.ext !== '.cmd' && found.ext !== '.bat')) return { path: found.path, args: [] };
   const script = npmShimTarget(found.path, fs);
   const node = script && which('node.exe', { platform, env, fs });
@@ -59,6 +72,24 @@ function runtimeEnv(env, platform) {
   }
   out.COPILOT_TELEMETRY_DISABLED = 'true';
   return out;
+}
+
+/**
+ * Espera `promise` ou o abort do `signal`, o que vier antes. Se o abort vencer e a promessa resolver depois,
+ * `late(valor)` recebe o que sobrou (ex.: desconectar uma sessão criada tarde).
+ */
+function raceAbort(promise, signal, late) {
+  if (!signal) return promise;
+  if (signal.aborted) { promise.then((v) => late && late(v), () => {}); return Promise.reject(new Error('cancelada')); }
+  return new Promise((resolve, reject) => {
+    let abortou = false;
+    const onAbort = () => { abortou = true; reject(new Error('cancelada')); };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (v) => { signal.removeEventListener('abort', onAbort); if (abortou) { if (late) late(v); } else resolve(v); },
+      (e) => { signal.removeEventListener('abort', onAbort); if (!abortou) reject(e); },
+    );
+  });
 }
 
 function loadSdk() { return require('@microsoft/copilot-sdk'); }
@@ -97,7 +128,7 @@ function createCopilotProvider({ sdk, findCli, env = process.env, platform = pro
     if (c) { try { await c.stop(); } catch (e) { /* já parado */ } }
   }
 
-  /** Traduz erro do runtime/sessão em mensagem pt-BR; null se não for um caso conhecido. */
+  /** Traduz erro do runtime/sessão em mensagem pt-BR; nunca devolve o texto cru do SDK. */
   function explain(e) {
     const tipo = String((e && (e.errorType || (e.data && e.data.errorType))) || '');
     const msg = String((e && e.message) || '');
@@ -107,8 +138,8 @@ function createCopilotProvider({ sdk, findCli, env = process.env, platform = pro
     if (tipo === 'quota' || /\b402\b|quota/i.test(msg)) return MSG_COTA;
     if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|network/i.test(msg)) return MSG_OFFLINE;
     if (/Copilot CLI not found/i.test(msg)) return MSG_SEM_CLI;
-    if (/CLI server exited|Failed to start CLI server/i.test(msg)) return `GitHub Copilot: a Copilot CLI não iniciou (${redact(msg.split('\n')[0])}).`;
-    return null;
+    if (/CLI server exited|Failed to start CLI server|Timeout waiting for CLI server/i.test(msg)) return `GitHub Copilot: a Copilot CLI não iniciou (${firstLine(msg)}).`;
+    return `GitHub Copilot: falha no runtime da Copilot CLI (${firstLine(msg) || 'erro desconhecido'}).`;
   }
 
   async function rawModels() {
@@ -133,7 +164,7 @@ function createCopilotProvider({ sdk, findCli, env = process.env, platform = pro
       if (!(await rawModels()).length) return { ok: false, motivo: MSG_SEM_ACESSO };
       return { ok: true };
     } catch (e) {
-      const motivo = explain(e) || `GitHub Copilot: ${redact(e && e.message)}`;
+      const motivo = explain(e);
       say(`indisponível: ${motivo}`);
       await dropClient(); // um runtime que não subiu não é reaproveitado
       return { ok: false, motivo };
@@ -184,7 +215,12 @@ function createCopilotProvider({ sdk, findCli, env = process.env, platform = pro
       const defs = toolDefs(mod, tools, budgetGuard(), signal);
       const config = {
         systemMessage: { mode: 'replace', content: system || '' },
-        tools: { definitions: defs, availableTools: defs.map((d) => `custom:${d.name}`), manageScheduleEnabled: false },
+        tools: {
+          definitions: defs,
+          availableTools: defs.map((d) => `custom:${d.name}`),
+          excludedTools: ['builtin:*', 'mcp:*'], // a exclusão vence a lista de permitidos (SessionToolOptions)
+          manageScheduleEnabled: false,
+        },
         permissions: { onRequest: () => ({ kind: 'reject', feedback: RECUSA }) },
         events: { streaming: true },
         enableConfigDiscovery: false,
@@ -199,8 +235,9 @@ function createCopilotProvider({ sdk, findCli, env = process.env, platform = pro
       };
       if (name && !isAutoName(name) && !isAuto({ id: name })) config.model = name;
       say(`modelo ${config.model || 'automático'}`);
-      session = await c.createSession(config);
-      if (signal && signal.aborted) throw canceled();
+      // A primeira chamada também sobe o runtime (até 30 s): o cancelamento não espera por isso.
+      const pending = c.createSession(config);
+      session = await raceAbort(pending, signal, (s) => { s.disconnect().catch(() => {}); });
 
       let lastId = null;
       let len = 0;
@@ -236,9 +273,8 @@ function createCopilotProvider({ sdk, findCli, env = process.env, platform = pro
     } catch (e) {
       if ((signal && signal.aborted) || (e && e.message === 'cancelada')) throw canceled();
       const motivo = explain(e);
-      say(`erro: ${motivo || redact(e && e.message)}`);
-      if (motivo) throw new Error(motivo);
-      throw e;
+      say(`erro: ${motivo}`);
+      throw new Error(motivo);
     } finally {
       if (signal && onAbort) signal.removeEventListener('abort', onAbort);
       if (off) off();

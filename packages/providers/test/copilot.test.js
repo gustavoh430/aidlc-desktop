@@ -11,7 +11,7 @@ const MSG_SEM_ACESSO = 'GitHub Copilot: a conta da Copilot CLI não tem acesso a
 const tick = () => new Promise((r) => setImmediate(r));
 
 /** SDK falso com as assinaturas reais (Step 0): opções aninhadas, send → id, eventos { type, data, agentId? }. */
-function fakeSdk({ authed = true, models = [{ id: 'gpt-x', name: 'GPT X', capabilities: { limits: { max_prompt_tokens: 100 } } }], script, startError } = {}) {
+function fakeSdk({ authed = true, models = [{ id: 'gpt-x', name: 'GPT X', capabilities: { limits: { max_prompt_tokens: 100 } } }], script, startError, createDelay, createError } = {}) {
   const st = { clients: [], sessions: [] };
   class FakeSession {
     constructor(config) { this.config = config; this.handlers = []; this.prompts = []; this.aborted = false; this.disconnected = false; }
@@ -27,7 +27,11 @@ function fakeSdk({ authed = true, models = [{ id: 'gpt-x', name: 'GPT X', capabi
     async stop() { this.stopped = true; return []; }
     async getAuthStatus() { return { isAuthenticated: authed }; }
     async listModels() { return models; }
-    async createSession(config) { const s = new FakeSession(config); st.sessions.push(s); return s; }
+    async createSession(config) {
+      if (createDelay) await new Promise((r) => setTimeout(r, createDelay));
+      if (createError) throw createError;
+      const s = new FakeSession(config); st.sessions.push(s); return s;
+    }
   }
   return {
     st,
@@ -77,6 +81,7 @@ test('copilot: stream só com as ferramentas da fase; deltas até session.idle',
   assert.deepEqual(c.tools.definitions.map((d) => [d.name, d.description, d.skipPermission]), [['ler_arquivo', 'lê', true]]);
   assert.deepEqual(c.tools.definitions[0].parameters, tools.defs[0].inputSchema);
   assert.equal(c.tools.manageScheduleEnabled, false);
+  assert.deepEqual(c.tools.excludedTools, ['builtin:*', 'mcp:*']); // exclusão vence a lista de permitidos
   assert.equal(c.events.streaming, true);
   assert.equal(c.enableConfigDiscovery, false);
   assert.equal(c.github.telemetryEnabled, false);
@@ -238,4 +243,47 @@ test('findCopilotCli: no Windows o .exe tem prioridade; o .cmd do npm vira node 
   const r = findCopilotCli({ platform: 'win32', env: { Path: 'C:\\npm' }, fs: semNode });
   assert.match(r.motivo, /^GitHub Copilot: /);
   assert.match(r.motivo, /winget install GitHub\.Copilot/);
+});
+
+// ---- rodada de correções 1 ----
+test('findCopilotCli: COPILOT_CLI_PATH com .js vira node + script (nunca o process.execPath do Electron)', () => {
+  const fs = fakeFs({ '/opt/c/npm-loader.js': '', '/usr/bin/node': '' });
+  assert.deepEqual(findCopilotCli({ platform: 'darwin', env: { COPILOT_CLI_PATH: '/opt/c/npm-loader.js', PATH: '/usr/bin' }, fs }), { path: '/usr/bin/node', args: ['/opt/c/npm-loader.js'] });
+  const win = fakeFs({ 'C:\\c\\npm-loader.js': '', 'C:\\node\\node.exe': '' });
+  assert.deepEqual(findCopilotCli({ platform: 'win32', env: { COPILOT_CLI_PATH: 'C:\\c\\npm-loader.js', Path: 'C:\\node' }, fs: win }), { path: 'C:\\node\\node.exe', args: ['C:\\c\\npm-loader.js'] });
+  const r = findCopilotCli({ platform: 'darwin', env: { COPILOT_CLI_PATH: '/opt/c/index.mjs', PATH: '/bin' }, fs: fakeFs({}) });
+  assert.match(r.motivo, /^GitHub Copilot: COPILOT_CLI_PATH aponta para um script \.js/);
+});
+
+test('copilot: erro cru do SDK (com stderr da CLI) vira mensagem pt-BR de uma linha, mascarada', async () => {
+  const cru = 'Timeout waiting for CLI server to start\nstderr: Authorization: Bearer abcdefghijklmnop\nGITHUB_TOKEN=ghp_SEGREDO9 linha 3';
+  const linhas = [];
+  const f = fakeSdk({ startError: new Error(cru) });
+  const r = await prov(f, { log: (l) => linhas.push(l) }).available();
+  assert.equal(r.motivo, 'GitHub Copilot: a Copilot CLI não iniciou (Timeout waiting for CLI server to start).');
+  const outro = 'CLI server connection failed: token=abc123secretvalue\nstderr: ghp_SEGREDO8';
+  const g = fakeSdk({ startError: new Error(outro) });
+  const r2 = await prov(g, { log: (l) => linhas.push(l) }).available();
+  assert.equal(r2.motivo, 'GitHub Copilot: falha no runtime da Copilot CLI (CLI server connection failed: token=[oculto]).');
+  // em stream: nunca relança o erro cru
+  const h = fakeSdk({ createError: new Error(outro) });
+  const err = await prov(h, { log: (l) => linhas.push(l) }).stream({ name: 'gpt-x' }, ['S', 'p']).catch((e) => e);
+  assert.equal(err.message, r2.motivo);
+  const tudo = [r.motivo, r2.motivo, err.message, ...linhas].join('\n');
+  assert.ok(!/SEGREDO|abcdefghijklmnop|abc123secretvalue|stderr/.test(tudo), tudo);
+});
+
+test('copilot: cancelar durante a partida (createSession lento) volta logo; a sessão que chega depois é desconectada', async () => {
+  const f = fakeSdk({ createDelay: 300, script: respond('ok') });
+  const ac = new AbortController();
+  const t0 = Date.now();
+  const p = prov(f).stream({ name: 'gpt-x' }, ['S', 'p'], null, { signal: ac.signal });
+  setTimeout(() => ac.abort(), 10);
+  await assert.rejects(p, { message: 'cancelada' });
+  assert.ok(Date.now() - t0 < 200, `demorou ${Date.now() - t0} ms`);
+  assert.equal(f.st.sessions.length, 0);
+  await new Promise((r) => setTimeout(r, 350));
+  assert.equal(f.st.sessions.length, 1);
+  assert.equal(f.st.sessions[0].disconnected, true);
+  assert.deepEqual(f.st.sessions[0].prompts, []); // nada foi enviado
 });
