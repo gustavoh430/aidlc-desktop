@@ -43,6 +43,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $OutputEncoding = [System.Text.Encoding]::UTF8
           # Pasta com acento, espaço e % (o corpo do .cmd leva o acento e o escape %%): node e cli ficam lá dentro.
           $pasta = Join-Path $env:RUNNER_TEMP 'Pásta 50% Ação'
           New-Item -ItemType Directory -Force -Path $pasta | Out-Null
@@ -61,10 +63,13 @@ jobs:
           const l = launcherFor({ platform: 'win32', env, homedir: d, nodePath: path.join(d, 'node.exe'), cliPath: path.join(d, 'cli.js'), controlFile: 'x', dev: false });
           fs.mkdirSync(path.dirname(l.file), { recursive: true });
           fs.writeFileSync(l.file, l.content);
-          process.stdout.write(l.file);
           '@
           $env:AIDLC_DEST = $pasta
-          $arquivo = $gerar | node -
+          # O caminho é montado aqui (o node só grava o arquivo): nada com acento volta pela saída do node.
+          $arquivo = Join-Path $pasta 'local\AI-DLC Workbench\bin\aidlc.cmd'
+          $gerar | node -
+          if ($LASTEXITCODE -ne 0) { throw 'falha ao gerar o lançador' }
+          if (-not (Test-Path -LiteralPath $arquivo)) { throw "lançador não encontrado: $arquivo" }
           Write-Host "lançador: $arquivo"
           Get-Content $arquivo | Write-Host
           $esperado = node -p "require('./apps/cli/package.json').version"
