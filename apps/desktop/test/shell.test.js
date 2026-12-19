@@ -331,7 +331,7 @@ test('prefs.js: seção "Conta do GitHub" mostra cada estado e manda só comando
   assert.equal(d.ids['conta-corpo'].find((e) => e.tag === 'button').length, 0);
 });
 
-test('github-oauth.json existe com clientId (vazio até a decisão do Q1)', () => {
+test('github-oauth.json existe com clientId (Client ID público do GitHub App)', () => {
   const j = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'github-oauth.json'), 'utf8'));
   assert.equal(typeof j.clientId, 'string');
 });
