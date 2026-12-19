@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { createTray } = require('../src/tray');
 
 function fake(opts = {}) {
@@ -62,11 +63,11 @@ test('tray: com vezes, um item por vez minha (até 10), com a chave, a fase e o 
 
 test('tray: ícones por plataforma (macOS: Template; Windows: colorido) e clique no ícone só abre no Windows', () => {
   const w = fake({ platform: 'win32' });
-  assert.deepEqual(w.log.images, ['/i/tray.png']);
+  assert.deepEqual(w.log.images, [path.join('/i', 'tray.png')]);
   w.log.tray.handlers.click();
   assert.equal(w.calls.open, 1);
   const m = fake({ platform: 'darwin' });
-  assert.deepEqual(m.log.images, ['/i/trayTemplate.png']);
+  assert.deepEqual(m.log.images, [path.join('/i', 'trayTemplate.png')]);
   assert.deepEqual(m.log.templates, [true]);
   assert.equal(m.log.tray.handlers.click, undefined);
 });
