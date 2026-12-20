@@ -8,3 +8,4 @@ release/
 test-results/
 playwright-report/
 *.log
+apps/desktop/electron-builder.candidate.json

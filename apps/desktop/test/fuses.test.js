@@ -61,3 +61,27 @@ test('o código do app não usa ELECTRON_RUN_AS_NODE nem o Electron como Node', 
     assert.doesNotMatch(fs.readFileSync(path.join(src, f), 'utf8'), /ELECTRON_RUN_AS_NODE/, f);
   }
 });
+
+test('ehEntrada: reconhece o programa principal por link simbólico e recusa outro arquivo', async () => {
+  const os = require('node:os');
+  const { pathToFileURL } = require('node:url');
+  const { ehEntrada } = await import('../scripts/check-fuses.mjs');
+  const real = path.join(__dirname, '..', 'scripts', 'check-fuses.mjs');
+  const url = pathToFileURL(real).href;
+  assert.equal(ehEntrada(real, url), true);
+  assert.equal(ehEntrada(undefined, url), false);
+  assert.equal(ehEntrada(path.join(__dirname, 'fuses.test.js'), url), false);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-entrada-'));
+  try {
+    const elo = path.join(dir, 'check-fuses.mjs');
+    try { fs.symlinkSync(real, elo); } catch { return; } // Windows sem privilégio de link: o resto já conferiu
+    assert.equal(ehEntrada(elo, url), true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('CLI do check-fuses sem caminho falha (não sai 0 em silêncio)', () => {
+  const { spawnSync } = require('node:child_process');
+  const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'check-fuses.mjs')], { encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /binário não encontrado/);
+});

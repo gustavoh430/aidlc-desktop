@@ -67,6 +67,16 @@ export async function main(binario) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Verdadeiro se este arquivo é o programa principal. Compara caminhos reais (link simbólico, /tmp -> /private/tmp, maiúsculas no Windows)
+// e, se ainda assim não bater, o nome do arquivo: o guarda não pode falhar aberto e sair 0 sem conferir nada.
+export function ehEntrada(argv1, moduleUrl) {
+  if (!argv1) return false;
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const eu = fileURLToPath(moduleUrl);
+  if (real(argv1) === real(eu)) return true;
+  return path.basename(argv1).toLowerCase() === path.basename(eu).toLowerCase();
+}
+
+if (ehEntrada(process.argv[1], import.meta.url)) {
   main(process.argv[2]).catch((e) => { console.error(`::error::${e.message}`); process.exit(1); });
 }

@@ -18,6 +18,13 @@ const CLI = 'node_modules/@aidlc/cli/src/cli.js';
 const MCP = 'node_modules/@aidlc/mcp/src/server.js';
 const PROVEDORES = ['index', 'claude', 'copilot', 'cli'].map((n) => `node_modules/@aidlc/providers/src/${n}.js`);
 
+// Incremento 6: processo utilitário das fases, atualizador e CSS dos temas gerado de tokens.json.
+const WORKER = 'src/phase-worker.js';
+const CSS = 'node_modules/@aidlc/ui/media/styles.css';
+// Arquivos que updates.js carrega por caminho (daqui('electron-updater/out/...')) e a dependência que resolve a partir do electron-updater.
+const UPDATER = ['package.json', 'out/main.js', 'out/electronHttpExecutor.js', 'out/providers/PrivateGitHubProvider.js'].map((f) => `node_modules/electron-updater/${f}`);
+const BUILDER_UTIL = 'node_modules/builder-util-runtime/package.json';
+
 function acharAsar(dir) {
   if (!fs.existsSync(dir)) return null;
   const pilha = [dir];
@@ -48,6 +55,10 @@ function verificar(lista) {
   if (!norm.includes(OAUTH)) problemas.push(`falta ${OAUTH}`);
   for (const f of PROVEDORES) if (!norm.includes(f)) problemas.push(`falta ${f.replace('node_modules/@aidlc/', '')}`);
   if (!norm.some((f) => f.startsWith(TRAY))) problemas.push(`falta ${TRAY}`);
+  if (!norm.includes(WORKER)) problemas.push(`falta ${WORKER}`);
+  for (const f of UPDATER) if (!norm.includes(f)) problemas.push(`falta ${f} (electron-updater, carregado por src/updates.js)`);
+  if (!norm.includes(BUILDER_UTIL) && !norm.includes(`node_modules/electron-updater/${BUILDER_UTIL}`)) problemas.push(`falta ${BUILDER_UTIL} (dependência de electron-updater)`);
+  if (!norm.includes(CSS)) problemas.push(`falta ${CSS}`);
   semNativo(norm, problemas);
   // Só o esm do Monaco (33 MB) é proibido; dependências como @babel/runtime e json-schema-to-ts (via @anthropic-ai/sdk) têm esm/ legítimo.
   const esm = norm.filter((f) => /node_modules\/monaco-editor\/esm\//.test(f));
@@ -55,6 +66,18 @@ function verificar(lista) {
   const dev = norm.filter((f) => /node_modules\/monaco-editor\/dev\//.test(f));
   if (dev.length) problemas.push(`${dev.length} caminho(s) em monaco-editor/dev/ (ex.: ${dev[0]})`);
   return problemas;
+}
+
+// Bloco de temas gerado por `npm run tokens` entre /* tokens:start */ e /* tokens:end */; `texto` é o styles.css do pacote.
+function verificarCss(texto) {
+  if (typeof texto !== 'string') return ['não foi possível ler styles.css do pacote'];
+  const ini = texto.indexOf('/* tokens:start */');
+  if (ini < 0) return ['styles.css sem o bloco gerado dos temas (falta /* tokens:start */)'];
+  const fim = texto.indexOf('/* tokens:end */', ini);
+  if (fim < 0) return ['styles.css com o bloco dos temas truncado (falta /* tokens:end */)'];
+  const corpo = texto.slice(ini + '/* tokens:start */'.length, fim);
+  if (!/--[\w-]+\s*:/.test(corpo)) return ['styles.css com o bloco gerado dos temas vazio (nenhuma variável)'];
+  return [];
 }
 
 // Pacotes (caminhos relativos a `raiz`, como node_modules/<nome>) que `inicial` precisa: dependencies, optionalDependencies
@@ -115,6 +138,11 @@ function main() {
   }
   const lista = asar.listPackage(alvo, { isPack: false });
   const problemas = verificar(lista);
+  if (!problemas.some((p) => p.includes('styles.css'))) {
+    let css = null;
+    try { css = asar.extractFile(alvo, CSS).toString('utf8'); } catch (e) { /* verificarCss reporta */ }
+    problemas.push(...verificarCss(css));
+  }
   const unpacked = `${alvo}.unpacked`;
   const todos = fechamentoDeps(path.join(__dirname, '..', '..', '..'), '@aidlc/cli');
   // O electron-builder (coletor npm, workspaces) não leva dependências aninhadas por conflito de versão (node_modules/<a>/node_modules/<b>):
@@ -128,8 +156,8 @@ function main() {
     for (const p of problemas) console.error(`ERRO: ${p}`);
     process.exit(1);
   }
-  console.log(`OK: ${alvo} (${lista.length} entradas): loader do Monaco presente, nenhum esm do Monaco, provedores e assets/tray presentes, app.asar.unpacked com o comando aidlc, o MCP e ${fechamento.length} pacotes do fechamento, nenhum módulo nativo.`);
+  console.log(`OK: ${alvo} (${lista.length} entradas): loader do Monaco presente, nenhum esm do Monaco, provedores, phase-worker, electron-updater, CSS dos temas e assets/tray presentes, app.asar.unpacked com o comando aidlc, o MCP e ${fechamento.length} pacotes do fechamento, nenhum módulo nativo.`);
 }
 
 if (require.main === module) main();
-module.exports = { verificar, verificarUnpacked, fechamentoDeps };
+module.exports = { verificar, verificarUnpacked, fechamentoDeps, verificarCss };
