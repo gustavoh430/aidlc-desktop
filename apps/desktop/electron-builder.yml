@@ -120,6 +120,12 @@ protocols:
   - name: AI-DLC Workbench
     schemes: [aidlc]
 npmRebuild: false
+# Fuses (T4), aplicados pelo electron-builder antes de assinar. O comando aidlc e o MCP rodam no Node da pessoa e o
+# utilityProcess das fases não depende de RunAsNode; nada no app usa ELECTRON_RUN_AS_NODE. Conferido por scripts/check-fuses.mjs.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
 artifactName: AI-DLC-Workbench-${version}-${arch}.${ext}
 mac:
   target:

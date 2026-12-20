@@ -80,8 +80,8 @@ jobs:
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
-          # Lê todos os resumos (engine, mcp, providers, cli, desktop e ui, no mínimo 6); soma mínima = 208 (engine) + 10 (mcp) + 66 (providers) + 10 (cli) + 227 (desktop) + 7 (ui) = 528.
-          min=528
+          # Lê todos os resumos (engine, mcp, providers, cli, desktop e ui, no mínimo 6); soma mínima = 212 (engine) + 10 (mcp) + 68 (providers) + 10 (cli) + 241 (desktop) + 7 (ui) = 548.
+          min=548
           limpo=$(tr -d '\r' < test-output.txt)
           get() { printf '%s\n' "$limpo" | grep -E "^(ℹ|#) $1 [0-9]+" | grep -Eo '[0-9]+$' || true; }
           totais=$(get tests); falhas=$(get fail)
@@ -165,6 +165,15 @@ jobs:
       - run: npm ci
       - name: Gerar instalador
         run: npm run dist -w @aidlc/desktop
+      - name: Fusíveis do pacote (RunAsNode, inspetor e NODE_OPTIONS desligados; macOS lê as duas arquiteturas)
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            bin="apps/desktop/release/mac-universal/AI-DLC Workbench.app/Contents/MacOS/AI-DLC Workbench"
+          else
+            bin="apps/desktop/release/win-unpacked/AI-DLC Workbench.exe"
+          fi
+          node apps/desktop/scripts/check-fuses.mjs "$bin"
       - name: Fumaça do instalador (macOS)
         if: runner.os == 'macOS'
         run: |

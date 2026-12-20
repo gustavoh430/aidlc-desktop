@@ -138,6 +138,27 @@ function fecharView(v) {
   if (wc) wc.close();
 }
 
+// Fumaça do pacote (T4): o utilityProcess das fases tem de subir e responder com os fusíveis desligados (sem RunAsNode).
+// Uma tarefa inválida faz o worker carregar o engine e devolver `failure`: ida e volta pelo canal, sem rede nem provedor.
+function smokeUtilitario() {
+  const filho = utilityProcess.fork(path.join(__dirname, 'phase-worker.js'), [], { env: process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}, serviceName: 'AI-DLC Fase (fumaça)' });
+  let respondeu = false;
+  filho.on('message', (m) => {
+    if (m && m.job === 'smoke' && (m.type === 'failure' || m.type === 'result')) {
+      respondeu = true;
+      log('app', 'smoke: o processo utilitário da fase respondeu');
+      filho.kill();
+      app.quit();
+    }
+  });
+  filho.on('exit', () => {
+    if (respondeu) return;
+    process.stderr.write('[aidlc] smoke: o processo utilitário da fase saiu antes de responder\n');
+    app.exit(1);
+  });
+  filho.postMessage({ type: 'start', job: 'smoke', input: {} });
+}
+
 function entregar(kind, msg) {
   const v = views[kind];
   const wc = wcVivo(v);
@@ -147,7 +168,7 @@ function entregar(kind, msg) {
     smoke[kind] = true;
     if (KINDS.every((k) => smoke[k])) {
       log('app', 'smoke: as duas telas estão prontas e receberam o estado');
-      app.quit();
+      smokeUtilitario();
     }
   }
 }
