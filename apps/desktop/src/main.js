@@ -45,7 +45,7 @@ const { checkGit } = require('./git-check');
 const { spawn } = require('node:child_process');
 const oauth = require('./github-oauth.json');
 const { parseE2eGithubBase } = require('./e2e-github');
-const { createShutdown, confirmEditors, releaseConfirmed, exitBlocker, MENSAGENS: MSG_SAIDA } = require('./shutdown');
+const { createShutdown, BLOQUEADOS_NO_FECHAMENTO, respostaNoFechamento, confirmEditors, releaseConfirmed, exitBlocker, MENSAGENS: MSG_SAIDA } = require('./shutdown');
 const { createUpdates, createElectronUpdaterFactory, isUpdatesEnabled } = require('./updates');
 const elog = require('electron-log/main');
 // O electron-log registra um canal IPC próprio ao ser importado; ele não passa pelo registro de páginas nem pela máscara.
@@ -78,8 +78,6 @@ const COMANDOS = {
   pause: new Set(['pauseReady', 'pauseDecide']), // o id da pausa vem do registro
   chat: new Set(['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate']), // o demandId vem do registro; nenhum leva `action`
 };
-// Durante o fechamento, nada que grava, publica, libera ou pede ao agente começa (docDirty segue: o fechamento confere).
-const DURANTE_FECHAMENTO_NAO = new Set(['pauseDecide', 'docPublish', 'docRelease', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate', 'prefsSave', 'githubLogin', 'githubLogout', 'chooseFolder', 'sync', 'listModels']);
 const CHAT_TEXTO_MAX = 4000;
 const PAUSE_ACOES = new Set(['continue', 'redo', 'stop']);
 const NOTA_PAUSA_MAX = 2000;
@@ -790,6 +788,24 @@ const checarStores = () => Promise.all([stateStore, prefsStore, configStore].map
 // Execuções do host (antes da disponibilidade até o finally), processos de fase da T3, entregas e o provedor.
 const bloqueio = (mode) => (host ? exitBlocker({ ...host.busy(), phaseJobs: phases.activeCount() }, mode) : null);
 
+// A página que espera resposta recebe a recusa (pausa reabilita os botões, Configurações mostram o erro, a conversa também).
+function responderNoFechamento(kind, cmd, msg, info) {
+  let wc = null;
+  const ctx = {};
+  if (kind === 'pause') { const p = info && info.pauseId ? pausas.get(info.pauseId) : null; wc = p && wcVivo(p.view); }
+  else if (kind === 'chat') {
+    const c = info && info.demandId ? conversas.get(info.demandId) : null;
+    wc = c && wcVivo(c.view);
+    try { ctx.chatView = host.discovery.view(info.demandId); } catch { ctx.chatView = null; }
+  } else if (kind === 'prefs') {
+    wc = secundarias.prefs && wcVivo(secundarias.prefs.view);
+    ctx.key = typeof msg.key === 'string' ? msg.key : null;
+    try { ctx.account = mensagemConta(); } catch { ctx.account = null; }
+  }
+  const resposta = respostaNoFechamento(cmd, ctx);
+  if (wc && resposta) wc.send('aidlc:message', resposta);
+}
+
 function avisoSaida(message) {
   const opcoes = { type: 'warning', title: TITULO, message, buttons: ['OK'], defaultId: 0, noLink: true };
   const p = win && !win.isDestroyed() ? dialog.showMessageBox(win, opcoes) : dialog.showMessageBox(opcoes);
@@ -988,9 +1004,10 @@ async function tratarShell(kind, msg, info) {
     return;
   }
   await hostPronto;
-  if (DURANTE_FECHAMENTO_NAO.has(cmd) && saida.closing()) {
+  if (BLOQUEADOS_NO_FECHAMENTO.has(cmd) && saida.closing()) {
     log('app', `comando ignorado durante o fechamento: ${cmd}`);
     statusTemporario('O AI-DLC Workbench está fechando.', 3000);
+    responderNoFechamento(kind, cmd, msg, info);
     return;
   }
   if (kind === 'chat') { await tratarChat(cmd, msg, info); return; }

@@ -336,3 +336,28 @@ test('I3: entrega que entra na fila logo antes do passo irreversível ainda bloq
   assert.deepEqual(f.avisos, [MENSAGENS.deliveries]);
   assert.equal(f.restaurado, 1);
 });
+
+// ---------- Fix round 2 ----------
+test('N1: durante o fechamento, comandos ignorados cuja página espera resposta recebem uma recusa no formato que a página já trata', () => {
+  const { BLOQUEADOS_NO_FECHAMENTO, respostaNoFechamento } = require('../src/shutdown');
+  const aviso = MENSAGENS.closing;
+  assert.equal(aviso, 'O AI-DLC Workbench está fechando. Tente de novo se o fechamento for cancelado.');
+  assert.ok(BLOQUEADOS_NO_FECHAMENTO.has('pauseDecide'));
+  // pause.js desabilita os botões antes de mandar e só os reabilita com pause.result ok:false
+  assert.deepEqual(respostaNoFechamento('pauseDecide', {}), { type: 'pause.result', ok: false, motivo: aviso });
+  // prefs.js mostra o erro do campo com prefs.saved; models vazio só tira as sugestões
+  assert.deepEqual(respostaNoFechamento('prefsSave', { key: 'model' }), { type: 'prefs.saved', key: 'model', error: aviso });
+  assert.deepEqual(respostaNoFechamento('listModels', {}), { type: 'models', models: [] });
+  // chat.js desenha a visão com `error`
+  const v = { status: 'open', messages: [] };
+  for (const c of ['chatSend', 'chatComplete', 'chatReopen', 'chatGenerate']) {
+    assert.deepEqual(respostaNoFechamento(c, { chatView: v }), { type: 'chat', view: { status: 'open', messages: [], error: aviso } });
+  }
+  assert.deepEqual(v, { status: 'open', messages: [] }, 'a visão original não muda');
+  // a conta mostra o erro (a página de Configurações redesenha a conta com `error`)
+  assert.deepEqual(respostaNoFechamento('githubLogin', { account: { type: 'account', configured: true } }), { type: 'account', configured: true, error: aviso });
+  // páginas que não esperam resposta: nada a mandar
+  for (const c of ['docPublish', 'docRelease', 'githubLogout', 'chooseFolder', 'sync']) assert.equal(respostaNoFechamento(c, {}), null, c);
+  // todo comando bloqueado tem uma decisão explícita
+  for (const c of BLOQUEADOS_NO_FECHAMENTO) assert.notEqual(respostaNoFechamento(c, { key: 'k', chatView: {}, account: {} }), undefined, c);
+});

@@ -6,7 +6,8 @@
 //  - confirmEditors + releaseConfirmed: liberarEditores dividido em duas partes. Primeiro a pessoa confirma todos os
 //    editores com alterações (nada é liberado antes); depois, se o conjunto e o conteúdo não mudaram, todos são liberados.
 //  - exitBlocker: reiniciar para atualizar espera execuções de fase (contador do host e processos da T3), entregas
-//    (em curso, na fila ou esperando a confirmação da pessoa) e respostas do agente terminarem. É conferido no começo,
+//    (em curso, inclusive esperando a confirmação da pessoa; não há fila de entregas fora de uma chamada em curso) e
+//    respostas do agente terminarem. É conferido no começo,
 //    de novo depois das perguntas e outra vez logo antes do passo irreversível.
 
 const MENSAGENS = Object.freeze({
@@ -14,6 +15,7 @@ const MENSAGENS = Object.freeze({
   deliveries: 'Há uma entrega em andamento. Espere terminar antes de reiniciar.',
   providers: 'O agente ainda está respondendo. Espere terminar antes de reiniciar.',
   changed: 'Os editores mudaram enquanto o app perguntava. Nada foi fechado; tente sair de novo.',
+  closing: 'O AI-DLC Workbench está fechando. Tente de novo se o fechamento for cancelado.',
   writeFailed: 'Não foi possível gravar os dados do app. Nada foi fechado; confira o espaço e as permissões da pasta de dados e tente de novo.',
 });
 
@@ -93,4 +95,24 @@ function exitBlocker(busy, mode) {
   return null;
 }
 
-module.exports = { createShutdown, confirmEditors, releaseConfirmed, exitBlocker, MENSAGENS };
+// Comandos das páginas que nada começa durante o fechamento (docDirty segue: o fechamento confere os editores).
+const BLOQUEADOS_NO_FECHAMENTO = new Set(['pauseDecide', 'docPublish', 'docRelease', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate', 'prefsSave', 'githubLogin', 'githubLogout', 'chooseFolder', 'sync', 'listModels']);
+
+/**
+ * A recusa que a página recebe por um comando ignorado durante o fechamento, no formato que ela já trata; null quando a
+ * página não espera resposta. Sem ela, a pausa ficaria com os botões desligados e a decisão se perderia.
+ */
+function respostaNoFechamento(cmd, { key, chatView, account } = {}) {
+  const aviso = MENSAGENS.closing;
+  switch (cmd) {
+    case 'pauseDecide': return { type: 'pause.result', ok: false, motivo: aviso };
+    case 'prefsSave': return { type: 'prefs.saved', key, error: aviso };
+    case 'listModels': return { type: 'models', models: [] };
+    case 'chatSend': case 'chatComplete': case 'chatReopen': case 'chatGenerate':
+      return chatView ? { type: 'chat', view: { ...chatView, error: aviso } } : null;
+    case 'githubLogin': return account ? { ...account, error: aviso } : null;
+    default: return null;
+  }
+}
+
+module.exports = { BLOQUEADOS_NO_FECHAMENTO, respostaNoFechamento, createShutdown, confirmEditors, releaseConfirmed, exitBlocker, MENSAGENS };
