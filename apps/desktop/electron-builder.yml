@@ -1,4 +1,5 @@
-# Instaladores sem assinatura: nada é publicado (--publish never).
+# Perfil interno: instaladores sem assinatura real (ad hoc no Mac, NSIS sem assinatura); nada é publicado (--publish never).
+# O candidato assinado (T5) é gerado por scripts/release.mjs sobre esta base, via `extends`.
 appId: com.aidlc.workbench
 productName: AI-DLC Workbench
 electronVersion: 45.8.2
@@ -126,6 +127,9 @@ electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false
   enableNodeCliInspectArguments: false
+# T6 lê updatesEnabled do package.json empacotado (valor ausente = false): o build interno nunca se atualiza.
+extraMetadata:
+  updatesEnabled: false
 artifactName: AI-DLC-Workbench-${version}-${arch}.${ext}
 mac:
   target:

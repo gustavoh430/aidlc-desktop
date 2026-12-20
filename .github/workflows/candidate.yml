@@ -1,0 +1,100 @@
+name: Candidato assinado
+
+# Gera um candidato assinado e notarizado SEM publicar nada (--publish never). Só roda por disparo manual, só na main.
+# Os segredos são referenciados apenas por nome e nunca existem em eventos de PR (este fluxo só tem disparo manual).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versão do candidato (X.Y.Z estável, maior que a atual)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: candidato
+  cancel-in-progress: false
+
+jobs:
+  candidato:
+    name: candidato (${{ matrix.os }})
+    # Recusa qualquer ref que não seja a main, antes de qualquer outro passo.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win32
+          - os: macos-latest
+            platform: darwin
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATAFORMA: ${{ matrix.platform }}
+      VERSAO: ${{ inputs.version }}
+      ELECTRON_BUILDER_CONFIG: electron-builder.candidate.json
+      # Nomes de segredos; os valores só existem neste job e não são impressos.
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      CSC_NAME: ${{ secrets.CSC_NAME }}
+      WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # Sem os segredos, falha aqui, antes de instalar dependências e de construir.
+      - name: Conferir segredos de assinatura (preflight)
+        run: node apps/desktop/scripts/release.mjs preflight --platform "$PLATAFORMA"
+      - run: npm ci
+      - name: Configuração do candidato (versão X.Y.Z crescente, sem alterar os package.json)
+        run: node apps/desktop/scripts/release.mjs config --platform "$PLATAFORMA" --version "$VERSAO"
+      - name: Gerar candidato assinado (sem publicar)
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          if [ "$PLATAFORMA" = "darwin" ]; then alvo=--mac; else alvo=--win; fi
+          npx electron-builder "$alvo" --config "$ELECTRON_BUILDER_CONFIG" --publish never
+      - name: Notarizar e grampear o DMG (macOS)
+        if: matrix.platform == 'darwin'
+        run: node apps/desktop/scripts/release.mjs notarize-dmg
+      - name: Fusíveis do pacote
+        run: |
+          set -euo pipefail
+          if [ "$PLATAFORMA" = "darwin" ]; then
+            bin="apps/desktop/release/mac-universal/AI-DLC Workbench.app/Contents/MacOS/AI-DLC Workbench"
+          else
+            bin="apps/desktop/release/win-unpacked/AI-DLC Workbench.exe"
+          fi
+          node apps/desktop/scripts/check-fuses.mjs "$bin"
+      - name: Conferir o app.asar
+        run: node apps/desktop/scripts/check-asar.js
+      - name: Coletar provas (Authenticode, codesign, stapler, spctl, manifestos, hashes e blockmaps)
+        run: node apps/desktop/scripts/release.mjs collect --platform "$PLATAFORMA" --version "$VERSAO"
+      - name: Verificar o candidato (recusa ad hoc, falta de notarização ou de blockmap)
+        run: node apps/desktop/scripts/release.mjs verify --report apps/desktop/release/candidate-report.json
+      - name: Enviar candidato (artefato privado do fluxo, não é publicação)
+        uses: actions/upload-artifact@v7
+        with:
+          name: candidato-${{ matrix.platform }}-${{ inputs.version }}
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
+            apps/desktop/release/candidate-report.json
+          retention-days: 7
+          if-no-files-found: error
