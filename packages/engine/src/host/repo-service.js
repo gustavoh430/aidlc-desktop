@@ -73,7 +73,7 @@ function createRepoService({ engine, act, ui, log, storageDir, platform, getToke
   const cloneRoot = () => managedRoot(workspace().repo);
 
   /** Clona url em parent/<nome do repo>; recusado por credencial, tenta uma vez com o token (só GitHub https). */
-  async function cloneWithFallback(url, parent, branch) {
+  async function cloneWithFallback(url, parent, branch, signal) {
     const name = (String(url).replace(/[\\/]+$/, '').split(/[\\/:]/).pop() || 'repo').replace(/\.git$/, '') || 'repo';
     // O nome vem da URL (e, nos clones de app, de dado compartilhado): nunca pode sair de `parent` nem ser o próprio `parent`.
     if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) return { ok: false, error: 'Endereço do repositório inválido.' };
@@ -81,15 +81,17 @@ function createRepoService({ engine, act, ui, log, storageDir, platform, getToke
     if (path.dirname(path.resolve(dir)) !== path.resolve(parent)) return { ok: false, error: 'Endereço do repositório inválido.' };
     const win = plat === 'win32';
     const attempt = async (env) => {
+      if (signal?.aborted) throw new Error('cancelada');
       fs.mkdirSync(parent, { recursive: true });
       const args = [...(win ? ['-c', 'core.longpaths=true'] : []), 'clone', '--quiet', ...(win ? ['--config', 'core.longpaths=true'] : []), '--', url, dir];
-      const r = await logged(parent, args, env ? { timeout: 180000, env } : { timeout: 180000 });
+      const r = await logged(parent, args, { timeout: 180000, signal, ...(env ? { env } : {}) });
       if (r.code === 0) return { ok: true, dir };
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ok */ }
       return { ok: false, error: r.timedOut ? 'Tempo esgotado ao clonar.' : (lastLine(r.stderr) || 'falha ao clonar') };
     };
     say(`clonando ${url} em ${dir}`);
     let r = await attempt();
+    if (signal?.aborted) throw new Error('cancelada');
     if (!r.ok && AUTH_RE.test(r.error) && isGithubHttps(url) && getToken) {
       const token = await getToken();
       if (token) { say('  recusado pela credencial da máquina; tentando com o login do GitHub'); r = await attempt(tokenEnv(token, plat)); }

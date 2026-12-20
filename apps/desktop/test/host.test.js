@@ -39,6 +39,10 @@ function montar(opts = {}) {
     openChat(i) { this.calls.push(['openChat', i]); },
     askPause(p) { this.calls.push(['askPause', p]); },
     closePause(id) { this.calls.push(['closePause', id]); },
+    showWindow() { this.calls.push(['showWindow']); },
+    confirmDelivery: async (req) => { ui.calls.push(['confirmDelivery', req]); return opts.confirmDelivery === undefined ? false : opts.confirmDelivery; },
+    turnsChanged(c) { this.calls.push(['turnsChanged', c]); },
+    openTeams() { this.calls.push(['openTeams']); },
   };
   const config = createConfig(createJsonStore(path.join(pasta, 'config.json')));
   const host = createHost({
@@ -50,6 +54,7 @@ function montar(opts = {}) {
     secrets: opts.secrets, github: opts.github, reveal: (p) => { ui.calls.push(['reveal', p]); },
     storageDir: path.join(dir, 'dados'), platform: process.platform, fetch: opts.fetch || (async () => { throw new Error('sem rede'); }),
     getProvider: opts.getProvider || (() => createFakeProvider()),
+    acquireProvider: opts.acquireProvider, onUnauthorized: opts.onUnauthorized,
   });
   const limpar = async () => { host.dispose(); await stateStore.flush(); await prefsStore.flush(); fs.rmSync(dir, { recursive: true, force: true }); };
   return { host, enviadas, logs, ui, config, pasta, stateStore, limpar };
@@ -92,6 +97,19 @@ test('ação desconhecida: erro, sem chamar o motor', async () => {
     await t.host.handle('panel', { requestId: 'x', action: 'nao.existe', payload: {}, stateRevision: 0 });
     assert.equal(t.enviadas.length, 1);
     assert.deepEqual(t.enviadas[0], { kind: 'panel', msg: { type: 'error', requestId: 'x', message: 'Ação desconhecida.' } });
+  } finally { await t.limpar(); }
+});
+
+test('phase.deliver não está na lista de ações das páginas: só o serviço de integração a chama', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    for (const kind of ['panel', 'sidebar']) {
+      t.enviadas.length = 0;
+      await t.host.handle(kind, { requestId: 'd1', action: 'phase.deliver', payload: { demandId: 'dm-pix-123', phaseId: 'ph-solution', content: 'x' }, stateRevision: 0 });
+      assert.deepEqual(t.enviadas, [{ kind, msg: { type: 'error', requestId: 'd1', message: 'Ação desconhecida.' } }]);
+    }
   } finally { await t.limpar(); }
 });
 
@@ -265,12 +283,13 @@ test('host: openFailureLog sem falha avisa com info', async () => {
   } finally { await t.limpar(); }
 });
 
-test('host: showTeamsLog abre o log teams', async () => {
+test('host: showTeamsLog abre a janela do Teams simulado', async () => {
   const t = montar();
   try {
     await t.host.init();
     await t.host.handle('panel', { type: 'ui', command: 'showTeamsLog' });
-    assert.deepEqual(t.ui.calls.find((c) => c[0] === 'openLog'), ['openLog', 'teams']);
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'openTeams'), [['openTeams']]);
+    assert.equal(t.ui.calls.filter((c) => c[0] === 'openLog').length, 0);
   } finally { await t.limpar(); }
 });
 
@@ -657,4 +676,249 @@ test('host: as portas novas da execução são conferidas na montagem', () => {
     assert.throws(mk({ notify() {} }, () => null), /Portas faltando: ui\.runEvent, ui\.confirmCommand, ui\.askPause, ui\.closePause/);
     assert.throws(mk({ notify() {}, runEvent() {}, confirmCommand() {}, askPause() {}, closePause() {} }, undefined), /Portas faltando: getProvider/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('host: expõe o serviço de integração; open mostra a janela e navega a barra lateral', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    assert.equal(typeof t.host.integration.status, 'function');
+    await t.host.handle('sidebar', { requestId: 'ex', action: 'setup.fillExample', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('sidebar', { requestId: 'co', action: 'setup.complete', payload: {}, stateRevision: t.host.engine.revision });
+    await t.host.handle('sidebar', { requestId: 'dc', action: 'demand.create', payload: { title: 'Limite noturno', workflowId: 'wf-padrao' }, stateRevision: t.host.engine.revision });
+    const st = await t.host.integration.status({});
+    assert.equal(st.ok, true);
+    assert.ok(st.demands.length > 0);
+    t.ui.calls.length = 0; t.enviadas.length = 0;
+    const key = st.demands[0].key;
+    assert.deepEqual(await t.host.integration.open({ demanda: key }), { ok: true });
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'showWindow'), [['showWindow']]);
+    const id = t.host.engine.state.demands.find((d) => d.key === key).id;
+    assert.deepEqual(t.enviadas.filter((e) => e.msg.type === 'navigate'), [{ kind: 'sidebar', msg: { type: 'navigate', screen: 'lifecycle', params: { demandId: id } } }]);
+    // sem demanda: só mostra a janela
+    t.ui.calls.length = 0; t.enviadas.length = 0;
+    await t.host.integration.open({});
+    assert.deepEqual(t.ui.calls.filter((c) => c[0] === 'showWindow'), [['showWindow']]);
+    assert.equal(t.enviadas.filter((e) => e.msg.type === 'navigate').length, 0);
+  } finally { await t.limpar(); }
+});
+
+test('host: entrega externa recusada durante o tour (modo demonstração); sem showWindow/confirmDelivery a montagem falha', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'start', tourId: TOURS.find((x) => !x.guide).id });
+    const r = await t.host.integration.deliver({ demanda: 'X', fase: 'y', conteudo: 'z' });
+    assert.equal(r.ok, false);
+    assert.equal(r.code, 'DEMO');
+    assert.equal(t.ui.calls.filter((c) => c[0] === 'confirmDelivery').length, 0);
+  } finally { await t.limpar(); }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-host-'));
+  try {
+    const ui = { notify() {}, confirm: async () => true, runEvent() {}, confirmCommand: async () => false, askPause() {}, closePause() {} };
+    assert.throws(() => createHost({
+      stateStore: createJsonStore(path.join(dir, 's.json')), prefsStore: createJsonStore(path.join(dir, 'p.json')),
+      send() {}, confirm: async () => true, log() {}, ui, config: createConfig(createJsonStore(path.join(dir, 'c.json'))),
+      getProvider: () => createFakeProvider(),
+    }), /Portas faltando: ui\.showWindow, ui\.confirmDelivery/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- Bandeja e "Sua vez" (Task 8) ----------
+const vezes = (t) => t.ui.calls.filter((c) => c[0] === 'turnsChanged').map((c) => c[1]);
+
+test('host: abrir o app não notifica (a primeira leitura é a base); a nova vez depois de uma ação chega uma vez', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    assert.ok(vezes(t).every((v) => v.added.length === 0), 'nada novo ao abrir');
+    t.ui.calls.length = 0;
+    await rodar(t);
+    await esperaFase(t, 'review');
+    await new Promise((r) => setTimeout(r, 100));
+    const novas = vezes(t).filter((v) => v.added.length);
+    assert.equal(novas.length, 1, JSON.stringify(vezes(t).map((v) => v.added.map((a) => a.phaseId + ':' + a.kind))));
+    assert.deepEqual(novas[0].added.map((a) => [a.phaseId, a.kind]), [['ph-solution', 'approve']]);
+    assert.ok(Array.isArray(novas[0].turns) && Array.isArray(novas[0].removed));
+  } finally { await t.limpar(); }
+});
+
+test('host: modo demonstração (tour) não emite vezes e a leitura seguinte é uma nova base', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    await t.host.handle('sidebar', { type: 'ui', command: 'tour', op: 'start', tourId: TOURS.find((x) => !x.guide).id });
+    t.ui.calls.length = 0;
+    await t.host.engine.handle({ requestId: 'r', action: 'phase.run', payload: { demandId: 'dm-pix-123', phaseId: 'ph-solution' }, stateRevision: t.host.engine.revision });
+    await esperaFase(t, 'review');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(vezes(t), []);
+  } finally { await t.limpar(); }
+});
+
+test('host: trocar o membro atual atualiza a bandeja (mine muda) sem vezes novas para notificar', async () => {
+  const t = montar();
+  try {
+    await prontoParaExecutar(t); // mb-bruno
+    const antes = t.host.engine.state.workspace.currentMemberId;
+    t.ui.calls.length = 0;
+    const outro = t.host.engine.state.workspace.members.find((m) => m.id !== antes).id;
+    await t.host.handle('sidebar', { requestId: 'sw', action: 'settings.save', payload: { ...t.host.engine.state.workspace, currentMemberId: outro }, stateRevision: t.host.engine.revision });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.notEqual(t.host.engine.state.workspace.currentMemberId, antes, 'o membro mudou');
+    const v = vezes(t);
+    assert.equal(v.length, 1);
+    assert.deepEqual(v[0].added, []);
+    assert.deepEqual(v[0].removed, []);
+    assert.ok(v[0].turns.length > 0 && v[0].turns.some((x) => x.mine !== undefined));
+  } finally { await t.limpar(); }
+});
+
+test('host: nova vez gera mensagem direta para as pessoas do papel e linha no log teams', async () => {
+  const t = montar({ getProvider: () => createFakeProvider() });
+  try {
+    await prontoParaExecutar(t);
+    assert.deepEqual(t.host.teamsNow().direct, []);
+    t.logs.length = 0;
+    await rodar(t);
+    await esperaFase(t, 'review');
+    await new Promise((r) => setTimeout(r, 100));
+    const tn = t.host.teamsNow();
+    assert.equal(tn.type, 'teams');
+    assert.equal(tn.direct.length, 1);
+    assert.match(tn.direct[0].text, /^Sua vez: .+ · .+ \(revisar\)\.$/);
+    assert.ok(tn.direct[0].to.length > 0 && typeof tn.direct[0].at === 'string');
+    assert.ok(t.logs.some((l) => /^\[Teams simulado → mensagem direta para .+\] Sua vez: .+ \(revisar\)\.$/.test(l)));
+    assert.ok(tn.messages.every((m) => typeof m.text === 'string' && typeof m.at === 'string') && tn.messages.length <= 100);
+  } finally { await t.limpar(); }
+});
+
+// ---------- Incremento 6, T7: contadores do fechamento e bloqueio de operações ----------
+test('host: o contador de execuções liga antes da checagem de disponibilidade e desliga no finally', async () => {
+  let solta;
+  const portao = new Promise((r) => { solta = r; });
+  let perguntou = 0;
+  const base = createFakeProvider();
+  const provider = { ...base, available: async () => { perguntou += 1; await portao; return { ok: true }; } };
+  const t = montar({ getProvider: () => provider });
+  try {
+    await prontoParaExecutar(t);
+    assert.deepEqual(t.host.busy(), { runs: 0, deliveries: 0, providers: 0 });
+    await rodar(t);
+    for (let i = 0; i < 100 && !perguntou; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(perguntou, 1);
+    assert.equal(t.host.busy().runs, 1, 'a execução conta enquanto a disponibilidade ainda está sendo checada');
+    solta();
+    await esperaFase(t, 'review');
+    for (let i = 0; i < 100 && t.host.busy().runs; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(t.host.busy().runs, 0);
+  } finally { solta(); await t.limpar(); }
+});
+
+test('host: execução que falha também solta o contador', async () => {
+  const t = montar({ getProvider: () => ({ available: async () => ({ ok: false, motivo: 'fora do ar' }) }) });
+  try {
+    await prontoParaExecutar(t);
+    await rodar(t);
+    await esperaFase(t, 'failed');
+    for (let i = 0; i < 100 && t.host.busy().runs; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(t.host.busy().runs, 0);
+  } finally { await t.limpar(); }
+});
+
+test('host: entregas (PR do motor e entrega externa) contam até terminar', async () => {
+  const t = montar();
+  try {
+    await configurar(t);
+    let fimPr;
+    t.host.delivery.onEffect = () => new Promise((r) => { fimPr = r; });
+    t.host.engine.o.onEffect({ type: 'pr.open', demandId: 'd', phaseId: 'p' });
+    assert.equal(t.host.busy().deliveries, 1);
+    fimPr();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(t.host.busy().deliveries, 0);
+    // entrega externa: conta do pedido até a resposta (aqui, recusada)
+    const p = t.host.integration.deliver({ demanda: 'NAO-EXISTE', fase: 'x', conteudo: '# a' });
+    assert.equal(t.host.busy().deliveries, 1);
+    const r = await p;
+    assert.equal(r.ok, false);
+    assert.equal(t.host.busy().deliveries, 0);
+  } finally { await t.limpar(); }
+});
+
+test('host: empréstimo do provedor (conversa) conta até o release', async () => {
+  let release;
+  const t = montar({ acquireProvider: () => ({ provider: createFakeProvider(), release() { release = (release || 0) + 1; } }) });
+  try {
+    await t.host.init({ gitOk: false });
+    const lease = t.host.leaseProvider();
+    assert.equal(t.host.busy().providers, 1);
+    lease.release();
+    lease.release(); // idempotente
+    assert.equal(t.host.busy().providers, 0);
+    assert.equal(release, 1);
+  } finally { await t.limpar(); }
+});
+
+test('host: durante o fechamento, ações e entregas novas são recusadas; ready e navegação seguem', async () => {
+  const t = montar();
+  try {
+    await t.host.init();
+    await ready(t.host);
+    t.host.setClosing(true);
+    assert.equal(t.host.isClosing(), true);
+    t.enviadas.length = 0;
+    const rev = t.host.engine.revision;
+    await t.host.handle('sidebar', { requestId: 'ex', action: 'setup.fillExample', payload: {}, stateRevision: rev });
+    assert.equal(t.host.engine.revision, rev, 'nada chegou ao motor');
+    assert.deepEqual(t.enviadas.filter((e) => e.msg.type === 'error').map((e) => e.msg.message), ['O AI-DLC Workbench está fechando. Tente de novo se o fechamento for cancelado.']);
+    t.enviadas.length = 0;
+    await ready(t.host);
+    assert.ok(tipos(t.enviadas, 'sidebar').includes('state'));
+    await t.host.handle('panel', { type: 'ui', command: 'openPanel', screen: 'x' });
+    assert.ok(t.enviadas.some((e) => e.msg.type === 'navigate'));
+    t.ui.calls.length = 0;
+    await t.host.handle('panel', { type: 'ui', command: 'syncNow' });
+    assert.equal(t.enviadas.filter((e) => e.msg.type === 'error').length, 1);
+    const r = await t.host.integration.deliver({ demanda: 'X', fase: 'y', conteudo: 'z' });
+    assert.equal(r.ok, false);
+    assert.equal(r.code, 'CLOSING');
+    assert.equal(t.ui.calls.filter((c) => c[0] === 'confirmDelivery').length, 0);
+    t.host.setClosing(false);
+    await t.host.handle('sidebar', { requestId: 'ex', action: 'setup.fillExample', payload: {}, stateRevision: t.host.engine.revision });
+    assert.ok(t.host.engine.revision > rev, 'cancelado o fechamento, a operação normal volta');
+  } finally { await t.limpar(); }
+});
+
+test('host: 401 do GitHub chama onUnauthorized (o atualizador invalida a sessão)', async () => {
+  const s401 = fakeSecrets('gho_falso123');
+  let invalidou = 0;
+  const a = montar({ secrets: s401, github: gh(respostaApi(401)), onUnauthorized: () => { invalidou += 1; } });
+  try {
+    await a.host.init({ gitOk: false });
+    await a.host.refreshAccount();
+    assert.ok(invalidou >= 1);
+  } finally { await a.limpar(); }
+});
+
+test('host: entrega externa esperando a confirmação da pessoa (diálogo aberto) conta como pendente', async () => {
+  let responde;
+  const t = montar();
+  try {
+    await prontoParaExecutar(t);
+    t.ui.confirmDelivery = (req) => { t.ui.calls.push(['confirmDelivery', req]); return new Promise((r) => { responde = r; }); };
+    const prox = await t.host.integration.nextStep({ demanda: 'PIX-123' });
+    const item = prox.items.find((i) => i.artifact);
+    const conteudo = [`# ${item.artifact.fileName}`, ...item.artifact.sections.map((x) => `\n## ${x.title}\n\nTexto entregue pelo agente.`)].join('\n');
+    const p = t.host.integration.deliver({ demanda: 'PIX-123', fase: item.phaseKey, conteudo, cliente: 'agente-teste' });
+    for (let i = 0; i < 100 && !responde; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(responde, 'o diálogo de confirmação abriu');
+    assert.equal(t.host.busy().deliveries, 1, 'esperando a confirmação ainda é entrega pendente');
+    responde(false);
+    const r = await p;
+    assert.equal(r.code, 'DECLINED');
+    assert.equal(t.host.busy().deliveries, 0);
+  } finally { if (responde) responde(false); await t.limpar(); }
 });

@@ -590,4 +590,4 @@ class Engine {
   }
 }
 
-module.exports = { Engine, isValidState, SYNC_MS };
+module.exports = { Engine, isValidState, SYNC_MS, STATUS_PT };

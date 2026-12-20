@@ -4,30 +4,70 @@
 const { Engine } = require('@aidlc/engine');
 const { Tour } = require('@aidlc/engine/src/tour');
 const { ACTIONS } = require('@aidlc/engine/src/core/actions');
-const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, createRunService, createDiscoveryService, checkPorts, messageOf } = require('@aidlc/engine/src/host');
+const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, createRunService, createDiscoveryService, createIntegrationService, checkPorts, messageOf } = require('@aidlc/engine/src/host');
 const { asLlm } = require('@aidlc/providers');
 const { AsyncLocalStorage } = require('node:async_hooks');
+const { createTurnWatch } = require('@aidlc/engine/src/host/turn-watch');
+const { turnsFor } = require('@aidlc/engine/src/core/turns');
 const lc = require('@aidlc/engine/src/core/lifecycle');
+const { dispatch } = require('@aidlc/engine/src/core/actions');
+const { makeCtx } = require('@aidlc/engine/src/core/util');
 const { squadKey } = require('./config');
 
+const AVISO_FECHANDO = 'O AI-DLC Workbench está fechando. Tente de novo se o fechamento for cancelado.';
+// Durante o fechamento só passam o `ready` das telas e a navegação (não mudam o estado).
+const UI_DURANTE_FECHAMENTO = new Set(['openPanel', 'openSidebar', 'focusDemand']);
 const AVISO_DEMO = 'AI-DLC: no modo demo isso fica desligado (nada vai para o repositório, o chat ou o editor). Saia do tour para usar.';
 // Comandos do repositório e da entrega (Ruling Q6); no demo, ficam desligados.
 const REPOSITORIO = new Set(['cloneRepo', 'recloneRepo', 'syncNow', 'addToWorkspace', 'openConfigFolder', 'codeDiff', 'openPr']);
 // Comandos atendidos pelos serviços do host (no demo, ficam desligados).
 const SERVICOS = new Set(['editArtifact', 'openArtifactFile', 'publishArtifact', 'openFailureLog', 'showTeamsLog']);
 // Ações do motor que cuidam do repositório (não passam pelo despachante puro): com clone, o desktop as atende.
-const ACOES = new Set([...ACTIONS, 'repo.check', 'repo.init', 'repo.connect', 'repo.sync']);
+// 'phase.deliver' só o serviço de integração chama (agente externo); as telas nunca a mandam.
+const ACOES = new Set([...ACTIONS.filter((a) => a !== 'phase.deliver'), 'repo.check', 'repo.init', 'repo.connect', 'repo.sync']);
 
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 const strOuNull = (v) => (typeof v === 'string' ? v : null);
 
-function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, acquireProvider, spawnCommand }) {
+function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, acquireProvider, spawnCommand, runPhaseJob, onUnauthorized }) {
   // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
-  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause']);
+  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery', 'ui.turnsChanged', 'ui.openTeams']);
   let focusedDemand = null;
   let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
   let gitMessage = null;
   let syncing = false;
+  // Fechamento seguro (T7): o que está em andamento impede reiniciar; durante o fechamento, nada novo começa.
+  const ocupado = { runs: 0, deliveries: 0, providers: 0 };
+  let fechando = false;
+  const contar = (campo, p) => {
+    ocupado[campo] += 1;
+    return Promise.resolve(p).finally(() => { ocupado[campo] -= 1; });
+  };
+  const avisarSemConta = () => { try { if (onUnauthorized) onUnauthorized(); } catch (e) { log('app', `erro ao avisar a sessão expirada: ${e && e.message}`); } };
+  // "Sua vez" (bandeja e notificações): a primeira leitura depois do init, ou depois de um tour, é só a base.
+  const turnWatch = createTurnWatch();
+  let turnsReady = false;
+  let turnsBase = true;
+  let turnsSig = null; // assinatura da última lista enviada (inclui mine/open): a bandeja acompanha troca de membro e de papel
+  const direct = []; // mensagens diretas simuladas (até 100, mais novas primeiro); somem ao fechar o app
+  const directFor = (t) => {
+    const to = t.people.length ? t.people.join(', ') : `o papel ${t.roleKey}`;
+    const text = `Sua vez: ${t.demandKey} · ${t.phaseName} (${t.kind === 'execute' ? 'executar' : 'revisar'}).`;
+    direct.unshift({ at: new Date().toISOString(), to, text });
+    if (direct.length > 100) direct.length = 100;
+    log('teams', `[Teams simulado → mensagem direta para ${to}] ${text}`);
+  };
+  const watchTurns = () => {
+    const st = engine.state;
+    if (!turnsReady || !st || !st.workspace || tour.active) { turnWatch.reset(); turnsBase = true; turnsSig = null; return; }
+    try {
+      const turns = turnsFor(st);
+      const { added, removed } = turnWatch.update(turns);
+      added.forEach(directFor);
+      const sig = turns.map((t) => `${t.demandId}|${t.phaseId}|${t.kind}|${t.mine ? 1 : 0}|${t.open ? 1 : 0}`).join(',');
+      if (turnsBase || added.length || removed.length || sig !== turnsSig) { turnsBase = false; turnsSig = sig; ui.turnsChanged({ added, removed, turns }); }
+    } catch (e) { log('app', `erro ao ler as vezes: ${e && e.message}`); }
+  };
   const aviso = (kind, message) => send(kind, { type: 'error', requestId: null, message });
 
   const engine = new Engine({
@@ -37,13 +77,14 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     onState: (view, revision, requestId, result) => {
       if (!tour.demo) send(null, { type: 'state', view, revision, requestId: requestId || null, result: result || null });
       tour.onRealState();
+      watchTurns();
     },
     onProgress: (m) => { if (!tour.demo) send(null, m); },
     onNotices: (evs, st) => {
       if (st.workspace.teamsSimulation) evs.forEach((e) => log('teams', `[Teams simulado → ${st.workspace.channel}] ${e.text}`));
     },
     onEffect: (ef) => {
-      if (ef && ef.type === 'pr.open') { if (semGit()) return; delivery.onEffect(ef); return; }
+      if (ef && ef.type === 'pr.open') { if (semGit()) return; contar('deliveries', delivery.onEffect(ef)).catch(() => {}); return; }
       if (ef && ef.type === 'doc.open') {
         log('app', `[abrir documento] ${ef.title}`);
         artifacts.onDocEffect(ef).catch((e) => log('app', `erro ao abrir documento: ${e.message}`));
@@ -58,9 +99,13 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     onSalvage: (items, reason) => repoService.onSalvage(items, reason),
     // Ligação tardia: o serviço de execução precisa do motor e do serviço de entrega, que vêm depois.
     // `run` rejeita de propósito (provedor indisponível, falhas): o motor leva a rejeição à fase "Falhou", nunca ao principal.
+    // O contador liga antes da checagem de disponibilidade (dentro de runService.run) e desliga no finally.
     pipeline: async (...a) => {
+      ocupado.runs += 1;
       const holder = { lease: null };
-      try { return await leases.run(holder, () => runService.run(...a)); } finally { if (holder.lease) holder.lease.release(); }
+      try { return await leases.run(holder, () => runService.run(...a)); } finally {
+        try { if (holder.lease) holder.lease.release(); } finally { ocupado.runs -= 1; }
+      }
     },
     realRuns: () => runService.realRuns(),
   });
@@ -74,29 +119,52 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   const repoService = createRepoService({ engine, act, ui, log: (l) => log('git', l), storageDir, platform, getToken, git });
   const delivery = createDeliveryService({
     engine, act, ui, log: (l) => log('git', l), storageDir, platform, getToken, git, fetch,
-    onUnauthorized: () => { if (secrets) secrets.clear(); login = null; ui.notify('warn', messageOf('UNAUTHORIZED')); if (ui.accountChanged) ui.accountChanged(); },
+    onUnauthorized: () => { if (secrets) secrets.clear(); login = null; avisarSemConta(); ui.notify('warn', messageOf('UNAUTHORIZED')); if (ui.accountChanged) ui.accountChanged(); },
     workFolder: () => { const f = folderNow(); return f && f.exists ? f.path : null; },
     cloneWithFallback: repoService.cloneWithFallback,
   });
   // Cada execução empresta o provedor (acquireProvider) e o devolve ao fim: trocar o provedor em Configurações não derruba a que está rodando.
   const leases = new AsyncLocalStorage();
+  // Todo empréstimo do provedor conta até o release (uma resposta do agente em curso impede reiniciar).
+  const leaseProvider = () => {
+    const l = acquireProvider ? acquireProvider() : { provider: getProvider(), release() {} };
+    ocupado.providers += 1;
+    let solto = false;
+    return { provider: l.provider, release() { if (solto) return; solto = true; ocupado.providers -= 1; l.release(); } };
+  };
   const providerForRun = () => {
     const h = leases.getStore();
     if (!h || !acquireProvider) return getProvider();
-    if (!h.lease) h.lease = acquireProvider();
+    if (!h.lease) h.lease = leaseProvider();
     return h.lease.provider;
   };
   const runService = createRunService({
-    engine, asLlm, getProvider: providerForRun, ui, log, git, delivery, platform, spawnCommand,
+    engine, asLlm, getProvider: providerForRun, ui, log, git, delivery, platform, spawnCommand, runPhaseJob,
     settings: { get: (k) => config.settings()[k] },
   });
   // A conversa de discovery pega o provedor emprestado a cada pergunta (e o solta): trocar o provedor não a derruba.
   const discovery = createDiscoveryService({
     engine, act, asLlm,
-    getProvider: () => (acquireProvider ? acquireProvider() : { provider: getProvider(), release() {} }),
+    getProvider: leaseProvider,
     log: (l) => log('execucao', l),
     model: () => config.settings().model,
   });
+  // Pedidos do MCP e do comando `aidlc` (canal de controle). `isDemo` vale no demo e em qualquer tour ativo.
+  const integracao = createIntegrationService({
+    engine, act, dispatch, makeCtx: () => makeCtx({ listings: engine.listings }),
+    confirmDelivery: (req) => ui.confirmDelivery(req),
+    isDemo: () => tour.active,
+    focus: (demandId) => {
+      ui.showWindow();
+      if (demandId) send('sidebar', { type: 'navigate', screen: 'lifecycle', params: { demandId } });
+    },
+    log: (l) => log('app', `[integração] ${l}`),
+  });
+  // Entregas externas também contam e são recusadas durante o fechamento.
+  const integration = {
+    ...integracao,
+    deliver: (p) => (fechando ? Promise.resolve({ ok: false, code: 'CLOSING', message: AVISO_FECHANDO }) : contar('deliveries', integracao.deliver(p))),
+  };
   let login = null;
   let background = Promise.resolve();
   const emitState = () => { try { engine.o.onState(engine.view(), engine.revision); } catch (e) { log('app', `erro ao atualizar a tela: ${e.message}`); } };
@@ -141,6 +209,8 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       // Em segundo plano: a tela não espera a rede.
       background = connectInBackground().catch((e) => log('app', `erro ao conectar o repositório: ${e && e.message}`));
     }
+    turnsReady = true;
+    watchTurns(); // a base: nada é notificado ao abrir
     refreshAccount().catch(() => {});
   }
 
@@ -170,6 +240,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       if (e && e.code === 'UNAUTHORIZED') {
         secrets.clear();
         login = null;
+        avisarSemConta();
         ui.notify('warn', messageOf('UNAUTHORIZED'));
       }
     }
@@ -243,7 +314,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   }
 
   async function servico(msg) {
-    if (msg.command === 'showTeamsLog') { ui.openLog('teams'); return undefined; }
+    if (msg.command === 'showTeamsLog') { ui.openTeams(); return undefined; }
     if (typeof msg.demandId !== 'string' || typeof msg.phaseId !== 'string') {
       log('app', `comando ui sem demandId/phaseId: ${msg.command}`);
       return undefined;
@@ -252,6 +323,13 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     else if (msg.command === 'openFailureLog') await artifacts.openFailureLog(msg.demandId, msg.phaseId);
     else await artifacts.edit(msg.demandId, msg.phaseId); // editArtifact e publishArtifact
     return undefined;
+  }
+
+  /** Conteúdo da janela do Teams simulado: eventos do canal (do estado) e mensagens diretas guardadas. */
+  function teamsNow() {
+    const st = engine.state;
+    const messages = ((st && st.events) || []).filter((e) => e.simulatedTeams).slice(0, 100).map((e) => ({ at: e.at, text: String(e.text) }));
+    return { type: 'teams', channel: (st && st.workspace && st.workspace.channel) || '', messages, direct: direct.slice() };
   }
 
   function statusNow() {
@@ -267,6 +345,9 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
 
   async function handle(kind, msg) {
     if (!simples(msg)) { log('app', 'mensagem ignorada: não é um objeto simples'); return; }
+    if (fechando && !(msg.type === 'ui' ? UI_DURANTE_FECHAMENTO.has(msg.command) : msg.action === 'ready')) {
+      return send(kind, { type: 'error', requestId: msg.requestId ?? null, message: AVISO_FECHANDO });
+    }
     if (msg.type === 'ui' && msg.command === 'tour') {
       await tour.command(strOuNull(msg.op) || '', strOuNull(msg.tourId), strOuNull(msg.chapterId));
       return;
@@ -321,7 +402,11 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     engine.dispose();
   }
 
-  return { engine, runService, discovery, init, handle, dispose, statusNow, account, refreshAccount, settled: () => background, repoService, delivery, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
+  const busy = () => ({ ...ocupado });
+  const setClosing = (v) => { fechando = v === true; };
+  const isClosing = () => fechando;
+
+  return { busy, setClosing, isClosing, leaseProvider, engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
 }
 
 module.exports = { createHost };

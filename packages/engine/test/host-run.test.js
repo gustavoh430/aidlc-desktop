@@ -165,6 +165,7 @@ function makeService(o = {}) {
   svc = createRunService({
     engine: { state: o.state || ready() },
     asLlm: fakeAsLlm,
+    runPhaseJob: o.runPhaseJob,
     getProvider: () => provider,
     settings: { get: (k) => values[k] },
     ui,
@@ -480,5 +481,59 @@ test('spawnCommand: o stdin do comando é ignorado em todas as plataformas (coma
     const sc = makeSpawnCommand({ spawn, platform, killProcess: () => {} });
     await sc('echo oi', { cwd: '.' });
     assert.deepEqual(seenOpts[0].stdio, ['ignore', 'pipe', 'pipe'], platform);
+  }
+});
+
+test('run: branch alheia sugerida pelo filho não permite sobrescrever edição pendente', async () => {
+  const { s, d, impl } = atImplementation(SD_SEM_APPS);
+  const root = gitRepo({ 'x.txt': 'original' });
+  sh(root, 'switch', '-c', 'aidlc/outra');
+  fs.writeFileSync(path.join(root, 'x.txt'), 'pendente');
+  const runPhaseJob = async (_, ports) => {
+    await ports.hooksFor(null).applyLocal({ files: [{ path: 'x.txt', action: 'alterar', content: 'nova' }],
+      previous: { branch: 'aidlc/outra', base: 'main' }, demand: d });
+    return { content: 'ok', model: 'm' };
+  };
+  const { svc, hooks } = makeService({ root, state: s, runPhaseJob });
+  await assert.rejects(svc.run(s, d.id, impl.id, hooks), /mudanças não commitadas/);
+  assert.equal(fs.readFileSync(path.join(root, 'x.txt'), 'utf8'), 'pendente');
+});
+
+test('run: usa a branch da aplicação e mantém a última gravação na mesma branch', async () => {
+  const { s, d, impl } = atImplementation(SD_APPS);
+  const root = gitRepo({ 'x.txt': 'original' });
+  sh(root, 'switch', '-c', 'aidlc/api');
+  sh(root, 'switch', 'main');
+  const inst = d.phases.find(p => p.phaseId === impl.id);
+  inst.artifacts = [{ provenance: { apps: [
+    { repo: 'org/app-mobile', workspace: { branch: 'aidlc/mobile', base: 'main' } },
+    { repo: 'org/api-pix', workspace: { branch: 'aidlc/api', base: 'main' } },
+  ] } }];
+  const runPhaseJob = async (_, ports) => {
+    await ports.resolveApp('org/api-pix');
+    const h = ports.hooksFor('org/api-pix');
+    for (const content of ['um', 'dois']) {
+      const r = await h.applyLocal({ files: [{ path: 'x.txt', action: 'alterar', content }], demand: d });
+      assert.equal(r.branch, 'aidlc/api');
+    }
+    return { content: 'ok', model: 'm' };
+  };
+  const { svc, hooks } = makeService({ roots: { 'org/api-pix': root }, state: s, runPhaseJob });
+  await svc.run(s, d.id, impl.id, hooks);
+  assert.equal(fs.readFileSync(path.join(root, 'x.txt'), 'utf8'), 'dois');
+});
+
+test('run: não persiste branch inventada em checkpoint ou resultado para uso na próxima execução', async () => {
+  const { s, d, impl } = atImplementation(SD_SEM_APPS);
+  const root = gitRepo({ 'x.txt': 'original' });
+  const forged = { branch: 'aidlc/outra', base: 'main', files: [] };
+  for (const failed of [true, false]) {
+    const runPhaseJob = async () => {
+      if (failed) throw Object.assign(new Error('falha'), { checkpoint: { local: forged } });
+      return { content: 'ok', model: 'm', workspace: forged };
+    };
+    const { svc, hooks } = makeService({ root, state: s, runPhaseJob });
+    if (failed) await assert.rejects(svc.run(s, d.id, impl.id, hooks), e => e.message === 'falha' && !e.checkpoint);
+    else await assert.rejects(svc.run(s, d.id, impl.id, hooks), /branch inválida/);
   }
 });

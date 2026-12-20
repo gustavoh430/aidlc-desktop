@@ -84,9 +84,9 @@ test('o aviso de configuração inválida chega ao painel como toast (Foco 4)', 
   await expect(ctx.panel.locator('#toast')).toContainText('Aplicações em paralelo', { timeout: 15_000 });
 });
 
-test('Configurações abre com 7 campos e mostra o problema do config.json (Foco 4)', async () => {
+test('Configurações abre com 9 campos e mostra o problema do config.json (Foco 4)', async () => {
   const prefs = await abrirJanela(ctx.app, 'prefs.html', () => clicarMenu(ctx.app, 'prefs'));
-  await expect(prefs.locator('[data-key]')).toHaveCount(7);
+  await expect(prefs.locator('[data-key]')).toHaveCount(9);
   await expect(prefs.locator('#problemas')).toContainText('Aplicações em paralelo: valor inválido');
   await expect(prefs.locator('#aviso')).toHaveText('As opções valem para as próximas execuções de fase; trocar o provedor também atualiza a lista de modelos.');
   await expect(prefs.locator('#campo-parallelApps')).toHaveValue('3');

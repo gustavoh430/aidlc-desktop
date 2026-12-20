@@ -9,8 +9,8 @@
 @font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/ibm-plex-sans-600.woff2") format("woff2"); }
 @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/jetbrains-mono-400.woff2") format("woff2"); }
 @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("fonts/jetbrains-mono-500.woff2") format("woff2"); }
+/* tokens:start */
 :root {
-  /* color/* (Figma · Tokens · Dark) */
   --bg: #0F172A;
   --surface: #1B2336;
   --muted: #272F42;
@@ -28,17 +28,59 @@
   --info-soft: #1E3A5F;
   --warning-soft: #422006;
   --danger-soft: #450A0A;
-  /* space/* e radius/* */
-  --s4: 4px; --s8: 8px; --s12: 12px; --s16: 16px; --s24: 24px; --s32: 32px;
-  --r4: 4px; --r6: 6px; --r8: 8px; --pill: 999px;
-  /* tipografia */
+  --s4: 4px;
+  --s8: 8px;
+  --s12: 12px;
+  --s16: 16px;
+  --s24: 24px;
+  --s32: 32px;
+  --r4: 4px;
+  --r6: 6px;
+  --r8: 8px;
+  --pill: 999px;
   --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
-  /* aliases usados pelo markup herdado da v1 */
   --ok: var(--accent);
   --warn: var(--warning);
   --link: var(--info);
 }
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #F8FAFC;
+    --surface: #FFFFFF;
+    --muted: #E2E8F0;
+    --border: #CBD5E1;
+    --border-strong: #64748B;
+    --fg: #0F172A;
+    --fg-muted: #475569;
+    --accent: #166534;
+    --on-accent: #FFFFFF;
+    --info: #1D4ED8;
+    --warning: #92400E;
+    --danger: #B91C1C;
+    --focus: #1D4ED8;
+    --accent-soft: #DCFCE7;
+    --info-soft: #DBEAFE;
+    --warning-soft: #FEF3C7;
+    --danger-soft: #FEE2E2;
+    --s4: 4px;
+    --s8: 8px;
+    --s12: 12px;
+    --s16: 16px;
+    --s24: 24px;
+    --s32: 32px;
+    --r4: 4px;
+    --r6: 6px;
+    --r8: 8px;
+    --pill: 999px;
+    --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+    --ok: var(--accent);
+    --warn: var(--warning);
+    --link: var(--info);
+  }
+}
+/* tokens:end */
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body { background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 13px; line-height: 1.45; -webkit-font-smoothing: antialiased; }

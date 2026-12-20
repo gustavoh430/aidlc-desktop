@@ -43,10 +43,10 @@ function createDeliveryService({ engine, act, ui, log, storageDir, platform, get
     }
     let r = await git(cwd, args, Object.assign({}, o, env ? { env } : {}));
     say(`git ${args.filter((a) => !/extraheader/i.test(a)).join(' ')} → ${r.code}${r.code ? `: ${lastLine(r.stderr || r.stdout)}` : ''}`);
-    if (r.code !== 0 && !o.env && NET.has(args[0]) && AUTH_RE.test(r.stderr)) {
-      const url = await git(cwd, ['remote', 'get-url', 'origin'], { timeout: 5000 });
+    if (!o.signal?.aborted && r.code !== 0 && !o.env && NET.has(args[0]) && AUTH_RE.test(r.stderr)) {
+      const url = await git(cwd, ['remote', 'get-url', 'origin'], { timeout: 5000, signal: o.signal });
       const t = url.code === 0 && isGithubHttps(url.stdout) ? await token() : null;
-      if (t) {
+      if (t && !o.signal?.aborted) {
         r = await git(cwd, args, Object.assign({}, o, { env: tokenEnv(t, plat) }));
         say(`git ${args.join(' ')} (com o login do GitHub) → ${r.code}${r.code ? `: ${lastLine(r.stderr || r.stdout)}` : ''}`);
       }
@@ -78,10 +78,10 @@ function createDeliveryService({ engine, act, ui, log, storageDir, platform, get
   }
 
   /** Pasta de trabalho cujo origin é o repositório da aplicação. */
-  async function openFolderOf(repo) {
+  async function openFolderOf(repo, signal) {
     const p = codeRoot();
     if (!p) return null;
-    const r = await git(p, ['remote', 'get-url', 'origin'], { timeout: 5000 });
+    const r = await git(p, ['remote', 'get-url', 'origin'], { timeout: 5000, signal });
     return r.code === 0 && sameRepo(r.stdout.trim(), cloneUrlOf(repo)) ? p : null;
   }
 
@@ -96,30 +96,37 @@ function createDeliveryService({ engine, act, ui, log, storageDir, platform, get
 
   /** Onde trabalhar numa aplicação: a pasta de trabalho com o mesmo origin; senão o clone gerenciado (clona se faltar). */
   const appLocks = new Map();
-  async function resolveApp(repo, inst) {
+  async function resolveApp(repo, inst, signal) {
+    const check = () => { if (signal?.aborted) throw new Error('cancelada'); };
+    check();
     const tag = appsMod.slugOfRepo(repo) || repo;
-    const open = await openFolderOf(repo);
+    const open = await openFolderOf(repo, signal);
+    check();
     if (open) return { root: open, source: 'aberta' };
     const key = cloneUrlOf(repo);
     while (appLocks.has(key)) await appLocks.get(key);
+    check();
     let release;
     appLocks.set(key, new Promise((r) => { release = r; }));
     try {
       let dir = appCloneOf(repo); // cloneWithFallback apaga a pasta em falha: nunca chamar sobre um clone existente
       if (!dir) {
         say(`[${tag}] clonando ${key}…`);
-        const r = await cloneWithFallback(key, appCloneParent(repo, { storageDir, platform: plat }));
+        const r = await cloneWithFallback(key, appCloneParent(repo, { storageDir, platform: plat }), undefined, signal);
+        check();
         if (!r.ok) throw new Error(`não foi possível clonar ${repo}: ${r.error}`);
         dir = r.dir;
       }
       const prev = ((inst && inst.artifacts) || []).map((a) => a.provenance && a.provenance.apps && a.provenance.apps.find((p) => p.repo === repo)).filter((p) => p && p.workspace).pop();
       if (!prev) {
-        await authGit(dir, ['fetch', '--quiet', 'origin'], { timeout: 120000 });
-        const head = (await git(dir, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { timeout: 5000 })).stdout.trim(); // origin/main
-        const clean = !(await git(dir, ['status', '--porcelain'], { timeout: 10000 })).stdout.trim();
+        await authGit(dir, ['fetch', '--quiet', 'origin'], { signal, timeout: 120000 });
+        check();
+        const head = (await git(dir, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { signal, timeout: 5000 })).stdout.trim(); // origin/main
+        const clean = !(await git(dir, ['status', '--porcelain'], { signal, timeout: 10000 })).stdout.trim();
+        check();
         if (head && clean) {
           const base = head.replace(/^origin\//, '');
-          const sw = await git(dir, ['checkout', '-q', '-B', base, head], { timeout: 30000 });
+          const sw = await git(dir, ['checkout', '-q', '-B', base, head], { signal, timeout: 30000 });
           say(`[${tag}] clone na ${base} atualizada (${sw.code ? 'falhou ao atualizar; segue na branch atual' : 'ok'})`);
         } else if (!clean) say(`[${tag}] o clone tem mudanças não commitadas; segue na branch atual`);
       }
