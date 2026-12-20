@@ -47,6 +47,7 @@ function createJsonStore(filePath, opts = {}) {
   }
 
   let fila = Promise.resolve();
+  let ultimaFalha = null; // erro da última gravação; some quando uma gravação seguinte dá certo (flushChecked)
 
   let corrompido = false; // a última leitura achou JSON ilegível
   let guardado = false; // ...e conseguiu movê-lo para `.corrompido`
@@ -81,12 +82,14 @@ function createJsonStore(filePath, opts = {}) {
       fs.mkdirSync(require('node:path').dirname(filePath), { recursive: true });
       fs.writeFileSync(tmp, JSON.stringify(value));
       renameComRetrySync(tmp, filePath);
+      ultimaFalha = null;
     } catch (e) {
       try {
         fs.rmSync(tmp, { force: true });
       } catch {
         /* ignora */
       }
+      ultimaFalha = e;
       throw e;
     }
   }
@@ -99,8 +102,10 @@ function createJsonStore(filePath, opts = {}) {
         await fs.promises.mkdir(require('node:path').dirname(filePath), { recursive: true });
         await fs.promises.writeFile(tmp, dados);
         await renameComRetry(tmp, filePath);
+        ultimaFalha = null;
       } catch (e) {
         await fs.promises.rm(tmp, { force: true }).catch(() => {});
+        ultimaFalha = e;
         throw e;
       }
     });
@@ -136,11 +141,17 @@ function createJsonStore(filePath, opts = {}) {
     return fila;
   }
 
+  /** Como flush(), mas rejeita com o erro da última gravação enquanto nenhuma gravação seguinte der certo. */
+  async function flushChecked() {
+    await fila;
+    if (ultimaFalha) throw ultimaFalha;
+  }
+
   /** Verdadeiro se a última `read()` achou JSON ilegível e guardou o arquivo como `.corrompido`. */
   const wasCorrupt = () => corrompido;
   const wasQuarantined = () => guardado;
 
-  return { read, write, writeSync, quarantine, copyTo, flush, wasCorrupt, wasQuarantined };
+  return { read, write, writeSync, quarantine, copyTo, flush, flushChecked, wasCorrupt, wasQuarantined };
 }
 
 module.exports = { createJsonStore };

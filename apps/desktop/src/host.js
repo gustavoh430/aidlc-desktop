@@ -14,6 +14,9 @@ const { dispatch } = require('@aidlc/engine/src/core/actions');
 const { makeCtx } = require('@aidlc/engine/src/core/util');
 const { squadKey } = require('./config');
 
+const AVISO_FECHANDO = 'O AI-DLC Workbench está fechando. Tente de novo se o fechamento for cancelado.';
+// Durante o fechamento só passam o `ready` das telas e a navegação (não mudam o estado).
+const UI_DURANTE_FECHAMENTO = new Set(['openPanel', 'openSidebar', 'focusDemand']);
 const AVISO_DEMO = 'AI-DLC: no modo demo isso fica desligado (nada vai para o repositório, o chat ou o editor). Saia do tour para usar.';
 // Comandos do repositório e da entrega (Ruling Q6); no demo, ficam desligados.
 const REPOSITORIO = new Set(['cloneRepo', 'recloneRepo', 'syncNow', 'addToWorkspace', 'openConfigFolder', 'codeDiff', 'openPr']);
@@ -26,13 +29,21 @@ const ACOES = new Set([...ACTIONS.filter((a) => a !== 'phase.deliver'), 'repo.ch
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 const strOuNull = (v) => (typeof v === 'string' ? v : null);
 
-function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, acquireProvider, spawnCommand, runPhaseJob }) {
+function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, acquireProvider, spawnCommand, runPhaseJob, onUnauthorized }) {
   // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
   checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery', 'ui.turnsChanged', 'ui.openTeams']);
   let focusedDemand = null;
   let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
   let gitMessage = null;
   let syncing = false;
+  // Fechamento seguro (T7): o que está em andamento impede reiniciar; durante o fechamento, nada novo começa.
+  const ocupado = { runs: 0, deliveries: 0, providers: 0 };
+  let fechando = false;
+  const contar = (campo, p) => {
+    ocupado[campo] += 1;
+    return Promise.resolve(p).finally(() => { ocupado[campo] -= 1; });
+  };
+  const avisarSemConta = () => { try { if (onUnauthorized) onUnauthorized(); } catch (e) { log('app', `erro ao avisar a sessão expirada: ${e && e.message}`); } };
   // "Sua vez" (bandeja e notificações): a primeira leitura depois do init, ou depois de um tour, é só a base.
   const turnWatch = createTurnWatch();
   let turnsReady = false;
@@ -73,7 +84,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       if (st.workspace.teamsSimulation) evs.forEach((e) => log('teams', `[Teams simulado → ${st.workspace.channel}] ${e.text}`));
     },
     onEffect: (ef) => {
-      if (ef && ef.type === 'pr.open') { if (semGit()) return; delivery.onEffect(ef); return; }
+      if (ef && ef.type === 'pr.open') { if (semGit()) return; contar('deliveries', delivery.onEffect(ef)).catch(() => {}); return; }
       if (ef && ef.type === 'doc.open') {
         log('app', `[abrir documento] ${ef.title}`);
         artifacts.onDocEffect(ef).catch((e) => log('app', `erro ao abrir documento: ${e.message}`));
@@ -88,9 +99,13 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     onSalvage: (items, reason) => repoService.onSalvage(items, reason),
     // Ligação tardia: o serviço de execução precisa do motor e do serviço de entrega, que vêm depois.
     // `run` rejeita de propósito (provedor indisponível, falhas): o motor leva a rejeição à fase "Falhou", nunca ao principal.
+    // O contador liga antes da checagem de disponibilidade (dentro de runService.run) e desliga no finally.
     pipeline: async (...a) => {
+      ocupado.runs += 1;
       const holder = { lease: null };
-      try { return await leases.run(holder, () => runService.run(...a)); } finally { if (holder.lease) holder.lease.release(); }
+      try { return await leases.run(holder, () => runService.run(...a)); } finally {
+        try { if (holder.lease) holder.lease.release(); } finally { ocupado.runs -= 1; }
+      }
     },
     realRuns: () => runService.realRuns(),
   });
@@ -104,16 +119,23 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   const repoService = createRepoService({ engine, act, ui, log: (l) => log('git', l), storageDir, platform, getToken, git });
   const delivery = createDeliveryService({
     engine, act, ui, log: (l) => log('git', l), storageDir, platform, getToken, git, fetch,
-    onUnauthorized: () => { if (secrets) secrets.clear(); login = null; ui.notify('warn', messageOf('UNAUTHORIZED')); if (ui.accountChanged) ui.accountChanged(); },
+    onUnauthorized: () => { if (secrets) secrets.clear(); login = null; avisarSemConta(); ui.notify('warn', messageOf('UNAUTHORIZED')); if (ui.accountChanged) ui.accountChanged(); },
     workFolder: () => { const f = folderNow(); return f && f.exists ? f.path : null; },
     cloneWithFallback: repoService.cloneWithFallback,
   });
   // Cada execução empresta o provedor (acquireProvider) e o devolve ao fim: trocar o provedor em Configurações não derruba a que está rodando.
   const leases = new AsyncLocalStorage();
+  // Todo empréstimo do provedor conta até o release (uma resposta do agente em curso impede reiniciar).
+  const leaseProvider = () => {
+    const l = acquireProvider ? acquireProvider() : { provider: getProvider(), release() {} };
+    ocupado.providers += 1;
+    let solto = false;
+    return { provider: l.provider, release() { if (solto) return; solto = true; ocupado.providers -= 1; l.release(); } };
+  };
   const providerForRun = () => {
     const h = leases.getStore();
     if (!h || !acquireProvider) return getProvider();
-    if (!h.lease) h.lease = acquireProvider();
+    if (!h.lease) h.lease = leaseProvider();
     return h.lease.provider;
   };
   const runService = createRunService({
@@ -123,12 +145,12 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   // A conversa de discovery pega o provedor emprestado a cada pergunta (e o solta): trocar o provedor não a derruba.
   const discovery = createDiscoveryService({
     engine, act, asLlm,
-    getProvider: () => (acquireProvider ? acquireProvider() : { provider: getProvider(), release() {} }),
+    getProvider: leaseProvider,
     log: (l) => log('execucao', l),
     model: () => config.settings().model,
   });
   // Pedidos do MCP e do comando `aidlc` (canal de controle). `isDemo` vale no demo e em qualquer tour ativo.
-  const integration = createIntegrationService({
+  const integracao = createIntegrationService({
     engine, act, dispatch, makeCtx: () => makeCtx({ listings: engine.listings }),
     confirmDelivery: (req) => ui.confirmDelivery(req),
     isDemo: () => tour.active,
@@ -138,6 +160,11 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     },
     log: (l) => log('app', `[integração] ${l}`),
   });
+  // Entregas externas também contam e são recusadas durante o fechamento.
+  const integration = {
+    ...integracao,
+    deliver: (p) => (fechando ? Promise.resolve({ ok: false, code: 'CLOSING', message: AVISO_FECHANDO }) : contar('deliveries', integracao.deliver(p))),
+  };
   let login = null;
   let background = Promise.resolve();
   const emitState = () => { try { engine.o.onState(engine.view(), engine.revision); } catch (e) { log('app', `erro ao atualizar a tela: ${e.message}`); } };
@@ -213,6 +240,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       if (e && e.code === 'UNAUTHORIZED') {
         secrets.clear();
         login = null;
+        avisarSemConta();
         ui.notify('warn', messageOf('UNAUTHORIZED'));
       }
     }
@@ -317,6 +345,9 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
 
   async function handle(kind, msg) {
     if (!simples(msg)) { log('app', 'mensagem ignorada: não é um objeto simples'); return; }
+    if (fechando && !(msg.type === 'ui' ? UI_DURANTE_FECHAMENTO.has(msg.command) : msg.action === 'ready')) {
+      return send(kind, { type: 'error', requestId: msg.requestId ?? null, message: AVISO_FECHANDO });
+    }
     if (msg.type === 'ui' && msg.command === 'tour') {
       await tour.command(strOuNull(msg.op) || '', strOuNull(msg.tourId), strOuNull(msg.chapterId));
       return;
@@ -371,7 +402,11 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     engine.dispose();
   }
 
-  return { engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
+  const busy = () => ({ ...ocupado });
+  const setClosing = (v) => { fechando = v === true; };
+  const isClosing = () => fechando;
+
+  return { busy, setClosing, isClosing, leaseProvider, engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
 }
 
 module.exports = { createHost };

@@ -139,3 +139,31 @@ test('copyTo: copia na mesma pasta e não sobrescreve a cópia anterior', () => 
   assert.equal(store.copyTo('copia.json'), false);
   assert.equal(fs.readFileSync(path.join(dir, 'copia.json'), 'utf8'), '{"a":1}');
 });
+
+// ---------- Incremento 6, T7: flushChecked ----------
+test('flushChecked propaga a falha da última gravação real até uma nova gravação dar certo; flush() segue resolvendo', async () => {
+  const bloqueio = path.join(raiz, 'pasta bloqueada'); // um arquivo no lugar da pasta: mkdir falha (ENOTDIR/EEXIST)
+  fs.writeFileSync(bloqueio, 'não é pasta');
+  const s = createJsonStore(path.join(bloqueio, 'state.json'));
+  await assert.rejects(s.write({ a: 1 }));
+  await assert.rejects(s.flushChecked());
+  await assert.rejects(s.flushChecked(), 'a falha continua até uma gravação nova dar certo');
+  await s.flush(); // compatível: nunca rejeita
+  fs.rmSync(bloqueio);
+  await s.write({ a: 2 });
+  await s.flushChecked();
+  assert.deepEqual(s.read(), { a: 2 });
+});
+
+test('flushChecked espera a fila: a falha de uma gravação ainda pendente aparece', async () => {
+  const bloqueio = path.join(raiz, 'outra pasta bloqueada');
+  fs.writeFileSync(bloqueio, 'x');
+  const s = createJsonStore(path.join(bloqueio, 'prefs.json'));
+  const p = s.write({ b: 1 }).catch(() => {});
+  await assert.rejects(s.flushChecked());
+  await p;
+});
+
+test('flushChecked sem gravações resolve', async () => {
+  await createJsonStore(arquivo).flushChecked();
+});

@@ -45,6 +45,8 @@ const { checkGit } = require('./git-check');
 const { spawn } = require('node:child_process');
 const oauth = require('./github-oauth.json');
 const { parseE2eGithubBase } = require('./e2e-github');
+const { createShutdown, confirmEditors, releaseConfirmed, exitBlocker, MENSAGENS: MSG_SAIDA } = require('./shutdown');
+const { createUpdates, createElectronUpdaterFactory, isUpdatesEnabled } = require('./updates');
 const elog = require('electron-log/main');
 // O electron-log registra um canal IPC próprio ao ser importado; ele não passa pelo registro de páginas nem pela máscara.
 ipcMain.removeAllListeners('__ELECTRON_LOG__');
@@ -76,6 +78,8 @@ const COMANDOS = {
   pause: new Set(['pauseReady', 'pauseDecide']), // o id da pausa vem do registro
   chat: new Set(['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate']), // o demandId vem do registro; nenhum leva `action`
 };
+// Durante o fechamento, nada que grava, publica, libera ou pede ao agente começa (docDirty segue: o fechamento confere).
+const DURANTE_FECHAMENTO_NAO = new Set(['docPublish', 'docRelease', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate', 'prefsSave', 'githubLogin', 'githubLogout', 'chooseFolder', 'sync', 'listModels']);
 const CHAT_TEXTO_MAX = 4000;
 const PAUSE_ACOES = new Set(['continue', 'redo', 'stop']);
 const NOTA_PAUSA_MAX = 2000;
@@ -112,7 +116,12 @@ const mudancas = new Map(); // `demandId|phaseId` -> { win, view, payload, pront
 const pausas = new Map(); // pauseId -> { win, view, info, pronto, encerrada }: uma janela por pausa aberta
 const conversas = new Map(); // demandId -> { win, view, pronto }: uma janela de conversa por demanda
 let saindo = false; // a saída já foi decidida: nada mais a perguntar
-let encerrando = false; // a pergunta de saída está em andamento
+const saida = createShutdown(); // uma saída (ou reinício para atualizar) por vez; recusa ou falha restauram o app
+let updates = null; // atualizador privado (updates.js); build interno: estado disabled, sem rede
+let fluxoAtualizacao = null; // verificação + diálogos em andamento: nunca dois ao mesmo tempo
+let timerAtualizacao = null; // verificação periódica (6 h)
+let contaAtualizacao; // último login visto pelo atualizador (undefined = ainda não leu)
+let versaoOferecida = null; // a verificação automática oferece cada versão uma vez só
 let saindoJa = false; // a saída começou (before-quit, fim da sessão): fechar a janela não pode virar "esconder"
 let tray = null; // bandeja; sem ela (falha ao criar), fechar a janela encerra o app como antes
 const APP_ID = 'com.aidlc.workbench'; // o appId do electron-builder.yml: as notificações do Windows saem com o nome do app
@@ -485,6 +494,7 @@ function abrirDocumento(doc) {
     // só é focada: reenviar o documento apagaria o que a pessoa digitou.
     if (!(editavel(atual) && (doc.readOnly !== false || atual.pronto))) {
       atual.doc = doc;
+      atual.versao += 1;
       atual.win.setTitle(String(doc.title || 'Documento'));
       if (atual.pronto) enviarDoc(atual);
     }
@@ -502,7 +512,8 @@ function abrirDocumento(doc) {
   };
   ajustar();
   w.on('resize', ajustar);
-  const ed = { win: w, view: v, doc, pronto: false, dirty: false, liberado: false, perguntando: false, publicando: false, conflito: null };
+  // versao: sobe a cada mudança que o principal enxerga (documento trocado, alteração, conflito, publicação); o fechamento a confere.
+  const ed = { win: w, view: v, doc, pronto: false, dirty: false, liberado: false, perguntando: false, publicando: false, conflito: null, versao: 0 };
   editores.set(doc.docId, ed);
   // Ruling P10: fechar um editor editável passa sempre pela liberação da trava (pergunta antes se há alterações).
   w.on('close', (e) => {
@@ -685,13 +696,14 @@ async function tratarChat(cmd, msg, info) {
 
 // Pede ao motor para liberar a trava. Com alterações, o motor pergunta (ui.confirm) com a janela do editor como pai.
 // Devolve true se liberou (o motor já fechou o documento por ui.closeDocument) e false se a pessoa cancelou.
-async function liberarEditor(ed, dirtyExtra = false) {
+// semPerguntar: a pessoa já consentiu (fechamento do app), então a trava sai sem nova pergunta.
+async function liberarEditor(ed, dirtyExtra = false, semPerguntar = false) {
   if (ed.perguntando) return false;
   ed.perguntando = true;
   paiDialogo = ed.win;
   try {
     await hostPronto;
-    const ok = await host.onDocument(ed.doc.docId, 'release', { dirty: ed.dirty || dirtyExtra });
+    const ok = await host.onDocument(ed.doc.docId, 'release', { dirty: semPerguntar ? false : ed.dirty || dirtyExtra });
     if (ok && !ed.win.isDestroyed()) { ed.liberado = true; ed.win.close(); }
     return !!ok;
   } finally {
@@ -715,6 +727,7 @@ function mostrarConflito(c) {
   if (!ed || ed.win.isDestroyed()) return;
   ed.conflito = { docId: c.docId, title: c.title, theirs: c.theirs, mine: c.mine, message: c.message };
   ed.dirty = true; // o texto só existe na janela até ser publicado
+  ed.versao += 1;
   if (ed.pronto) enviarConflito(ed);
   mostrar(ed.win);
 }
@@ -723,14 +736,209 @@ function temEditorEditavel() {
   return [...editores.values()].some((ed) => !ed.win.isDestroyed() && editavel(ed) && !ed.liberado);
 }
 
-// Antes de sair: libera a trava de cada editor editável, em sequência. Qualquer "Cancelar" cancela a saída.
-async function liberarEditores() {
-  for (const ed of [...editores.values()]) {
-    if (ed.win.isDestroyed() || !editavel(ed) || ed.liberado) continue;
-    mostrar(ed.win);
-    if (!(await liberarEditor(ed))) return false;
-  }
+// ---------- Saída e reinício seguros (T7) ----------
+// liberarEditores foi dividido em duas partes (shutdown.js): primeiro a pessoa confirma cada editor com alterações
+// (nada é liberado antes); depois, se o conjunto e o conteúdo não mudaram, as travas saem sem nova pergunta.
+const editoresAbertos = () => [...editores.values()].filter((ed) => !ed.win.isDestroyed() && editavel(ed) && !ed.liberado);
+const listaEditores = () => editoresAbertos().map((ed) => ({ id: ed.doc.docId, dirty: ed.dirty, version: ed.versao }));
+
+async function confirmarEditor({ id }) {
+  const ed = editores.get(id);
+  if (!ed || ed.win.isDestroyed()) return false;
+  mostrar(ed.win);
+  paiDialogo = ed.win;
+  try {
+    return await confirmarUi('Descartar as alterações não salvas e liberar a trava?', 'Descartar e liberar');
+  } finally { if (paiDialogo === ed.win) paiDialogo = null; }
+}
+
+async function liberarConfirmado({ id }) {
+  const ed = editores.get(id);
+  if (!ed || ed.win.isDestroyed() || ed.liberado) return false;
+  return liberarEditor(ed, false, true);
+}
+
+// Os três stores: aguarda a fila e propaga a falha da última gravação (store.flushChecked).
+const checarStores = () => Promise.all([stateStore.flushChecked(), prefsStore.flushChecked(), configStore.flushChecked()]);
+
+function avisoSaida(message) {
+  const opcoes = { type: 'warning', title: TITULO, message, buttons: ['OK'], defaultId: 0, noLink: true };
+  const p = win && !win.isDestroyed() ? dialog.showMessageBox(win, opcoes) : dialog.showMessageBox(opcoes);
+  return p.catch(() => {});
+}
+
+async function prepararSaida(mode) {
+  saindoJa = true;
+  if (host) host.setClosing(true); // nada novo começa enquanto o app fecha
+  if (!host) return true; // antes do `ready`: não há motor nem editores
+  await Promise.resolve(hostPronto).catch(() => {});
+  const motivo = exitBlocker(host.busy(), mode);
+  if (motivo) { await avisoSaida(motivo); return false; }
+  if (mode === 'update' && (!updates || updates.state().status !== 'ready')) return false;
+  const retrato = await confirmEditors(listaEditores(), confirmarEditor);
+  if (!retrato) return false;
+  await checarStores(); // antes de liberar qualquer trava
+  if (!(await releaseConfirmed(retrato, listaEditores, liberarConfirmado))) { await avisoSaida(MSG_SAIDA.changed); return false; }
   return true;
+}
+
+async function gravarSaida() {
+  salvarJanela(); // app.exit não emite `close` na janela
+  await checarStores(); // depois de salvar o estado (a liberação das travas grava)
+}
+
+let controleFechado = false;
+function fecharControleEBandeja() {
+  if (controleFechado) return Promise.resolve();
+  controleFechado = true;
+  if (tray) { tray.dispose(); tray = null; }
+  // O canal de controle fecha (e apaga o control.json) antes da saída.
+  return controlePronto.then(() => controle && controle.stop());
+}
+
+async function concluirSaida(mode) {
+  saindo = true;
+  pararVerificacoes();
+  try {
+    phases.dispose();
+    if (host) host.dispose();
+  } catch (err) {
+    log('app', `erro ao encerrar o motor: ${err.message}`);
+  }
+  try {
+    if (registry) registry.dispose(); // o runtime do Copilot, compartilhado entre execuções, só para aqui
+  } catch (err) {
+    log('app', `erro ao encerrar o provedor: ${err.message}`);
+  }
+  await Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush(), fecharControleEBandeja()]);
+  if (mode === 'update' && updates) {
+    // quitAndInstall encerra o app sozinho (sem app.exit antes). Se o atualizador recusar (outra conta, sessão nova), reinicia sem instalar.
+    if (updates.install()) {
+      log('app', 'reiniciando para instalar a atualização');
+      setTimeout(() => app.exit(0), 120_000).unref(); // rede de segurança: o instalador nunca deixa o app preso
+      return;
+    }
+    log('app', 'atualização recusada na hora de instalar: reiniciando sem instalar');
+    updates.dispose();
+    app.relaunch();
+    app.exit(0);
+    return;
+  }
+  if (updates) updates.dispose();
+  app.exit(0);
+}
+
+function restaurarSaida(erro) {
+  saindoJa = false;
+  if (host) host.setClosing(false);
+  if (!erro) return undefined;
+  log('app', `saída cancelada: ${erro && erro.code ? erro.code : 'erro'} ${erro && erro.message ? erro.message : ''}`.trim());
+  return avisoSaida(MSG_SAIDA.writeFailed);
+}
+
+function sair(mode) {
+  return saida.requestExit({ mode, prepare: prepararSaida, flush: gravarSaida, finish: concluirSaida, restore: restaurarSaida })
+    .catch((e) => { log('app', `erro ao sair: ${e && e.message ? e.message : e}`); return false; });
+}
+
+// ---------- Atualizações (T6 + T7) ----------
+const SEIS_HORAS = 6 * 60 * 60 * 1000;
+const SEM_ATUALIZACAO = 'Esta versão interna não se atualiza sozinha.';
+
+// Só no e2e e fora do pacote: um atualizador falso que registra as chamadas em userData/e2e-updater.log.
+function updaterFalso() {
+  const marca = (l) => { try { fs.appendFileSync(path.join(dados, 'e2e-updater.log'), `${l}\n`); } catch { /* melhor esforço */ } };
+  const versao = /^\d+\.\d+\.\d+$/.test(process.env.AIDLC_E2E_UPDATER_VERSION || '') ? process.env.AIDLC_E2E_UPDATER_VERSION : '9.9.9';
+  return {
+    async check() { marca('check'); return { version: versao }; },
+    async download({ onProgress } = {}) { marca('download'); if (onProgress) onProgress({ percent: 100 }); },
+    cancel() {},
+    dispose() {},
+    quitAndInstall() { marca('quitAndInstall'); app.quit(); },
+  };
+}
+
+function criarAtualizador() {
+  const falso = !app.isPackaged && process.env.AIDLC_E2E_UPDATER === 'falso';
+  if (falso) log('app', '[e2e] AIDLC_E2E_UPDATER=falso: atualizador falso');
+  let pkg = null;
+  try { pkg = JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')); } catch { pkg = null; }
+  const enabled = falso || (app.isPackaged && isUpdatesEnabled(pkg)); // build interno e desenvolvimento: desligado, sem rede
+  return createUpdates({
+    enabled,
+    makeUpdater: falso ? updaterFalso : enabled ? createElectronUpdaterFactory().makeUpdater : undefined,
+    getToken: () => (secrets ? secrets.get() : null), // o mesmo cofre do host
+    log: (l) => log('app', l),
+  });
+}
+
+function caixaAtualizacao(opcoes) {
+  const o = { type: 'info', title: TITULO, noLink: true, ...opcoes };
+  const p = win && !win.isDestroyed() ? dialog.showMessageBox(win, o) : dialog.showMessageBox(o);
+  return p.then((r) => r.response, () => -1);
+}
+
+async function oferecerReinicio(st) {
+  const r = await caixaAtualizacao({ message: st.message, buttons: ['Reiniciar e instalar', 'Agora não'], defaultId: 0, cancelId: 1 });
+  if (r === 0) await sair('update');
+}
+
+async function oferecerDownload(st) {
+  const r = await caixaAtualizacao({ message: st.message, buttons: ['Baixar', 'Agora não'], defaultId: 0, cancelId: 1 });
+  if (r !== 0) return;
+  const fim = await updates.download();
+  if (fim && fim.status === 'ready') await oferecerReinicio(fim);
+  else if (fim && fim.status === 'error') await caixaAtualizacao({ type: 'warning', message: fim.message, buttons: ['OK'] });
+}
+
+async function fluxoVerificar(manual) {
+  const st0 = updates.state();
+  if (st0.status === 'disabled') { if (manual) await caixaAtualizacao({ message: SEM_ATUALIZACAO, buttons: ['OK'] }); return; }
+  if (st0.status === 'ready') { if (manual || st0.version !== versaoOferecida) { versaoOferecida = st0.version; await oferecerReinicio(st0); } return; }
+  if (st0.status === 'downloading') { if (manual) await caixaAtualizacao({ message: st0.message, buttons: ['OK'] }); return; }
+  const st = await updates.check();
+  if (!st) return;
+  if (st.status === 'available' || st.status === 'ready') {
+    if (!manual && st.version === versaoOferecida) return; // a automática não insiste na mesma versão
+    versaoOferecida = st.version;
+    if (st.status === 'ready') await oferecerReinicio(st); else await oferecerDownload(st);
+    return;
+  }
+  if (manual) await caixaAtualizacao({ type: st.status === 'error' ? 'warning' : 'info', message: st.message, buttons: ['OK'] });
+}
+
+// Uma verificação por vez (com os diálogos): pedidos durante uma em andamento esperam a mesma.
+function verificarAtualizacoes(manual) {
+  if (!updates || saida.closing() || saindo) return Promise.resolve();
+  if (fluxoAtualizacao) return fluxoAtualizacao;
+  fluxoAtualizacao = fluxoVerificar(manual)
+    .catch((e) => log('app', `erro ao verificar atualizações: ${e && e.message ? e.message : e}`))
+    .finally(() => { fluxoAtualizacao = null; });
+  return fluxoAtualizacao;
+}
+
+const logado = () => !!(host && host.account().login);
+const atualizacoesLigadas = () => !!updates && updates.state().status !== 'disabled';
+
+function agendarVerificacoes() {
+  if (timerAtualizacao || !atualizacoesLigadas()) return;
+  timerAtualizacao = setInterval(() => { if (atualizacoesLigadas() && logado()) verificarAtualizacoes(false); }, SEIS_HORAS);
+  timerAtualizacao.unref();
+}
+
+function pararVerificacoes() {
+  if (timerAtualizacao) { clearInterval(timerAtualizacao); timerAtualizacao = null; }
+}
+
+// Ao entrar ou restaurar a sessão: invalida a sessão antiga do atualizador e verifica; ao sair: só invalida.
+function aoMudarConta() {
+  if (!updates || !host) return;
+  const login = host.account().login || null;
+  if (login === contaAtualizacao) return;
+  const antes = contaAtualizacao;
+  contaAtualizacao = login;
+  if (antes !== undefined) updates.invalidate();
+  if (login && atualizacoesLigadas()) verificarAtualizacoes(false);
 }
 
 // ---------- IPC: um canal da tela para o principal ----------
@@ -744,6 +952,11 @@ async function tratarShell(kind, msg, info) {
     return;
   }
   await hostPronto;
+  if (DURANTE_FECHAMENTO_NAO.has(cmd) && saida.closing()) {
+    log('app', `comando ignorado durante o fechamento: ${cmd}`);
+    statusTemporario('O AI-DLC Workbench está fechando.', 3000);
+    return;
+  }
   if (kind === 'chat') { await tratarChat(cmd, msg, info); return; }
   if (cmd === 'changesReady') {
     const m = info && info.chave ? mudancas.get(info.chave) : null;
@@ -785,11 +998,12 @@ async function tratarShell(kind, msg, info) {
     enviarConflito(ed);
   } else if (cmd === 'docDirty') {
     const ed = info && info.docId ? editores.get(info.docId) : null;
-    if (ed && editavel(ed) && typeof msg.dirty === 'boolean') ed.dirty = ed.conflito ? true : msg.dirty;
+    if (ed && editavel(ed) && typeof msg.dirty === 'boolean') { ed.dirty = ed.conflito ? true : msg.dirty; ed.versao += 1; }
   } else if (cmd === 'docPublish') {
     const ed = info && info.docId ? editores.get(info.docId) : null;
     if (!ed || !wcVivo(ed.view) || !editavel(ed) || typeof msg.content !== 'string' || ed.publicando || ed.perguntando) return;
     ed.publicando = true;
+    ed.versao += 1;
     try {
       await host.onDocument(info.docId, 'publish', { content: msg.content });
     } finally {
@@ -1038,6 +1252,7 @@ function montarMenu() {
   const itens = (acelPrefs) => [
     { id: 'prefs', label: 'Configurações…', accelerator: acelPrefs, click: () => abrirPrefs() },
     { id: 'github', label: 'Entrar no GitHub…', click: () => abrirPrefs('conta') },
+    { id: 'updates', label: 'Verificar atualizações…', click: () => { verificarAtualizacoes(true); } },
     { id: 'log', label: 'Mostrar log', click: () => abrirLog('app') },
     { id: 'teams', label: 'Mostrar Teams simulado', click: () => abrirTeams() },
     { id: 'folder', label: 'Escolher pasta de trabalho…', click: () => { escolherPasta().catch((e) => log('app', `erro ao escolher a pasta: ${e.message}`)); } },
@@ -1132,35 +1347,13 @@ app.on('activate', () => mostrarJanela());
 // Windows: desligar o computador ou sair da sessão não pode ficar preso na janela escondida.
 app.on('session-end', () => { saindoJa = true; });
 
+// Ruling P10 + T7: a saída passa por requestExit (shutdown.js). Editores com alterações pedem confirmação antes de qualquer
+// trava sair; "Cancelar" em qualquer um, ou falha ao gravar, cancela a saída e o app volta ao normal.
+// Depois de decidida (saindo), o quit do quitAndInstall passa direto.
 app.on('before-quit', (e) => {
   if (saindo) return;
-  saindoJa = true;
   e.preventDefault();
-  if (encerrando) return;
-  encerrando = true;
-  // Ruling P10: editores editáveis liberam a trava antes de sair; "Cancelar" em qualquer um cancela a saída.
-  liberarEditores()
-    .catch((err) => { log('app', `erro ao liberar travas na saída: ${err && err.message ? err.message : err}`); return false; })
-    .then((ok) => {
-      encerrando = false;
-      if (!ok) { saindoJa = false; return; }
-      saindo = true;
-      salvarJanela(); // app.exit não emite `close` na janela
-      try {
-        phases.dispose();
-        if (host) host.dispose();
-      } catch (err) {
-        log('app', `erro ao encerrar o motor: ${err.message}`);
-      }
-      try {
-        if (registry) registry.dispose(); // o runtime do Copilot, compartilhado entre execuções, só para aqui
-      } catch (err) {
-        log('app', `erro ao encerrar o provedor: ${err.message}`);
-      }
-      if (tray) { tray.dispose(); tray = null; }
-      // O canal de controle fecha (e apaga o control.json) antes do app.exit.
-      Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush(), controlePronto.then(() => controle && controle.stop())]).then(() => app.exit(0));
-    });
+  sair('normal');
 });
 
 const execP = (file, args, opts) => new Promise((resolve, reject) => {
@@ -1235,7 +1428,7 @@ app.whenReady().then(() => {
     openSalvaged: abrirSalvos,
     showRepoFlow: () => send('panel', { type: 'repoFlow' }),
     showChanges: abrirMudancas,
-    accountChanged: () => enviarConta(),
+    accountChanged: () => { enviarConta(); aoMudarConta(); },
     confirmCommand: confirmarComando,
     runEvent: createRunEventSink({ log, openLog: abrirLog, runInChat: () => config.settings().runInChat }),
     openChat: abrirChat,
@@ -1266,6 +1459,7 @@ app.whenReady().then(() => {
   // Só no e2e e fora do pacote: deixa o teste chamar as portas `ui` (por exemplo, um aviso com ação) sem montar uma entrega inteira.
   if (!app.isPackaged && process.env.AIDLC_E2E_UI === '1') globalThis.__aidlcUi = ui;
   secrets = criarCofre();
+  updates = criarAtualizador();
   const { github, fetch } = criarGithub();
   githubAuth = github;
   // O provedor escolhido em Configurações; o env é lido ao criá-lo, com o PATH do shell de login já mesclado (aplicarPath).
@@ -1283,6 +1477,7 @@ app.whenReady().then(() => {
     acquireProvider: () => registry.acquire(),
     stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, fetch,
     openExternal: ui.openExternal, reveal: (p) => shell.openPath(p), storageDir: dados, platform: process.platform,
+    onUnauthorized: () => { if (updates) updates.invalidate(); }, // 401 do GitHub: a sessão do atualizador cai junto
   });
   hostPronto = (async () => {
     await aplicarPath();
@@ -1300,6 +1495,7 @@ app.whenReady().then(() => {
   if (app.isPackaged) app.setAsDefaultProtocolClient('aidlc');
   else if (process.env.AIDLC_DEV_PROTOCOL === '1' && process.argv[1]) app.setAsDefaultProtocolClient('aidlc', process.execPath, [path.resolve(process.argv[1])]);
   hostPronto.then(() => linkFila.ready(), () => {});
+  hostPronto.then(() => agendarVerificacoes(), () => {});
   controlePronto = hostPronto.then(() => controle.start()).catch((e) => { log('app', `canal de controle desligado: ${e && e.message}`); });
   hostPronto.catch((e) => {
     dialog.showErrorBox(TITULO, `Não foi possível ler os dados do app: ${e && e.message ? e.message : e}. Nada foi alterado.`);
