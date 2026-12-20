@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { verificar, verificarUnpacked, fechamentoDeps, verificarCss } = require('../scripts/check-asar');
+const { verificar, verificarUnpacked, fechamentoDeps, verificarCss, lerCss } = require('../scripts/check-asar');
 
 const L = '/node_modules/monaco-editor/min/vs/loader.js';
 const O = '/src/github-oauth.json';
@@ -149,4 +149,30 @@ test('fechamentoDeps: dependência aninhada tem o caminho aninhado', () => {
     pacote(path.join(raiz, 'node_modules', 'a'), 'b', { version: '1' });
     assert.deepEqual(fechamentoDeps(raiz, 'a'), ['node_modules/a', 'node_modules/a/node_modules/b']);
   } finally { fs.rmSync(raiz, { recursive: true, force: true }); }
+});
+
+test('lerCss: lê o CSS de um app.asar real com o separador da plataforma', async () => {
+  const asar = require('@electron/asar');
+  const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-asar-'));
+  try {
+    const src = path.join(raiz, 'src');
+    fs.mkdirSync(path.join(src, 'node_modules', '@aidlc', 'ui', 'media'), { recursive: true });
+    const css = '/* tokens:start */\n:root { --bg: #000; }\n/* tokens:end */\n';
+    fs.writeFileSync(path.join(src, 'node_modules', '@aidlc', 'ui', 'media', 'styles.css'), css);
+    const alvo = path.join(raiz, 'app.asar');
+    await asar.createPackage(src, alvo);
+    const [texto, erro] = lerCss(alvo);
+    assert.equal(erro, null);
+    assert.deepEqual(verificarCss(texto, erro), []);
+  } finally { fs.rmSync(raiz, { recursive: true, force: true }); }
+});
+
+test('lerCss: converte o caminho interno para o separador injetado (Windows) e informa o motivo da falha', () => {
+  const vistos = [];
+  const [t, e] = lerCss('x.asar', { sep: '\\', extract: (a, p) => { vistos.push(p); return Buffer.from('ok'); } });
+  assert.equal(t, 'ok'); assert.equal(e, null);
+  assert.deepEqual(vistos, ['node_modules\\@aidlc\\ui\\media\\styles.css']);
+  const [t2, e2] = lerCss('x.asar', { extract: () => { throw new Error('não achado'); } });
+  assert.equal(t2, null);
+  assert.match(verificarCss(t2, e2)[0], /não foi possível ler styles\.css do pacote: não achado/);
 });

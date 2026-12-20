@@ -69,8 +69,8 @@ function verificar(lista) {
 }
 
 // Bloco de temas gerado por `npm run tokens` entre /* tokens:start */ e /* tokens:end */; `texto` é o styles.css do pacote.
-function verificarCss(texto) {
-  if (typeof texto !== 'string') return ['não foi possível ler styles.css do pacote'];
+function verificarCss(texto, erro) {
+  if (typeof texto !== 'string') return [`não foi possível ler styles.css do pacote${erro ? `: ${erro}` : ''}`];
   const ini = texto.indexOf('/* tokens:start */');
   if (ini < 0) return ['styles.css sem o bloco gerado dos temas (falta /* tokens:start */)'];
   const fim = texto.indexOf('/* tokens:end */', ini);
@@ -78,6 +78,12 @@ function verificarCss(texto) {
   const corpo = texto.slice(ini + '/* tokens:start */'.length, fim);
   if (!/--[\w-]+\s*:/.test(corpo)) return ['styles.css com o bloco gerado dos temas vazio (nenhuma variável)'];
   return [];
+}
+
+// O @electron/asar divide o caminho interno por path.sep (filesystem.js): no Windows, com `/` o arquivo não é achado.
+// `sep` e `extract` são injetáveis para o teste cobrir o Windows no macOS. Devolve [texto, erro].
+function lerCss(alvo, { sep = path.sep, extract = asar.extractFile } = {}) {
+  try { return [extract(alvo, CSS.split('/').join(sep)).toString('utf8'), null]; } catch (e) { return [null, e && e.message ? e.message : String(e)]; }
 }
 
 // Pacotes (caminhos relativos a `raiz`, como node_modules/<nome>) que `inicial` precisa: dependencies, optionalDependencies
@@ -139,9 +145,7 @@ function main() {
   const lista = asar.listPackage(alvo, { isPack: false });
   const problemas = verificar(lista);
   if (!problemas.some((p) => p.includes('styles.css'))) {
-    let css = null;
-    try { css = asar.extractFile(alvo, CSS).toString('utf8'); } catch (e) { /* verificarCss reporta */ }
-    problemas.push(...verificarCss(css));
+    problemas.push(...verificarCss(...lerCss(alvo)));
   }
   const unpacked = `${alvo}.unpacked`;
   const todos = fechamentoDeps(path.join(__dirname, '..', '..', '..'), '@aidlc/cli');
@@ -160,4 +164,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { verificar, verificarUnpacked, fechamentoDeps, verificarCss };
+module.exports = { verificar, verificarUnpacked, fechamentoDeps, verificarCss, lerCss };

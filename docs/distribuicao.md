@@ -39,7 +39,7 @@ O passo `preflight` do fluxo informa só os nomes que faltam, nunca os valores.
 
 Matriz: `windows-latest` e `macos-latest` em todos os jobs de `.github/workflows/ci.yml`.
 
-- **testes:** `npm run tokens:check -w @aidlc/ui`, `npm test` e a guarda de contagem. A guarda exige pelo menos 6 resumos de testes, nenhuma falha e soma mínima `min=645` (212 engine + 10 mcp + 68 providers + 10 cli + 338 desktop + 7 ui). Ao acrescentar testes, atualize `min` para a contagem real.
+- **testes:** `npm run tokens:check -w @aidlc/ui`, `npm test` e a guarda de contagem. A guarda exige pelo menos 6 resumos de testes, nenhuma falha e soma mínima `min=647` (212 engine + 10 mcp + 68 providers + 10 cli + 340 desktop + 7 ui). Ao acrescentar testes, atualize `min` para a contagem real.
 - **e2e:** Playwright dos temas e do Electron.
 - **instaladores:** `npm run dist -w @aidlc/desktop`, depois:
   1. `check-fuses.mjs` no binário empacotado (macOS lê as duas arquiteturas). A guarda de entrada do script falha fechado: sem caminho, o script sai com 1.
