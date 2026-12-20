@@ -385,10 +385,12 @@ function transporte(rotas) {
     const req = new EventEmitter();
     req.abort = () => { req.aborted = true; };
     req.followRedirect = () => { throw new Error('followRedirect não deve ser usado'); };
-    req.end = () => setImmediate(() => {
+    req.end = () => setImmediate(async () => {
       const url = `${options.protocol || 'https:'}//${options.hostname}${options.port ? `:${options.port}` : ''}${options.path}`;
       pedidos.push({ url, host: options.hostname, headers: { ...options.headers } });
       const r = rotas[url] || { status: 404, body: '' };
+      if (r.hold) await r.hold; // resposta retida até o teste liberar
+      if (req.aborted) return; // como o net do Electron: pedido abortado não entrega resposta
       if (r.error) { req.emit('error', r.error); return; }
       if (r.redirect && r.modo !== 'resposta') { req.emit('redirect', 302, 'GET', r.redirect); return; }
       const res = Readable.from(r.body === undefined ? [] : [Buffer.from(r.body)]);
@@ -402,16 +404,19 @@ function transporte(rotas) {
   return { pedidos, createRequest };
 }
 
-function realUpdater() {
+function realUpdater(Classe) {
   const { AppUpdater } = require('electron-updater');
+  Classe = Classe || AppUpdater;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-updates-'));
+  fs.writeFileSync(path.join(dir, 'app-update.yml'), 'updaterCacheDirName: aidlc-teste\n');
   const app = {
     version: '1.0.0', name: 'AI-DLC Workbench', isPackaged: true,
     appUpdateConfigPath: path.join(dir, 'app-update.yml'), userDataPath: dir, baseCachePath: dir,
     whenReady: () => Promise.resolve(), relaunch() {}, quit() {}, onQuit() {},
   };
-  const updater = new AppUpdater(null, app);
-  updater.quitAndInstall = () => { updater.quitCalls = (updater.quitCalls || 0) + 1; };
+  const updater = new Classe(null, app);
+  updater.quitArgs = [];
+  updater.quitAndInstall = (...a) => { updater.quitArgs.push(a); updater.quitCalls = (updater.quitCalls || 0) + 1; };
   return { updater, dir };
 }
 
@@ -581,4 +586,127 @@ test('build interno: a fábrica nem carrega o electron-updater', async () => {
   await service.download();
   assert.equal(service.install(), false);
   assert.equal(carregou, 0);
+});
+
+// ---------- fábrica real: download, troca de conta e instalação ----------
+
+// AppUpdater real cujo doDownloadUpdate segue o caminho de download completo do MacUpdater (executeDownload real +
+// httpExecutor.download real), sem o proxy do Squirrel: o que muda entre sessões (provedor, token, cabeçalhos,
+// cancelamento, listeners) é todo do electron-updater 6.8.11.
+function classeQueBaixa() {
+  const { AppUpdater } = require('electron-updater');
+  return class extends AppUpdater {
+    doDownloadUpdate(o) {
+      const arquivo = o.updateInfoAndProvider.provider.resolveFiles(o.updateInfoAndProvider.info)[0];
+      return this.executeDownload({
+        fileExtension: 'zip', fileInfo: arquivo, downloadUpdateOptions: o,
+        task: (destino, opcoes) => this.httpExecutor.download(arquivo.url, destino, opcoes),
+        done: async (ev) => { this.emit('update-downloaded', ev); return []; },
+      });
+    }
+  };
+}
+
+const ZIP = 'conteudo-do-zip-1.2.0';
+const SHA = require('node:crypto').createHash('sha512').update(ZIP).digest('base64');
+const YML_OK = YML.replace(/aGFzaA==/g, SHA).replace('size: 10', `size: ${ZIP.length}`);
+
+function rotasComDownload(hold) {
+  return {
+    [LATEST]: { body: release() },
+    [ASSET(1)]: { redirect: `${CDN}/mac.yml` },
+    [ASSET(2)]: { redirect: `${CDN}/win.yml` },
+    [`${CDN}/mac.yml`]: { body: YML_OK },
+    [`${CDN}/win.yml`]: { body: YML_OK },
+    [ASSET(3)]: { redirect: `${CDN}/app.zip` },
+    [`${CDN}/app.zip`]: { body: ZIP, headers: { 'content-length': String(ZIP.length) }, hold },
+  };
+}
+
+function servicoReal({ hold } = {}) {
+  const t = transporte(rotasComDownload(hold));
+  const { updater, dir } = realUpdater(classeQueBaixa());
+  const factory = createElectronUpdaterFactory({ loadUpdater: () => updater, createRequest: t.createRequest });
+  const tokens = [];
+  const makeUpdater = (o) => { tokens.push(o.token); return factory.makeUpdater(o); };
+  let token = TOKEN_A;
+  const estados = [];
+  const service = createUpdates({ makeUpdater, getToken: () => token, enabled: true, onState: (s) => estados.push(s) });
+  return { t, updater, dir, factory, tokens, service, estados, setToken: (x) => { token = x; }, ultimo: () => estados[estados.length - 1] };
+}
+
+test('fábrica real: troca de conta durante o download descarta a sessão A e B só usa o próprio token', async () => {
+  const retido = adiado();
+  const r = servicoReal({ hold: retido.promise });
+  await r.service.check();
+  assert.equal(r.ultimo().status, 'available');
+  const pending = r.service.download();
+  // espera o pedido do zip chegar ao CDN (download de A em curso)
+  while (!r.t.pedidos.some((p) => p.url === `${CDN}/app.zip`)) await new Promise((res) => setImmediate(res));
+  assert.equal(r.ultimo().status, 'downloading');
+  assert.equal(r.updater.listenerCount('download-progress'), 1);
+  const pedidosDeA = r.t.pedidos.length;
+
+  r.setToken(TOKEN_B);
+  r.service.invalidate();
+  assert.equal(r.factory.sessoesVivas(), 0, 'sessão A descartada');
+  assert.equal(r.updater.listenerCount('download-progress'), 0, 'listeners de A removidos');
+  assert.equal(r.updater.updateInfoAndProvider, null);
+  const depoisDoInvalidate = r.estados.length;
+
+  // eventos tardios de A: progresso, baixado e erro não mudam nada
+  retido.resolve();
+  r.updater.emit('download-progress', { percent: 99 });
+  r.updater.emit('update-downloaded', { version: '1.2.0', downloadedFile: '/tmp/x' });
+  r.updater.emit('error', Object.assign(new Error(ERRO_CRU), { statusCode: 401 }), 'tardio');
+  await pending;
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(r.estados.length, depoisDoInvalidate, 'nenhum estado depois do invalidate');
+  assert.equal(r.ultimo().status, 'idle');
+  assert.equal(r.service.install(), false);
+  assert.equal(r.updater.quitCalls || 0, 0);
+  assert.equal(r.t.pedidos.length, pedidosDeA, 'o download abortado de A não fez novos pedidos');
+
+  // sessão B: segundo makeUpdater, outro token
+  await r.service.check();
+  assert.deepEqual(r.tokens, [TOKEN_A, TOKEN_B]);
+  assert.equal(r.ultimo().status, 'available');
+  await r.service.download();
+  assert.equal(r.ultimo().status, 'ready');
+  const deB = r.t.pedidos.slice(pedidosDeA);
+  const apiB = deB.filter((p) => p.host === 'api.github.com');
+  assert.ok(apiB.length >= 3, 'B consultou a API e baixou o zip');
+  for (const p of apiB) assert.equal(p.headers.authorization, `token ${TOKEN_B}`);
+  for (const p of deB.filter((x) => x.host !== 'api.github.com')) assert.equal(p.headers.authorization, undefined);
+  assert.ok(!JSON.stringify(deB).includes(TOKEN_A), 'nenhum pedido de B leva o token de A');
+  r.service.dispose();
+  fs.rmSync(r.dir, { recursive: true, force: true });
+});
+
+test('fábrica real: download concluído e install() revalidado chega ao quitAndInstall', async () => {
+  const r = servicoReal();
+  await r.service.check();
+  await r.service.download();
+  assert.equal(r.ultimo().status, 'ready');
+  assert.ok(r.estados.some((s) => s.status === 'downloading' && s.percent === 100), 'progresso real repassado');
+  assert.equal(r.updater.listenerCount('download-progress'), 0, 'listener de progresso solto ao terminar');
+  for (const p of r.t.pedidos.filter((x) => x.host === 'api.github.com')) assert.equal(p.headers.authorization, `token ${TOKEN_A}`);
+  assert.equal(r.service.install(), true);
+  assert.deepEqual(r.updater.quitArgs, [[false, true]]);
+  assert.equal(r.service.install(), false, 'só uma vez');
+  assert.equal(r.updater.quitCalls, 1);
+  r.service.dispose();
+  fs.rmSync(r.dir, { recursive: true, force: true });
+});
+
+test('fábrica real: token trocado depois de pronto não instala', async () => {
+  const r = servicoReal();
+  await r.service.check();
+  await r.service.download();
+  assert.equal(r.ultimo().status, 'ready');
+  r.setToken(TOKEN_B);
+  assert.equal(r.service.install(), false);
+  assert.equal(r.updater.quitCalls || 0, 0);
+  assert.equal(r.factory.sessoesVivas(), 0);
+  fs.rmSync(r.dir, { recursive: true, force: true });
 });
