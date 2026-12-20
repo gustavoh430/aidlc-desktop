@@ -39,17 +39,21 @@ async function fechar() {
 }
 
 // Os diálogos são nativos: um dublê guarda cada um e responde pela fila (ou cancela).
-const trocarDialogos = (respostas) => app.evaluate(({ dialog }, r) => {
+// Junto de cada diálogo, guarda quais janelas de editor estavam habilitadas naquele momento.
+const trocarDialogos = (respostas) => app.evaluate(({ dialog, BaseWindow }, r) => {
   globalThis.__dialogos = [];
+  globalThis.__editoresNoDialogo = [];
   globalThis.__respostas = r.slice();
   dialog.showMessageBox = async (...args) => {
     const o = args.find((x) => x && typeof x === 'object' && 'message' in x);
     globalThis.__dialogos.push({ message: o.message, buttons: o.buttons });
+    globalThis.__editoresNoDialogo.push(BaseWindow.getAllWindows().filter((w) => /^Editor /.test(w.getTitle())).map((w) => w.isEnabled()).sort());
     const resposta = globalThis.__respostas.length ? globalThis.__respostas.shift() : (o.cancelId ?? o.buttons.length - 1);
     return { response: resposta };
   };
 }, respostas);
 const dialogos = () => app.evaluate(() => globalThis.__dialogos);
+const habilitados = () => app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().filter((w) => /^Editor /.test(w.getTitle())).map((w) => w.isEnabled()));
 const clicarMenu = () => app.evaluate(({ Menu }) => { Menu.getApplicationMenu().getMenuItemById('updates').click(); });
 const registro = () => { const f = path.join(userData, 'e2e-updater.log'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean) : []; };
 
@@ -108,8 +112,11 @@ test('reiniciar com editor alterado: recusar o descarte mantém os dois editores
   const ds = await dialogos();
   expect(ds[1]).toEqual({ message: 'Atualização pronta: versão 9.9.9. Reinicie para instalar.', buttons: ['Reiniciar e instalar', 'Agora não'] });
   expect(ds[2]).toEqual({ message: 'Descartar as alterações não salvas e liberar a trava?', buttons: ['Descartar e liberar', 'Cancelar'] });
+  // durante a pergunta, só o editor perguntado fica livre; o outro está travado (setEnabled(false))
+  expect((await app.evaluate(() => globalThis.__editoresNoDialogo))[2]).toEqual([false, true]);
   await new Promise((r) => setTimeout(r, 500));
   expect(editoresAbertos().length).toBe(2);
+  expect(await habilitados()).toEqual([true, true]); // cancelar destrava todos
   expect(registro()).toEqual(['check', 'check', 'download']);
   // a operação normal voltou: o canal de controle segue de pé
   expect(fs.existsSync(path.join(userData, 'control.json'))).toBe(true);

@@ -5,7 +5,9 @@
 //    operação normal e o resultado é false. finish (fechar controle e bandeja, sair ou instalar) roda no máximo uma vez.
 //  - confirmEditors + releaseConfirmed: liberarEditores dividido em duas partes. Primeiro a pessoa confirma todos os
 //    editores com alterações (nada é liberado antes); depois, se o conjunto e o conteúdo não mudaram, todos são liberados.
-//  - exitBlocker: reiniciar para atualizar espera execuções de fase, entregas e respostas do agente terminarem.
+//  - exitBlocker: reiniciar para atualizar espera execuções de fase (contador do host e processos da T3), entregas
+//    (em curso, na fila ou esperando a confirmação da pessoa) e respostas do agente terminarem. É conferido no começo,
+//    de novo depois das perguntas e outra vez logo antes do passo irreversível.
 
 const MENSAGENS = Object.freeze({
   runs: 'Há uma execução de fase em andamento. Espere terminar ou cancele a execução antes de reiniciar.',
@@ -30,7 +32,7 @@ function createShutdown() {
       let erro = null;
       try {
         ok = (await prepare(modo)) === true;
-        if (ok && flush) await flush(modo);
+        if (ok && flush) ok = (await flush(modo)) !== false; // flush também pode recusar (bloqueio de última hora)
       } catch (e) {
         ok = false;
         erro = e;
@@ -56,12 +58,19 @@ const chave = (lista) => (lista || []).map((e) => `${e.id}\u0000${e.version}\u00
 /**
  * Primeira parte: pergunta por cada editor com alterações, em sequência. Qualquer recusa devolve null e nada foi
  * liberado. Devolve o retrato (ids, versões e alterações) que releaseConfirmed confere antes de liberar.
+ * freeze/unfreeze (opcionais): todos os editores do retrato ficam travados para entrada desde o início; só o editor da
+ * pergunta da vez é destravado durante a pergunta (o diálogo dele já bloqueia a janela) e volta a travar em seguida.
+ * Assim nada é digitado depois do consentimento. Quem chama destrava tudo ao restaurar.
  */
-async function confirmEditors(lista, confirm) {
+async function confirmEditors(lista, confirm, { freeze = () => {}, unfreeze = () => {} } = {}) {
   const retrato = (lista || []).map(({ id, version, dirty }) => ({ id, version, dirty: !!dirty }));
+  for (const ed of retrato) freeze(ed);
   for (const ed of retrato) {
     if (!ed.dirty) continue;
-    if ((await confirm(ed)) !== true) return null;
+    unfreeze(ed);
+    let ok;
+    try { ok = (await confirm(ed)) === true; } finally { freeze(ed); }
+    if (!ok) return null;
   }
   return Object.freeze({ editores: retrato, chave: chave(retrato) });
 }
@@ -78,7 +87,7 @@ async function releaseConfirmed(retrato, listaAtual, release) {
 /** Motivo (pt-BR) que impede reiniciar para atualizar, ou null. A saída comum segue como antes. */
 function exitBlocker(busy, mode) {
   if (mode !== 'update' || !busy) return null;
-  if (busy.runs > 0) return MENSAGENS.runs;
+  if (busy.runs > 0 || busy.phaseJobs > 0) return MENSAGENS.runs; // contador do host e activeCount da ponte das fases (T3)
   if (busy.deliveries > 0) return MENSAGENS.deliveries;
   if (busy.providers > 0) return MENSAGENS.providers;
   return null;

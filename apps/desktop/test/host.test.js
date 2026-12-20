@@ -902,3 +902,23 @@ test('host: 401 do GitHub chama onUnauthorized (o atualizador invalida a sessão
     assert.ok(invalidou >= 1);
   } finally { await a.limpar(); }
 });
+
+test('host: entrega externa esperando a confirmação da pessoa (diálogo aberto) conta como pendente', async () => {
+  let responde;
+  const t = montar();
+  try {
+    await prontoParaExecutar(t);
+    t.ui.confirmDelivery = (req) => { t.ui.calls.push(['confirmDelivery', req]); return new Promise((r) => { responde = r; }); };
+    const prox = await t.host.integration.nextStep({ demanda: 'PIX-123' });
+    const item = prox.items.find((i) => i.artifact);
+    const conteudo = [`# ${item.artifact.fileName}`, ...item.artifact.sections.map((x) => `\n## ${x.title}\n\nTexto entregue pelo agente.`)].join('\n');
+    const p = t.host.integration.deliver({ demanda: 'PIX-123', fase: item.phaseKey, conteudo, cliente: 'agente-teste' });
+    for (let i = 0; i < 100 && !responde; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(responde, 'o diálogo de confirmação abriu');
+    assert.equal(t.host.busy().deliveries, 1, 'esperando a confirmação ainda é entrega pendente');
+    responde(false);
+    const r = await p;
+    assert.equal(r.code, 'DECLINED');
+    assert.equal(t.host.busy().deliveries, 0);
+  } finally { if (responde) responde(false); await t.limpar(); }
+});

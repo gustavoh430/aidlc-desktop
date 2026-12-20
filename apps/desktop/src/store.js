@@ -48,6 +48,7 @@ function createJsonStore(filePath, opts = {}) {
 
   let fila = Promise.resolve();
   let ultimaFalha = null; // erro da última gravação; some quando uma gravação seguinte dá certo (flushChecked)
+  let ultimosDados; // JSON do último valor pedido (o valor atual deste store), para regravar depois de uma falha
 
   let corrompido = false; // a última leitura achou JSON ilegível
   let guardado = false; // ...e conseguiu movê-lo para `.corrompido`
@@ -77,10 +78,11 @@ function createJsonStore(filePath, opts = {}) {
   }
 
   function writeSync(value) {
+    ultimosDados = JSON.stringify(value);
     const tmp = tmpName(filePath);
     try {
       fs.mkdirSync(require('node:path').dirname(filePath), { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify(value));
+      fs.writeFileSync(tmp, ultimosDados);
       renameComRetrySync(tmp, filePath);
       ultimaFalha = null;
     } catch (e) {
@@ -96,6 +98,11 @@ function createJsonStore(filePath, opts = {}) {
 
   function write(value) {
     const dados = JSON.stringify(value);
+    ultimosDados = dados;
+    return enfileirar(dados);
+  }
+
+  function enfileirar(dados) {
     const tarefa = fila.then(async () => {
       const tmp = tmpName(filePath);
       try {
@@ -141,6 +148,16 @@ function createJsonStore(filePath, opts = {}) {
     return fila;
   }
 
+  /**
+   * Depois de uma falha, grava de novo o valor atual (o último pedido): uma falha passageira (disco cheio que liberou)
+   * some na próxima tentativa; uma falha que continua volta a aparecer em flushChecked. Sem falha, não grava nada.
+   */
+  async function retryFailed() {
+    await fila;
+    if (!ultimaFalha || ultimosDados === undefined) return;
+    await enfileirar(ultimosDados).catch(() => {});
+  }
+
   /** Como flush(), mas rejeita com o erro da última gravação enquanto nenhuma gravação seguinte der certo. */
   async function flushChecked() {
     await fila;
@@ -151,7 +168,7 @@ function createJsonStore(filePath, opts = {}) {
   const wasCorrupt = () => corrompido;
   const wasQuarantined = () => guardado;
 
-  return { read, write, writeSync, quarantine, copyTo, flush, flushChecked, wasCorrupt, wasQuarantined };
+  return { read, write, writeSync, quarantine, copyTo, flush, flushChecked, retryFailed, wasCorrupt, wasQuarantined };
 }
 
 module.exports = { createJsonStore };

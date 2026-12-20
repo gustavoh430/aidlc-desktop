@@ -167,3 +167,27 @@ test('flushChecked espera a fila: a falha de uma gravação ainda pendente apare
 test('flushChecked sem gravações resolve', async () => {
   await createJsonStore(arquivo).flushChecked();
 });
+
+test('retryFailed: falha passageira some ao regravar o valor atual; falha que continua segue aparecendo', async () => {
+  const bloqueio = path.join(raiz, 'disco cheio');
+  fs.writeFileSync(bloqueio, 'x');
+  const s = createJsonStore(path.join(bloqueio, 'prefs.json'));
+  await assert.rejects(s.write({ v: 1 }));
+  await assert.rejects(s.write({ v: 2 }));
+  // persistente: regravar não resolve
+  await s.retryFailed();
+  await assert.rejects(s.flushChecked());
+  // passageira: o problema some e a regravação grava o último valor pedido
+  fs.rmSync(bloqueio);
+  await s.retryFailed();
+  await s.flushChecked();
+  assert.deepEqual(s.read(), { v: 2 });
+});
+
+test('retryFailed sem falha não grava nada', async () => {
+  const s = createJsonStore(arquivo);
+  await s.write({ a: 1 });
+  fs.writeFileSync(arquivo, '{"mudou":true}');
+  await s.retryFailed();
+  assert.deepEqual(s.read(), { mudou: true });
+});

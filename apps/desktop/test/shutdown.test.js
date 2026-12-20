@@ -25,39 +25,63 @@ function fixture({ respostas = [], busy = {}, stores = [] } = {}) {
     bandeja: 0,
     saidas: [],
     instalacoes: 0,
-    busy: { runs: 0, deliveries: 0, providers: 0, ...busy },
+    busy: { runs: 0, deliveries: 0, providers: 0, phaseJobs: 0, ...busy },
     stores,
+    congelados: new Set(),
+    digitacoesPerdidas: 0,
+  };
+  // Digitar num editor: travado (setEnabled(false)) não recebe a tecla; livre, o conteúdo muda.
+  f.digitar = (id) => {
+    if (f.congelados.has(id)) return false;
+    const ed = f.editores.get(id);
+    ed.texto = (ed.texto || '') + 'x';
+    if (ed.liberadoConsentido) f.digitacoesPerdidas += 1; // texto digitado depois do consentimento
+    return true;
   };
   f.lista = () => [...f.editores.values()].filter((e) => e.aberto).map(({ id, dirty, version }) => ({ id, dirty, version }));
   f.abertos = () => [...f.editores.values()].filter((e) => e.aberto).length;
-  f.confirmar = async (ed) => { f.perguntas.push(ed.id); return respostas.length ? respostas.shift() : true; };
+  f.confirmar = async (ed) => {
+    f.perguntas.push(ed.id);
+    const r = respostas.length ? respostas.shift() : true;
+    if (r) f.editores.get(ed.id).liberadoConsentido = true;
+    return r;
+  };
   f.liberar = async (ed) => {
     if (!f.consentimentoCompleto) f.liberacoesAntesDoConsentimento += 1;
     f.liberacoes.push(ed.id);
     f.editores.get(ed.id).aberto = false;
     return true;
   };
-  f.checarStores = () => Promise.all(f.stores.map((s) => s.flushChecked()));
+  // Como main.js: regrava o valor atual depois de uma falha e só então confere.
+  f.checarStores = () => Promise.all(f.stores.map(async (s) => { await s.retryFailed(); await s.flushChecked(); }));
+  f.travas = { freeze: (ed) => f.congelados.add(ed.id), unfreeze: (ed) => f.congelados.delete(ed.id) };
   // O mesmo roteiro do main.js: bloqueios → consentimento de todos → stores → liberação → (flush) stores de novo.
   f.opts = (mode = 'normal') => ({
     mode,
     prepare: async (m) => {
       const motivo = exitBlocker(f.busy, m);
       if (motivo) { f.avisos.push(motivo); return false; }
-      const snap = await confirmEditors(f.lista(), f.confirmar);
+      const snap = await confirmEditors(f.lista(), f.confirmar, f.travas);
       if (!snap) return false;
+      const deNovo = exitBlocker(f.busy, m); // depois das perguntas
+      if (deNovo) { f.avisos.push(deNovo); return false; }
       f.consentimentoCompleto = true;
       await f.checarStores();
       return releaseConfirmed(snap, f.lista, f.liberar);
     },
-    flush: async () => { await f.checarStores(); },
+    flush: async (m) => {
+      await f.checarStores();
+      const ultimo = exitBlocker(f.busy, m); // logo antes do passo irreversível
+      if (ultimo) { f.avisos.push(ultimo); return false; }
+      return true;
+    },
     finish: async (m) => {
       f.controle += 1;
       f.bandeja += 1;
       if (m === 'update') f.instalacoes += 1; // quitAndInstall, sem app.exit antes
       else f.saidas.push(0);
     },
-    restore: (e) => { f.restaurado += 1; if (e) f.avisos.push(String(e.message)); },
+    restore: (e) => { f.restaurado += 1; f.congelados.clear(); if (e) f.avisos.push(String(e.message)); },
   });
   return f;
 }
@@ -230,4 +254,85 @@ test('confirmEditors só pergunta pelos editores com alterações; releaseConfir
   assert.equal(await releaseConfirmed(snap, () => lista, async (ed) => { liberados.push(ed.id); return ed.id !== 'x'; }), false);
   assert.deepEqual(liberados, ['x']);
   assert.equal(await confirmEditors([], async () => false).then((s) => !!s), true, 'sem editores, não há o que perguntar');
+});
+
+// ---------- Fix round 1 ----------
+test('I1: editores ficam travados desde o consentimento; digitar enquanto outra pergunta está aberta não chega', async () => {
+  const f = fixture();
+  const conf = f.confirmar;
+  const tentativas = [];
+  f.confirmar = async (ed) => {
+    // durante a pergunta do editor "b", a pessoa tenta digitar no "a" (já consentido) e no próprio "b"
+    if (ed.id === 'b') tentativas.push(f.digitar('a'));
+    // o editor da pergunta da vez não está travado pelo fechamento (o diálogo dele é que bloqueia)
+    tentativas.push(f.congelados.has(ed.id));
+    return conf(ed);
+  };
+  assert.equal(await createShutdown().requestExit(f.opts()), true);
+  assert.deepEqual(tentativas, [false, false, false], 'a tecla no editor consentido não chega');
+  assert.equal(f.digitacoesPerdidas, 0);
+  assert.deepEqual(f.liberacoes, ['a', 'b']);
+});
+
+test('I1: editor limpo também fica travado durante as perguntas; cancelar destrava todos', async () => {
+  const f = fixture({ respostas: [false] });
+  f.editores.set('c', { id: 'c', dirty: false, version: 1, aberto: true });
+  let durante = null;
+  const conf = f.confirmar;
+  f.confirmar = async (ed) => { durante = [...f.congelados].sort(); return conf(ed); };
+  assert.equal(await createShutdown().requestExit(f.opts()), false);
+  assert.deepEqual(durante, ['b', 'c'], 'só o editor da pergunta fica livre');
+  assert.deepEqual([...f.congelados], [], 'restore destrava todos');
+  assert.equal(f.digitar('a'), true);
+  assert.equal(f.abertos(), 3);
+});
+
+test('I2: falha passageira de gravação: a primeira saída aborta e a seguinte, com o disco de volta, conclui', async () => {
+  const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'aidlc-shutdown-'));
+  try {
+    const bloqueio = path.join(raiz, 'disco');
+    fs.writeFileSync(bloqueio, 'x');
+    const store = createJsonStore(path.join(bloqueio, 'prefs.json'));
+    await assert.rejects(store.write({ tour: 'feito' }));
+    const f = fixture({ stores: [store], respostas: [true, true, true, true] });
+    const sd = createShutdown();
+    assert.equal(await sd.requestExit(f.opts()), false, 'falha que continua: aborta com o aviso');
+    assert.equal(f.avisos.length, 1);
+    assert.equal(f.controle, 0);
+    fs.rmSync(bloqueio); // o disco voltou; nenhuma ação regravou o store
+    assert.equal(await sd.requestExit(f.opts()), true, 'a saída regrava o valor atual e conclui');
+    assert.deepEqual(store.read(), { tour: 'feito' });
+    assert.deepEqual(f.saidas, [0]);
+  } finally { fs.rmSync(raiz, { recursive: true, force: true }); }
+});
+
+test('I3: processos de fase ativos (activeCount da T3) bloqueiam o reinício', async () => {
+  assert.equal(exitBlocker({ runs: 0, deliveries: 0, providers: 0, phaseJobs: 1 }, 'update'), MENSAGENS.runs);
+  const f = fixture({ busy: { phaseJobs: 1 } });
+  assert.equal(await createShutdown().requestExit(f.opts('update')), false);
+  assert.deepEqual(f.perguntas, []);
+  assert.equal(f.instalacoes, 0);
+});
+
+test('I3: uma execução que começa durante as perguntas aborta antes de liberar qualquer editor', async () => {
+  const f = fixture();
+  const conf = f.confirmar;
+  f.confirmar = async (ed) => { if (ed.id === 'b') f.busy.runs = 1; return conf(ed); };
+  assert.equal(await createShutdown().requestExit(f.opts('update')), false);
+  assert.deepEqual(f.liberacoes, []);
+  assert.equal(f.abertos(), 2);
+  assert.equal(f.instalacoes, 0);
+  assert.deepEqual(f.avisos, [MENSAGENS.runs]);
+});
+
+test('I3: entrega que entra na fila logo antes do passo irreversível ainda bloqueia (flush recusa, finish não roda)', async () => {
+  const f = fixture();
+  const lib = f.liberar;
+  f.liberar = async (ed) => { const r = await lib(ed); if (ed.id === 'b') f.busy.deliveries = 1; return r; };
+  assert.equal(await createShutdown().requestExit(f.opts('update')), false);
+  assert.equal(f.instalacoes, 0);
+  assert.equal(f.controle, 0);
+  assert.equal(f.bandeja, 0);
+  assert.deepEqual(f.avisos, [MENSAGENS.deliveries]);
+  assert.equal(f.restaurado, 1);
 });

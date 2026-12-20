@@ -79,7 +79,7 @@ const COMANDOS = {
   chat: new Set(['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate']), // o demandId vem do registro; nenhum leva `action`
 };
 // Durante o fechamento, nada que grava, publica, libera ou pede ao agente começa (docDirty segue: o fechamento confere).
-const DURANTE_FECHAMENTO_NAO = new Set(['docPublish', 'docRelease', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate', 'prefsSave', 'githubLogin', 'githubLogout', 'chooseFolder', 'sync', 'listModels']);
+const DURANTE_FECHAMENTO_NAO = new Set(['pauseDecide', 'docPublish', 'docRelease', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate', 'prefsSave', 'githubLogin', 'githubLogout', 'chooseFolder', 'sync', 'listModels']);
 const CHAT_TEXTO_MAX = 4000;
 const PAUSE_ACOES = new Set(['continue', 'redo', 'stop']);
 const NOTA_PAUSA_MAX = 2000;
@@ -513,8 +513,10 @@ function abrirDocumento(doc) {
   ajustar();
   w.on('resize', ajustar);
   // versao: sobe a cada mudança que o principal enxerga (documento trocado, alteração, conflito, publicação); o fechamento a confere.
-  const ed = { win: w, view: v, doc, pronto: false, dirty: false, liberado: false, perguntando: false, publicando: false, conflito: null, versao: 0 };
+  // congelado: travado pelo fechamento do app (do consentimento até liberar ou restaurar); teclas não chegam à página.
+  const ed = { win: w, view: v, doc, pronto: false, dirty: false, liberado: false, perguntando: false, publicando: false, conflito: null, versao: 0, congelado: false };
   editores.set(doc.docId, ed);
+  v.webContents.on('before-input-event', (e) => { if (ed.congelado) e.preventDefault(); });
   // Ruling P10: fechar um editor editável passa sempre pela liberação da trava (pergunta antes se há alterações).
   w.on('close', (e) => {
     if (!editavel(ed) || ed.liberado) return;
@@ -742,6 +744,29 @@ function temEditorEditavel() {
 const editoresAbertos = () => [...editores.values()].filter((ed) => !ed.win.isDestroyed() && editavel(ed) && !ed.liberado);
 const listaEditores = () => editoresAbertos().map((ed) => ({ id: ed.doc.docId, dirty: ed.dirty, version: ed.versao }));
 
+// Travar um editor durante o fechamento: a janela fica desabilitada (mouse) e as teclas são descartadas (before-input-event).
+const congelados = new Set();
+function congelar({ id }) {
+  const ed = editores.get(id);
+  if (!ed || ed.win.isDestroyed()) return;
+  ed.congelado = true;
+  congelados.add(ed);
+  ed.win.setEnabled(false);
+}
+function descongelar({ id }) {
+  const ed = editores.get(id);
+  if (!ed) return;
+  ed.congelado = false;
+  if (!ed.win.isDestroyed()) ed.win.setEnabled(true);
+}
+function descongelarTodos() {
+  for (const ed of congelados) {
+    ed.congelado = false;
+    if (!ed.win.isDestroyed()) ed.win.setEnabled(true);
+  }
+  congelados.clear();
+}
+
 async function confirmarEditor({ id }) {
   const ed = editores.get(id);
   if (!ed || ed.win.isDestroyed()) return false;
@@ -758,8 +783,12 @@ async function liberarConfirmado({ id }) {
   return liberarEditor(ed, false, true);
 }
 
-// Os três stores: aguarda a fila e propaga a falha da última gravação (store.flushChecked).
-const checarStores = () => Promise.all([stateStore.flushChecked(), prefsStore.flushChecked(), configStore.flushChecked()]);
+// Os três stores: depois de uma falha, regrava o valor atual (uma falha passageira some na próxima tentativa de sair);
+// então aguarda a fila e propaga a falha da última gravação (store.flushChecked). Falha que continua aborta com o aviso.
+const checarStores = () => Promise.all([stateStore, prefsStore, configStore].map(async (s) => { await s.retryFailed(); await s.flushChecked(); }));
+
+// Execuções do host (antes da disponibilidade até o finally), processos de fase da T3, entregas e o provedor.
+const bloqueio = (mode) => (host ? exitBlocker({ ...host.busy(), phaseJobs: phases.activeCount() }, mode) : null);
 
 function avisoSaida(message) {
   const opcoes = { type: 'warning', title: TITULO, message, buttons: ['OK'], defaultId: 0, noLink: true };
@@ -772,19 +801,25 @@ async function prepararSaida(mode) {
   if (host) host.setClosing(true); // nada novo começa enquanto o app fecha
   if (!host) return true; // antes do `ready`: não há motor nem editores
   await Promise.resolve(hostPronto).catch(() => {});
-  const motivo = exitBlocker(host.busy(), mode);
+  const motivo = bloqueio(mode);
   if (motivo) { await avisoSaida(motivo); return false; }
   if (mode === 'update' && (!updates || updates.state().status !== 'ready')) return false;
-  const retrato = await confirmEditors(listaEditores(), confirmarEditor);
+  // Do consentimento até liberar (ou restaurar), os editores ficam travados: nada digitado depois se perde.
+  const retrato = await confirmEditors(listaEditores(), confirmarEditor, { freeze: congelar, unfreeze: descongelar });
   if (!retrato) return false;
+  const depois = bloqueio(mode); // as perguntas podem ter demorado: confere de novo antes de liberar
+  if (depois) { await avisoSaida(depois); return false; }
   await checarStores(); // antes de liberar qualquer trava
   if (!(await releaseConfirmed(retrato, listaEditores, liberarConfirmado))) { await avisoSaida(MSG_SAIDA.changed); return false; }
   return true;
 }
 
-async function gravarSaida() {
+async function gravarSaida(mode) {
   salvarJanela(); // app.exit não emite `close` na janela
   await checarStores(); // depois de salvar o estado (a liberação das travas grava)
+  const ultimo = bloqueio(mode); // logo antes do passo irreversível (fechar controle e bandeja, instalar)
+  if (ultimo) { await avisoSaida(ultimo); return false; }
+  return true;
 }
 
 let controleFechado = false;
@@ -830,6 +865,7 @@ async function concluirSaida(mode) {
 
 function restaurarSaida(erro) {
   saindoJa = false;
+  descongelarTodos();
   if (host) host.setClosing(false);
   if (!erro) return undefined;
   log('app', `saída cancelada: ${erro && erro.code ? erro.code : 'erro'} ${erro && erro.message ? erro.message : ''}`.trim());
