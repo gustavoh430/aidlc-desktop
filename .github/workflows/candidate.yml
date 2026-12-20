@@ -1,5 +1,11 @@
 name: Candidato assinado
 
+# ATENÇÃO (administração do repositório): este fluxo só tem acesso aos segredos de assinatura pelo Environment `candidato`.
+# A pessoa administradora precisa criar o Environment `candidato` (Settings > Environments), restringi-lo à branch `main`
+# em "Deployment branches and tags" e guardar ali os segredos de assinatura (CSC_LINK, CSC_KEY_PASSWORD, CSC_NAME,
+# WIN_PUBLISHER_NAME, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID), e não como segredos do repositório.
+# Sem isso, o `if:` abaixo seria a única proteção, e quem puder enviar uma branch poderia removê-lo.
+
 # Gera um candidato assinado e notarizado SEM publicar nada (--publish never). Só roda por disparo manual, só na main.
 # Os segredos são referenciados apenas por nome e nunca existem em eventos de PR (este fluxo só tem disparo manual).
 on:
@@ -22,6 +28,7 @@ jobs:
     name: candidato (${{ matrix.os }})
     # Recusa qualquer ref que não seja a main, antes de qualquer outro passo.
     if: github.ref == 'refs/heads/main'
+    environment: candidato
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -39,14 +46,6 @@ jobs:
       PLATAFORMA: ${{ matrix.platform }}
       VERSAO: ${{ inputs.version }}
       ELECTRON_BUILDER_CONFIG: electron-builder.candidate.json
-      # Nomes de segredos; os valores só existem neste job e não são impressos.
-      CSC_LINK: ${{ secrets.CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-      CSC_NAME: ${{ secrets.CSC_NAME }}
-      WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,17 +56,44 @@ jobs:
           cache: npm
       # Sem os segredos, falha aqui, antes de instalar dependências e de construir.
       - name: Conferir segredos de assinatura (preflight)
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          CSC_NAME: ${{ secrets.CSC_NAME }}
+          WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: node apps/desktop/scripts/release.mjs preflight --platform "$PLATAFORMA"
       - run: npm ci
       - name: Configuração do candidato (versão X.Y.Z crescente, sem alterar os package.json)
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          CSC_NAME: ${{ secrets.CSC_NAME }}
+          WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: node apps/desktop/scripts/release.mjs config --platform "$PLATAFORMA" --version "$VERSAO"
       - name: Gerar candidato assinado (sem publicar)
         working-directory: apps/desktop
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          CSC_NAME: ${{ secrets.CSC_NAME }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           if [ "$PLATAFORMA" = "darwin" ]; then alvo=--mac; else alvo=--win; fi
           npx electron-builder "$alvo" --config "$ELECTRON_BUILDER_CONFIG" --publish never
       - name: Notarizar e grampear o DMG (macOS)
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         if: matrix.platform == 'darwin'
         run: node apps/desktop/scripts/release.mjs notarize-dmg
       - name: Fusíveis do pacote
@@ -82,6 +108,8 @@ jobs:
       - name: Conferir o app.asar
         run: node apps/desktop/scripts/check-asar.js
       - name: Coletar provas (Authenticode, codesign, stapler, spctl, manifestos, hashes e blockmaps)
+        env:
+          WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
         run: node apps/desktop/scripts/release.mjs collect --platform "$PLATAFORMA" --version "$VERSAO"
       - name: Verificar o candidato (recusa ad hoc, falta de notarização ou de blockmap)
         run: node apps/desktop/scripts/release.mjs verify --report apps/desktop/release/candidate-report.json

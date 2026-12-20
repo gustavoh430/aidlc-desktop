@@ -230,9 +230,26 @@ function gerarConfig(o, env) {
 
 const pasta = (o) => path.resolve(o.dir || path.join(DESKTOP, 'release'));
 
+// Roda um comando filho. Se falhar, a mensagem é um texto fixo mais o código de saída: nunca `e.message`, que o Node monta
+// com o comando e os argumentos inteiros.
+export function runChecked(rotulo, cmd, args, opcoes = {}) {
+  try {
+    return execFileSync(cmd, args, opcoes);
+  } catch (e) {
+    const codigo = typeof e?.status === 'number' ? `código de saída ${e.status}` : e?.signal ? `sinal ${e.signal}` : 'não pôde ser executado';
+    throw new Error(`${rotulo} falhou (${codigo}).`);
+  }
+}
+
 function powershell(script, env) {
   const exe = process.platform === 'win32' ? 'powershell' : 'pwsh';
-  return execFileSync(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', env: { ...process.env, ...env } });
+  return runChecked('PowerShell (Get-AuthenticodeSignature)', exe, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', env: { ...process.env, ...env } });
+}
+
+// A senha nunca vai em argv: `@env:NOME` manda o notarytool lê-la da variável de ambiente do próprio processo.
+export const NOTARY_SENHA_ENV = 'APPLE_APP_SPECIFIC_PASSWORD';
+export function notarytoolArgs(dmg, env) {
+  return ['notarytool', 'submit', dmg, '--apple-id', env.APPLE_ID, '--team-id', env.APPLE_TEAM_ID, '--password', `@env:${NOTARY_SENHA_ENV}`, '--wait'];
 }
 
 function authenticode(arquivo) {
@@ -298,11 +315,11 @@ function notarizarDmg(o, env) {
   const dmgs = fs.readdirSync(dir).filter((n) => /-universal\.dmg$/.test(n));
   if (dmgs.length !== 1) throw new Error(`esperado um DMG universal em ${dir}; encontrados ${dmgs.length}`);
   const dmg = path.join(dir, dmgs[0]);
-  const s = signingStatus('darwin', env);
-  if (!s.ready) throw new Error(`faltam os segredos ${s.missing.join(', ')}`);
-  // Credenciais por variáveis de ambiente do processo filho, nunca em argumentos nem em log.
-  execFileSync('xcrun', ['notarytool', 'submit', dmg, '--apple-id', env.APPLE_ID, '--team-id', env.APPLE_TEAM_ID, '--password', env.APPLE_APP_SPECIFIC_PASSWORD, '--wait'], { stdio: ['ignore', 'ignore', 'inherit'] });
-  execFileSync('xcrun', ['stapler', 'staple', dmg], { stdio: 'inherit' });
+  const faltam = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'].filter((n) => !String(env?.[n] ?? '').trim());
+  if (faltam.length) throw new Error(`faltam os segredos ${faltam.join(', ')}`);
+  // A senha chega ao notarytool pela variável de ambiente (@env:), não por argv; erros do filho viram texto fixo + código.
+  runChecked('xcrun notarytool submit (notarização do DMG)', 'xcrun', notarytoolArgs(dmg, env), { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, ...env } });
+  runChecked('xcrun stapler staple (DMG)', 'xcrun', ['stapler', 'staple', dmg], { stdio: 'inherit' });
   const manifesto = path.join(dir, 'latest-mac.yml');
   fs.writeFileSync(manifesto, rehashManifest(fs.readFileSync(manifesto, 'utf8'), dmgs[0], sha512(dmg), fs.statSync(dmg).size));
   console.log(`DMG notarizado, grampeado e manifesto atualizado: ${dmgs[0]}`);

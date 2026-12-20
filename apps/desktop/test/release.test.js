@@ -224,3 +224,35 @@ test('candidate.yml: só manual, só main, sem segredos em PR, sem publicar', ()
   const antes = wf.indexOf('preflight');
   assert.ok(antes > 0 && antes < wf.indexOf('npx electron-builder'), 'preflight antes do build');
 });
+
+test('falha de comando filho não vaza segredo na mensagem de erro', () => {
+  const segredo = 'senha-falsa-9f3a7c';
+  assert.throws(
+    () => R.runChecked('Comando de teste', process.execPath, ['-e', 'process.exit(3)', segredo], { stdio: 'ignore' }),
+    (e) => /Comando de teste falhou \(código de saída 3\)\./.test(e.message) && !e.message.includes(segredo) && !e.message.includes('process.exit') && !String(e.stack).includes(segredo),
+  );
+  assert.throws(
+    () => R.runChecked('Inexistente', path.join(__dirname, 'nao-existe-xyz'), [segredo]),
+    (e) => /Inexistente falhou/.test(e.message) && !e.message.includes(segredo),
+  );
+});
+
+test('notarytool: a senha não vai em argv', () => {
+  const segredo = 'senha-falsa-9f3a7c';
+  const args = R.notarytoolArgs('/x/a.dmg', { APPLE_ID: 'a@b.c', APPLE_TEAM_ID: 'T', APPLE_APP_SPECIFIC_PASSWORD: segredo });
+  assert.ok(!args.join(' ').includes(segredo));
+  assert.ok(args.includes('@env:APPLE_APP_SPECIFIC_PASSWORD'));
+});
+
+test('candidate.yml: segredos só nos passos que usam, Environment candidato, npm ci sem segredos', () => {
+  const wf = fs.readFileSync(path.join(__dirname, '..', '..', '..', '.github', 'workflows', 'candidate.yml'), 'utf8');
+  assert.match(wf, /^    environment: candidato\s*$/m);
+  const [cabecalho, passos] = wf.split(/^    steps:\n/m);
+  assert.doesNotMatch(cabecalho, /secrets\./, 'nenhum segredo no env do job');
+  const blocos = passos.split(/^      - /m).slice(1);
+  for (const b of blocos) {
+    if (/run: npm ci/.test(b)) assert.doesNotMatch(b, /secrets\./, 'npm ci sem segredos');
+    if (/^(uses: actions\/(checkout|setup-node|upload-artifact)|name: Fusíveis|name: Conferir o app\.asar)/.test(b)) assert.doesNotMatch(b, /secrets\./);
+  }
+  assert.match(wf, /Environment `?candidato`?/);
+});
