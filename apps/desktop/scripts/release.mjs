@@ -3,12 +3,14 @@
 //   node apps/desktop/scripts/release.mjs preflight --platform <win32|darwin>
 //   node apps/desktop/scripts/release.mjs config    --platform P --version X.Y.Z [--out arquivo]
 //   node apps/desktop/scripts/release.mjs notarize-dmg [--dir pasta]          (só macOS)
+//   node apps/desktop/scripts/release.mjs run-with-api-key -- <comando ...>   (só macOS; APPLE_API_KEY vira o caminho do .p8)
 //   node apps/desktop/scripts/release.mjs collect   --platform P --version X.Y.Z [--dir pasta] [--out relatório.json]
 //   node apps/desktop/scripts/release.mjs verify    --report relatório.json
 // Nenhum comando lê, imprime ou grava o valor de um segredo: só os nomes das variáveis aparecem nas mensagens.
 import { execFileSync, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -21,7 +23,7 @@ const VERSAO = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const PLATAFORMAS = ['win32', 'darwin'];
 const SEGREDOS = {
   win32: ['CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_PUBLISHER_NAME'],
-  darwin: ['CSC_LINK', 'CSC_KEY_PASSWORD', 'CSC_NAME', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'],
+  darwin: ['CSC_LINK', 'CSC_KEY_PASSWORD', 'CSC_NAME', 'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'],
 };
 
 const partes = (v) => v.split('.').map(Number);
@@ -246,10 +248,23 @@ function powershell(script, env) {
   return runChecked('PowerShell (Get-AuthenticodeSignature)', exe, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', env: { ...process.env, ...env } });
 }
 
-// A senha nunca vai em argv: `@env:NOME` manda o notarytool lê-la da variável de ambiente do próprio processo.
-export const NOTARY_SENHA_ENV = 'APPLE_APP_SPECIFIC_PASSWORD';
-export function notarytoolArgs(dmg, env) {
-  return ['notarytool', 'submit', dmg, '--apple-id', env.APPLE_ID, '--team-id', env.APPLE_TEAM_ID, '--password', `@env:${NOTARY_SENHA_ENV}`, '--wait'];
+// Chave de API do App Store Connect: o conteúdo do .p8 (APPLE_API_KEY) vai para um arquivo 0600 em RUNNER_TEMP/tmpdir e só o
+// caminho circula (argv e variável do electron-builder). O arquivo é sempre apagado, com sucesso ou falha.
+export function withApiKey(env, fn) {
+  const conteudo = String(env?.APPLE_API_KEY ?? '');
+  if (!conteudo.trim()) throw new Error('falta o segredo APPLE_API_KEY');
+  const dir = fs.mkdtempSync(path.join(env.RUNNER_TEMP || os.tmpdir(), 'aidlc-apikey-'));
+  const arquivo = path.join(dir, 'AuthKey.p8');
+  try {
+    fs.writeFileSync(arquivo, conteudo, { mode: 0o600 });
+    return fn(arquivo);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export function notarytoolArgs(dmg, keyPath, env) {
+  return ['notarytool', 'submit', dmg, '--key', keyPath, '--key-id', env.APPLE_API_KEY_ID, '--issuer', env.APPLE_API_ISSUER, '--wait'];
 }
 
 function authenticode(arquivo) {
@@ -315,10 +330,10 @@ function notarizarDmg(o, env) {
   const dmgs = fs.readdirSync(dir).filter((n) => /-universal\.dmg$/.test(n));
   if (dmgs.length !== 1) throw new Error(`esperado um DMG universal em ${dir}; encontrados ${dmgs.length}`);
   const dmg = path.join(dir, dmgs[0]);
-  const faltam = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'].filter((n) => !String(env?.[n] ?? '').trim());
+  const faltam = ['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'].filter((n) => !String(env?.[n] ?? '').trim());
   if (faltam.length) throw new Error(`faltam os segredos ${faltam.join(', ')}`);
-  // A senha chega ao notarytool pela variável de ambiente (@env:), não por argv; erros do filho viram texto fixo + código.
-  runChecked('xcrun notarytool submit (notarização do DMG)', 'xcrun', notarytoolArgs(dmg, env), { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, ...env } });
+  // Só o caminho do .p8 vai em argv; erros do filho viram texto fixo + código.
+  withApiKey(env, (chave) => runChecked('xcrun notarytool submit (notarização do DMG)', 'xcrun', notarytoolArgs(dmg, chave, env), { stdio: ['ignore', 'ignore', 'inherit'] }));
   runChecked('xcrun stapler staple (DMG)', 'xcrun', ['stapler', 'staple', dmg], { stdio: 'inherit' });
   const manifesto = path.join(dir, 'latest-mac.yml');
   fs.writeFileSync(manifesto, rehashManifest(fs.readFileSync(manifesto, 'utf8'), dmgs[0], sha512(dmg), fs.statSync(dmg).size));
@@ -331,10 +346,19 @@ function verificar(o) {
   console.log('OK: candidato verificado (assinatura, notarização, manifestos, hashes e blockmaps).');
 }
 
+// Roda um comando (depois de `--`) com APPLE_API_KEY apontando para o .p8 temporário, que o electron-builder espera como caminho.
+function rodarComChave(args, env) {
+  const i = args.indexOf('--');
+  if (i < 0 || i === args.length - 1) throw new Error('uso: run-with-api-key -- <comando> [argumentos]');
+  const [cmd, ...resto] = args.slice(i + 1);
+  withApiKey(env, (chave) => runChecked(`Comando ${cmd}`, cmd, resto, { stdio: 'inherit', env: { ...process.env, ...env, APPLE_API_KEY: chave } }));
+}
+
 const COMANDOS = { preflight, config: gerarConfig, 'notarize-dmg': notarizarDmg, collect: coletar, verify: verificar };
 
 export function main(argv, env = process.env) {
   const [comando, ...resto] = argv;
+  if (comando === 'run-with-api-key') return rodarComChave(resto, env);
   if (!comando || !COMANDOS[comando]) throw new Error(`comando ausente ou desconhecido: ${comando ?? '(nenhum)'}. Use: ${Object.keys(COMANDOS).join(', ')}`);
   COMANDOS[comando](opcoes(resto), env);
 }

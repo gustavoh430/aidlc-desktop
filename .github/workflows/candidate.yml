@@ -3,7 +3,7 @@ name: Candidato assinado
 # ATENÇÃO (administração do repositório): este fluxo só tem acesso aos segredos de assinatura pelo Environment `candidato`.
 # A pessoa administradora precisa criar o Environment `candidato` (Settings > Environments), restringi-lo à branch `main`
 # em "Deployment branches and tags" e guardar ali os segredos de assinatura (CSC_LINK, CSC_KEY_PASSWORD, CSC_NAME,
-# WIN_PUBLISHER_NAME, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID), e não como segredos do repositório.
+# WIN_PUBLISHER_NAME, APPLE_API_KEY com o conteúdo do .p8, APPLE_API_KEY_ID, APPLE_API_ISSUER), e não como segredos do repositório.
 # Sem isso, o `if:` abaixo seria a única proteção, e quem puder enviar uma branch poderia removê-lo.
 
 # Gera um candidato assinado e notarizado SEM publicar nada (--publish never). Só roda por disparo manual, só na main.
@@ -61,9 +61,9 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           CSC_NAME: ${{ secrets.CSC_NAME }}
           WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: node apps/desktop/scripts/release.mjs preflight --platform "$PLATAFORMA"
       - run: npm ci
       - name: Configuração do candidato (versão X.Y.Z crescente, sem alterar os package.json)
@@ -72,9 +72,9 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           CSC_NAME: ${{ secrets.CSC_NAME }}
           WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: node apps/desktop/scripts/release.mjs config --platform "$PLATAFORMA" --version "$VERSAO"
       - name: Gerar candidato assinado (sem publicar)
         working-directory: apps/desktop
@@ -82,18 +82,23 @@ jobs:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           CSC_NAME: ${{ secrets.CSC_NAME }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
-          if [ "$PLATAFORMA" = "darwin" ]; then alvo=--mac; else alvo=--win; fi
-          npx electron-builder "$alvo" --config "$ELECTRON_BUILDER_CONFIG" --publish never
+          if [ "$PLATAFORMA" = "darwin" ]; then
+            # O electron-builder lê APPLE_API_KEY como caminho: o release.mjs grava o .p8 temporário (0600), aponta a variável
+            # para ele só neste comando e o apaga ao fim.
+            node scripts/release.mjs run-with-api-key -- npx electron-builder --mac --config "$ELECTRON_BUILDER_CONFIG" --publish never
+          else
+            npx electron-builder --win --config "$ELECTRON_BUILDER_CONFIG" --publish never
+          fi
       - name: Notarizar e grampear o DMG (macOS)
         env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         if: matrix.platform == 'darwin'
         run: node apps/desktop/scripts/release.mjs notarize-dmg
       - name: Fusíveis do pacote

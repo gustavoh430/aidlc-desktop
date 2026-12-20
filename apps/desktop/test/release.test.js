@@ -180,9 +180,9 @@ test('signingStatus: lista o que falta, só por nome', () => {
   assert.deepEqual(vazio.missing, ['CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_PUBLISHER_NAME']);
   assert.equal(R.signingStatus('win32', { CSC_LINK: 'x', CSC_KEY_PASSWORD: 'y', WIN_PUBLISHER_NAME: 'z' }).ready, true);
   assert.equal(R.signingStatus('darwin', { CSC_LINK: 'x' }).ready, false);
-  const mac = { CSC_LINK: 'x', CSC_KEY_PASSWORD: 'y', CSC_NAME: 'n', APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'p', APPLE_TEAM_ID: 't' };
+  const mac = { CSC_LINK: 'x', CSC_KEY_PASSWORD: 'y', CSC_NAME: 'n', APPLE_API_KEY: 'k', APPLE_API_KEY_ID: 'i', APPLE_API_ISSUER: 'u' };
   assert.equal(R.signingStatus('darwin', mac).ready, true);
-  assert.equal(R.signingStatus('darwin', { ...mac, APPLE_ID: '  ' }).ready, false);
+  assert.equal(R.signingStatus('darwin', { ...mac, APPLE_API_KEY_ID: '  ' }).ready, false);
   assert.ok(!JSON.stringify(R.signingStatus('darwin', mac)).includes('"x"'));
 });
 
@@ -237,11 +237,24 @@ test('falha de comando filho não vaza segredo na mensagem de erro', () => {
   );
 });
 
-test('notarytool: a senha não vai em argv', () => {
-  const segredo = 'senha-falsa-9f3a7c';
-  const args = R.notarytoolArgs('/x/a.dmg', { APPLE_ID: 'a@b.c', APPLE_TEAM_ID: 'T', APPLE_APP_SPECIFIC_PASSWORD: segredo });
-  assert.ok(!args.join(' ').includes(segredo));
-  assert.ok(args.includes('@env:APPLE_APP_SPECIFIC_PASSWORD'));
+test('notarytool: só o caminho do .p8 em argv; arquivo 0600 apagado sempre', () => {
+  const segredo = '-----BEGIN PRIVATE KEY-----falso9f3a';
+  const env = { APPLE_API_KEY: segredo, APPLE_API_KEY_ID: 'KID', APPLE_API_ISSUER: 'ISS', RUNNER_TEMP: fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'aidlc-t-')) };
+  let caminho;
+  R.withApiKey(env, (p) => {
+    caminho = p;
+    assert.equal(fs.readFileSync(p, 'utf8'), segredo);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(p).mode & 0o777, 0o600);
+    const args = R.notarytoolArgs('/x/a.dmg', p, env);
+    assert.ok(!args.join(' ').includes(segredo));
+    assert.ok(!args.join(' ').includes('@env'));
+    assert.deepEqual(args.slice(3, 5), ['--key', p]);
+  });
+  assert.ok(!fs.existsSync(caminho));
+  assert.throws(() => R.withApiKey(env, (p) => { caminho = p; throw new Error('boom'); }), /boom/);
+  assert.ok(!fs.existsSync(caminho));
+  assert.throws(() => R.withApiKey({ ...env, APPLE_API_KEY: ' ' }, () => {}), /APPLE_API_KEY/);
+  fs.rmSync(env.RUNNER_TEMP, { recursive: true, force: true });
 });
 
 test('candidate.yml: segredos só nos passos que usam, Environment candidato, npm ci sem segredos', () => {
