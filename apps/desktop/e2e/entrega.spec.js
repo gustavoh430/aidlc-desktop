@@ -3,6 +3,7 @@
 // Os remotos são repositórios bare locais (caminho com acento); a identidade Git é fictícia (GIT_CONFIG_GLOBAL temporário).
 // Nada acessa a rede. Os caminhos não têm espaço: o marcador de aplicação do artefato (`aidlc:aplicacao <repo>`) usa \S+.
 const { test, expect, _electron } = require('@playwright/test');
+const { abrirBancada } = require('./bancada');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -37,8 +38,8 @@ function ambiente(userData) {
 
 async function abrir(userData) {
   app = await _electron.launch({ args: ['.'], cwd: CWD, env: ambiente(userData) });
-  await expect.poll(() => app.windows().filter((p) => /\/(sidebar|panel|status)\.html$/.test(p.url())).length, { timeout: 30_000 }).toBe(3);
-  return { sidebar: achar(app, 'sidebar.html'), panel: achar(app, 'panel.html'), status: achar(app, 'status.html') };
+  const __b = await abrirBancada(app);
+  return { sidebar: __b.sidebar, panel: __b.panel, status: __b.status };
 }
 
 async function fechar() {

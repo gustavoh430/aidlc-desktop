@@ -27,7 +27,7 @@ for (const kind of ['sidebar', 'panel']) {
       assert.ok(!/<script\b[^>]*>\s*[^<\s]/.test(h), 'sem script embutido');
       return /src="([^"]+)"/.exec(m[1])[1];
     });
-    assert.deepEqual(srcs, ['channel.js', '../media/icons.js', '../media/ui.js', '../media/tour.js', `../media/${kind}.js`]);
+    assert.deepEqual(srcs, ['channel.js', '../media/icons.js', '../media/ui.js', '../media/tour.js', `../media/${kind}.js`, 'boot.js']);
     assert.equal([...h.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].filter((m) => m[1].trim()).length, 0);
     assert.ok(!/\son[a-z]+\s*=/i.test(h), 'sem atributos on*=');
   });
@@ -102,7 +102,7 @@ for (const kind of Object.keys(NOVAS)) {
     assert.ok(h.includes('<link rel="stylesheet" href="../media/styles.css">'));
     assert.ok(h.includes('<link rel="stylesheet" href="shell.css">'));
     const srcs = [...h.matchAll(/<script\b([^>]*)>/g)].map((m) => /src="([^"]+)"/.exec(m[1])[1]);
-    assert.deepEqual(srcs, [`${kind}.js`]);
+    assert.deepEqual(srcs, kind === 'status' || kind === 'log' ? [`${kind}.js`, 'boot.js'] : [`${kind}.js`]); // incremento 12: status e log são montáveis
     assert.equal([...h.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].filter((m) => m[1].trim()).length, 0);
     assert.ok(!/\son[a-z]+\s*=/i.test(h), 'sem atributos on*=');
     assert.ok(!/\sstyle\s*=/i.test(h), 'sem atributo style (style-src app:)');
@@ -140,15 +140,19 @@ function dom() {
     set title(v) { this.attrs.title = v; }
     get title() { return this.attrs.title; }
     text() { return this.textContent + this.children.map((c) => (c.text ? c.text() : String(c))).join(''); }
+    querySelector(sel) { return sel[0] === '#' && this.ids ? this.ids[sel.slice(1)] || null : null; }
     find(fn, acc = []) { if (fn(this)) acc.push(this); this.children.forEach((c) => c.find && c.find(fn, acc)); return acc; }
   }
   const ids = {};
+  const body = new El('body');
+  // As páginas isoladas trazem a marcação: o querySelector('#id') do corpo acha (ou cria) o elemento pelo id.
+  body.ids = new Proxy(ids, { get: (t, id) => (t[id] = t[id] || new El('div')) });
   const document = {
     createElement: (t) => new El(t),
     createTextNode: (t) => ({ text: () => t }),
     getElementById: (id) => (ids[id] = ids[id] || new El('div')),
     addEventListener() {},
-    body: new El('body'),
+    body,
   };
   const posts = [];
   let receber;
@@ -158,7 +162,8 @@ function dom() {
 
 test('status.js: pede statusReady, mostra o texto e o tooltip, e os botões mandam comandos', () => {
   const d = dom();
-  vm.runInNewContext(ler('status.js'), { document: d.document, window: d.window, setTimeout, clearTimeout });
+  d.document.body.className = 'status';
+  vm.runInNewContext(ler('status.js') + '\n' + ler('boot.js'), { document: d.document, window: d.window, setTimeout, clearTimeout });
   assert.deepEqual(d.posts, [{ type: 'host', command: 'statusReady' }]);
   d.enviar({ type: 'status', text: 'AI-DLC: só nesta máquina', tooltip: 'dica', kind: 'local', transient: false, folderMissing: false });
   assert.equal(d.ids.status.textContent, 'AI-DLC: só nesta máquina');
@@ -175,7 +180,8 @@ test('status.js: pede statusReady, mostra o texto e o tooltip, e os botões mand
 
 test('status.js: clicar no texto manda sync; o botão de ação aparece só com rótulo e manda noticeAction (R4)', () => {
   const d = dom();
-  vm.runInNewContext(ler('status.js'), { document: d.document, window: d.window, setTimeout, clearTimeout });
+  d.document.body.className = 'status';
+  vm.runInNewContext(ler('status.js') + '\n' + ler('boot.js'), { document: d.document, window: d.window, setTimeout, clearTimeout });
   d.ids.status.listeners.click[0]();
   assert.deepEqual(d.posts.at(-1), { type: 'host', command: 'sync' });
   d.enviar({ type: 'statusAction', label: 'Abrir PR' });
@@ -194,7 +200,8 @@ test('status.js: clicar no texto manda sync; o botão de ação aparece só com 
 
 test('log.js: pede logReady, mostra linhas, acrescenta ao vivo e troca de canal', () => {
   const d = dom();
-  vm.runInNewContext(ler('log.js'), { document: d.document, window: d.window, Date, setTimeout });
+  d.document.body.className = 'log';
+  vm.runInNewContext(ler('log.js') + '\n' + ler('boot.js'), { document: d.document, window: d.window, Date, setTimeout });
   assert.deepEqual(d.posts, [{ type: 'host', command: 'logReady' }]);
   d.enviar({ type: 'log', channel: 'git', lines: [{ at: '2026-12-18T10:00:00.000Z', channel: 'git', text: 'um' }] });
   assert.equal(d.ids.canal.value, 'git');

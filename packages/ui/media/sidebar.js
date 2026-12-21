@@ -1,7 +1,8 @@
 /* Sidebar (360px): trabalho do dia a dia — demandas, lifecycle, artefatos, agente da fase, migração. */
-(function () {
+// Incremento 12: tela montável. Na página isolada o boot.js chama esta função; na bancada, o workbench.js.
+window.AidlcScreens = window.AidlcScreens || {};
+window.AidlcScreens.sidebar = function mount(U) {
   'use strict';
-  const U = window.UI;
   const { App, h, icon, act, S } = U;
   const ui = App.ui;
   ui.screen = ui.screen || 'demands';
@@ -17,7 +18,7 @@
     if (p.newDemand) { ui.forms.newDemand = Object.assign({ errors: {} }, p.newDemand); delete p.newDemand; }
     Object.assign(ui, { screen }, p);
     U.rerender();
-    window.scrollTo(0, 0);
+    U.scrollTop();
   }
   App.onNavigate = (screen, params) => go(screen, params);
 
@@ -27,7 +28,7 @@
   const SETTLED = (inst, p) => DONE(inst.status) || (inst.status === 'failed' && p && p.onFail === 'seguir');
 
   function render() {
-    const root = document.getElementById('app');
+    const root = U.root;
     const v = App.view;
     if (v.setupRequired) { root.replaceChildren(welcome()); return; }
     if (['lifecycle', 'artifact', 'agent', 'migrate', 'discovery'].includes(ui.screen) && !demand()) ui.screen = 'demands';
@@ -232,7 +233,7 @@
       title: `Cancelar ${d.key}?`,
       body: (vals) => {
         const ok = (t) => String(t || '').trim().toUpperCase() === d.key;
-        setTimeout(() => { const b = document.querySelector('dialog .dlg button[type=submit]'); if (b) b.disabled = true; }, 0);
+        setTimeout(() => { const b = U.layer.querySelector('dialog .dlg button[type=submit]'); if (b) b.disabled = true; }, 0);
         return h('div', { class: 'col' },
           h('div', { class: 'note danger' }, `"${d.title}" sai do repositório da squad com todas as fases, artefatos e conversas. Pela extensão não dá para desfazer; o histórico do Git guarda o que foi apagado.`),
           h('p', { class: 'small' }, `A chave ${d.key} não será usada de novo. Branches aidlc/… e PRs já abertos nas aplicações não são apagados.`),
@@ -689,4 +690,4 @@
   }
 
   U.init(render);
-})();
+};

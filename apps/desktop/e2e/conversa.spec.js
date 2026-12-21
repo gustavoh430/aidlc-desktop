@@ -2,6 +2,7 @@
 // Conversa de discovery com o PO numa janela do app (Task 8): provedor falso (AIDLC_E2E_PROVIDER=falso), sem rede.
 // O executor da Discovery é o PO (RN-86): o estado-semente põe Ana Lima (PO) como a pessoa atual.
 const { test, expect, _electron } = require('@playwright/test');
+const { abrirBancada } = require('./bancada');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -29,8 +30,8 @@ function ambiente(userData) {
 
 async function abrir(userData) {
   app = await _electron.launch({ args: ['.'], cwd: CWD, env: ambiente(userData) });
-  await expect.poll(() => app.windows().filter((p) => /\/(sidebar|panel|status)\.html$/.test(p.url())).length, { timeout: 30_000 }).toBe(3);
-  return { panel: achar(app, 'panel.html') };
+  const __b = await abrirBancada(app);
+  return { panel: __b.panel };
 }
 
 async function fechar() {

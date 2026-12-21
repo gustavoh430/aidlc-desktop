@@ -105,7 +105,7 @@ h1 { font-size: var(--t-xl); line-height: 1.4; }
 h2 { font-size: var(--t-base); line-height: 1.4; }
 h3 { font-size: var(--t-md); line-height: 1.45; }
 h4 { font-size: var(--t-sm); line-height: 1.4; }
-body.panel h1 { font-size: var(--t-2xl); line-height: 1.25; letter-spacing: -0.015em; }
+body.panel h1, .wb-panel h1 { font-size: var(--t-2xl); line-height: 1.25; letter-spacing: -0.015em; }
 p { margin: 0; }
 a, .link { color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: none; }
 a:hover, .link:hover { color: var(--accent-hover); text-decoration: underline; text-underline-offset: 2px; }
@@ -237,7 +237,7 @@ progress::-webkit-progress-bar { background: var(--border); border-radius: var(-
 progress::-webkit-progress-value { background: var(--accent); border-radius: var(--pill); }
 
 /* ---------- Toast (PACO ds-toast) e diálogo ---------- */
-#toast { position: fixed; bottom: var(--s16); left: 50%; transform: translateX(-50%); z-index: 50; display: flex; flex-direction: column; gap: var(--s6); pointer-events: none; max-width: 90vw; }
+#toast, .toast-box { position: fixed; bottom: var(--s16); left: 50%; transform: translateX(-50%); z-index: 50; display: flex; flex-direction: column; gap: var(--s6); pointer-events: none; max-width: 90vw; }
 .toast, .ds-toast { display: flex; align-items: center; gap: var(--s8); background: var(--inverse); color: var(--on-inverse); border: 0; padding: var(--s10) var(--s16) var(--s10) var(--s12); border-radius: var(--r12); font-size: var(--t-md); box-shadow: var(--shadow-float); pointer-events: auto; }
 .toast > .ico-svg { color: var(--on-inverse-2); }
 .toast.error > .ico-svg { color: var(--danger-soft); }
@@ -416,7 +416,7 @@ details.instr > pre { white-space: pre-wrap; word-break: break-word; max-height:
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
 button.is-busy { cursor: progress; opacity: .85; }
 button.is-busy > .spin { margin-right: var(--s6); }
-#busy-bar { position: fixed; top: var(--s8); right: var(--s8); z-index: 50; display: flex; align-items: center; gap: var(--s8); padding: var(--s6) var(--s12); border-radius: var(--pill); background: var(--inverse); color: var(--on-inverse); border: 0; font-size: var(--t-sm); box-shadow: var(--shadow-float); }
+.busy-bar { position: fixed; top: var(--s8); right: var(--s8); z-index: 50; display: flex; align-items: center; gap: var(--s8); padding: var(--s6) var(--s12); border-radius: var(--pill); background: var(--inverse); color: var(--on-inverse); border: 0; font-size: var(--t-sm); box-shadow: var(--shadow-float); }
 ul.tight { margin: var(--s4) 0 0; padding-left: var(--s16); }
 
 /* Tour guiado e modo demonstração */

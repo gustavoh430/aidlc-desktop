@@ -4,6 +4,7 @@
 // quitAndInstall em userData/e2e-updater.log. AIDLC_E2E_UI=1 (idem) expõe as portas `ui` para abrir editores editáveis.
 // O cofre falso em arquivo guarda um token fictício; sem client id, o app não consulta o GitHub.
 const { test, expect, _electron } = require('@playwright/test');
+const { abrirBancada } = require('./bancada');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -27,7 +28,7 @@ function ambiente(extra = {}) {
 
 async function abrir(extra) {
   app = await _electron.launch({ args: ['.'], cwd: CWD, env: ambiente(extra) });
-  await expect.poll(() => app.windows().filter((p) => /\/(sidebar|panel|status)\.html$/.test(p.url())).length, { timeout: 30_000 }).toBe(3);
+  const __b = await abrirBancada(app);
   // espera o host ficar pronto (o canal de controle só liga depois dele)
   await expect.poll(() => fs.existsSync(path.join(userData, 'control.json')), { timeout: 30_000 }).toBe(true);
 }

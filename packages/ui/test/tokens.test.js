@@ -79,10 +79,10 @@ if (process.env.AIDLC_TEST_THEMES === '1') {
       await expect.poll(() => !!find(), { timeout: 30000 }).toBe(true);
       return find();
     }
-    const sidebar = await page('sidebar');
-    const panel = await page('panel');
-    for (const p of [sidebar, panel]) await p.locator('#app > *').first().waitFor({ state: 'attached' });
-    await sidebar.evaluate(() => window.aidlc.post({ type: 'ui', command: 'openArtifactFile', demandId: 'dm-pix-200', phaseId: 'ph-quality' }));
+    // Incremento 12: lateral e painel são áreas da bancada (workbench.html), uma página só.
+    const bancada = await page('workbench');
+    for (const area of ['#area-sidebar', '#area-panel']) await bancada.locator(`${area} .wb-root > *`).first().waitFor({ state: 'attached' });
+    await bancada.evaluate(() => window.aidlc.post({ pane: 'sidebar', msg: { type: 'ui', command: 'openArtifactFile', demandId: 'dm-pix-200', phaseId: 'ph-quality' } }));
     const editor = await page('editor');
     // Alimenta a janela real com um diff local, sem repositório.
     await app.evaluate(async ({ BrowserWindow, ipcMain }, preload) => {
@@ -101,13 +101,13 @@ if (process.env.AIDLC_TEST_THEMES === '1') {
       await win.loadURL('app://ui/shell/changes.html');
     }, path.join(cwd, 'src', 'preload.js'));
     const changes = await page('changes');
-    await panel.evaluate(() => { window.UI.confirm('Teste de tema', 'Documento de exemplo', 'Confirmar'); });
-    const dialog = panel.locator('dialog[open]');
+    await bancada.evaluate(() => { window.UI.panel.confirm('Teste de tema', 'Documento de exemplo', 'Confirmar'); });
+    const dialog = bancada.locator('dialog[open]');
     await dialog.waitFor();
     // Incremento 11: tema único claro, mesmo com o sistema em modo escuro.
     for (const colorScheme of ['dark', 'light']) {
       // Texto corrido em --fg-body (#292B2F); no editor o documento usa --fg (#14171B).
-      for (const [p, cor] of [[panel, 'rgb(41, 43, 47)'], [sidebar, 'rgb(41, 43, 47)'], [editor, 'rgb(20, 23, 27)']]) {
+      for (const [p, cor] of [[bancada, 'rgb(41, 43, 47)'], [editor, 'rgb(20, 23, 27)']]) {
         await p.emulateMedia({ colorScheme });
         await expect(p.locator('body')).toHaveCSS('background-color', 'rgb(245, 245, 244)');
         await expect(p.locator('body')).toHaveCSS('color', cor);

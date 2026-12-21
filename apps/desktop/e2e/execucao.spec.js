@@ -2,6 +2,7 @@
 // Execução real (Task 7b): provedor falso (AIDLC_E2E_PROVIDER=falso), log da execução, cancelamento e janela de pausa.
 // Nada acessa a rede. A Discovery é a fase usada: não lê código, e a conversa com o PO é gravada pronta no estado-semente.
 const { test, expect, _electron } = require('@playwright/test');
+const { abrirBancada } = require('./bancada');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -29,8 +30,8 @@ function ambiente(userData) {
 
 async function abrir(userData) {
   app = await _electron.launch({ args: ['.'], cwd: CWD, env: ambiente(userData) });
-  await expect.poll(() => app.windows().filter((p) => /\/(sidebar|panel|status)\.html$/.test(p.url())).length, { timeout: 30_000 }).toBe(3);
-  return { panel: achar(app, 'panel.html') };
+  const __b = await abrirBancada(app);
+  return { panel: __b.panel };
 }
 
 async function fechar() {

@@ -1,11 +1,13 @@
 /* 0.12.0–0.13.0: tours guiados (RN-125 a RN-132). Faixa de oferta na sidebar, balão com destaque sobre o elemento
    real (também dentro dos diálogos), navegação por teclado e a tela de Ajuda do painel.
    Código nosso, sem biblioteca: estilos só por classe e CSSOM (CSP estrito). */
-(function () {
+// Incremento 12: montável. KIND é a área ('sidebar' ou 'panel'); os IDs do balão levam o prefixo da área na bancada.
+window.AidlcScreens = window.AidlcScreens || {};
+window.AidlcScreens.tour = function mountTour(U, KIND) {
   'use strict';
-  const U = window.UI;
   const { App, h, icon } = U;
-  const KIND = document.body.classList.contains('panel') ? 'panel' : 'sidebar';
+  const TITLE_ID = `${U.idPrefix}tour-title`;
+  const BODY_ID = `${U.idPrefix}tour-body`;
   const reduced = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const send = (op, extra) => U.ui('tour', Object.assign({ op }, extra || {}));
   App.tour = null;
@@ -85,10 +87,10 @@
 
   // ---------- Destaque + balão ----------
   const ring = h('div', { class: 'tour-ring', 'aria-hidden': 'true' });
-  const pop = h('div', { class: 'tour-pop', role: 'dialog', 'aria-modal': 'false', 'aria-labelledby': 'tour-title', 'aria-describedby': 'tour-body' });
+  const pop = h('div', { class: 'tour-pop', role: 'dialog', 'aria-modal': 'false', 'aria-labelledby': TITLE_ID, 'aria-describedby': BODY_ID });
   ring.hidden = true;
   pop.hidden = true;
-  document.body.append(ring, pop);
+  U.layer.append(ring, pop);
 
   let shownKey = null;   // passo cujo conteúdo está no balão
   let scrolledKey = null; // passo cujo elemento já foi trazido para a vista
@@ -96,7 +98,7 @@
 
   const current = () => { const t = App.tour; return t && t.active && t.step ? t.step : null; };
   const here = (st) => st && st.view === KIND;
-  const openDialog = () => document.querySelector('dialog[open]');
+  const openDialog = () => U.layer.querySelector('dialog[open]');
 
   function fill(st, inDialog) {
     const elsewhere = !here(st);
@@ -107,7 +109,7 @@
         h('div', { class: 'row small muted wrap' },
           h('span', { class: `badge ${st.mode === 'demo' ? 'info' : 'ok'}` }, st.mode === 'demo' ? 'DEMO' : 'GUIA'),
           h('span', { class: 'grow' }, `Tour em andamento ${where}`)),
-        h('p', { id: 'tour-body', class: 'small' }, `Passo ${st.index + 1} de ${st.total}: ${st.title}`),
+        h('p', { id: BODY_ID, class: 'small' }, `Passo ${st.index + 1} de ${st.total}: ${st.title}`),
         h('div', { class: 'row gap4 tour-actions' }, h('span', { class: 'spacer' }),
           h('button', { class: 'btn small secondary', onclick: () => send('show') }, st.view === 'panel' ? 'Mostrar o painel' : 'Mostrar a barra lateral')));
       pop.classList.add('compact');
@@ -122,8 +124,8 @@
       h('div', { class: 'row small muted wrap' },
         h('span', { class: `badge ${st.mode === 'demo' ? 'info' : 'ok'}` }, st.mode === 'demo' ? 'DEMO' : 'GUIA'),
         h('span', { class: 'grow' }, st.chapters > 1 ? `${st.chapterTitle} · ${st.index + 1} de ${st.total}` : `Passo ${st.index + 1} de ${st.total}`)),
-      h('h2', { id: 'tour-title', tabindex: '-1' }, elsewhere ? `${st.title} (${where})` : st.title),
-      h('p', { id: 'tour-body', class: 'small' }, body),
+      h('h2', { id: TITLE_ID, tabindex: '-1' }, elsewhere ? `${st.title} (${where})` : st.title),
+      h('p', { id: BODY_ID, class: 'small' }, body),
       waiting && !inDialog && !elsewhere ? h('div', { class: 'note small tour-wait', role: 'status' }, st.waitText) : null,
       h('div', { class: 'row gap4 tour-actions wrap' },
         h('button', { class: 'btn small ghost', onclick: () => send('exit') }, 'Sair'),
@@ -143,19 +145,19 @@
     if (!st || (!here(st) && KIND !== 'sidebar')) { ring.hidden = true; pop.hidden = true; shownKey = null; return; }
     // Diálogo aberto (Devolver, Pular…): o balão vai para dentro dele, que fica por cima de tudo.
     const dlg = here(st) ? openDialog() : null;
-    const host = dlg || document.body;
+    const host = dlg || U.layer;
     if (pop.parentNode !== host) { host.append(ring, pop); shownKey = null; }
     const inDialog = !!(dlg && st.dialog);
     const key = `${st.tourId}|${st.index}|${st.view}|${st.met ? 1 : 0}|${inDialog ? 1 : 0}`;
     if (key !== shownKey) {
       const moved = !shownKey || shownKey.split('|').slice(0, 3).join('|') !== key.split('|').slice(0, 3).join('|');
       fill(st, inDialog); shownKey = key; pop.hidden = false;
-      if (moved && !dlg) setTimeout(() => { const t = document.getElementById('tour-title'); if (t) t.focus({ preventScroll: true }); }, 0);
+      if (moved && !dlg) setTimeout(() => { const t = document.getElementById(TITLE_ID); if (t) t.focus({ preventScroll: true }); }, 0);
     }
     if (dlg && !inDialog) { ring.hidden = true; pop.hidden = true; return; } // diálogo sem passo próprio: sai da frente
     pop.hidden = false;
     const sel = inDialog ? st.dialog.anchor : st.anchor;
-    const el = here(st) && sel ? (dlg || document).querySelector(sel) : null;
+    const el = here(st) && sel ? (dlg || U.scope).querySelector(sel) : null;
     if (el && scrolledKey !== key) {
       scrolledKey = key;
       el.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
@@ -184,10 +186,10 @@
     // cobria a linha nova ao adicionar membro). O passo pode pedir o balão acima (ex.: tabela com botão logo abaixo).
     const wantAbove = st.place === 'above' && above;
     if (!below && !wantAbove && !inDialog) {
-      const se = document.scrollingElement || document.documentElement;
+      const se = U.scroller;
       const need = Math.ceil(ph + 12 - (vh - box.bottom));
-      const room = se.scrollHeight - window.scrollY - vh;
-      if (need > 0 && room >= need && box.top - need >= 0) { window.scrollBy(0, need); schedule(); return; }
+      const room = se.scrollHeight - se.scrollTop - se.clientHeight;
+      if (need > 0 && room >= need && box.top - need >= 0) { se.scrollTop += need; schedule(); return; }
     }
     const top = wantAbove ? box.top - ph - 10 : below ? box.bottom + 10 : above ? box.top - ph - 10 : Math.max(8, vh - ph - 8);
     pop.style.top = `${top}px`;
@@ -195,7 +197,7 @@
   }
   const schedule = () => { if (!raf) raf = requestAnimationFrame(place); };
 
-  new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
+  new MutationObserver(schedule).observe(U.scope, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
   window.addEventListener('scroll', schedule, { passive: true, capture: true });
   document.addEventListener('scroll', schedule, { passive: true });
   window.addEventListener('resize', schedule, { passive: true });
@@ -205,8 +207,7 @@
     send('exit');
   });
 
-  window.addEventListener('message', (ev) => {
-    const m = ev.data;
+  U.onMessage((m) => {
     if (!m || m.type !== 'tour') return;
     const before = JSON.stringify(App.tour);
     App.tour = { offer: !!m.offer, active: !!m.active, step: m.step || null, catalog: m.catalog || null };
@@ -214,4 +215,4 @@
     if (before !== JSON.stringify(App.tour)) U.rerender();
     schedule();
   });
-}());
+};
