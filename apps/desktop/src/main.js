@@ -1067,6 +1067,7 @@ async function tratarConversa(msg) {
     else if (cmd === 'conversaDecidir') host.chatConfirm.decide(args.conversationId,args.requestId,args.decision);
     else if (cmd === 'conversaEnviar') {
       const conversationId = args.conversationId || store.create().id;
+      if (service.busy(conversationId)) return emit('conversa.erro',{conversationId,turn:true,code:'BUSY',message:'A conversa já está respondendo.'});
       if (!args.conversationId) show(store.get(conversationId));
       await service.send({ ...args, conversationId }, {
         onDelta: chunk => emit('conversa.delta', { conversationId, chunk }),

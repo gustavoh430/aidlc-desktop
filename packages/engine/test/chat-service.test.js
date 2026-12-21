@@ -79,3 +79,32 @@ test('cancelar durante disponibilidade pendente encerra e libera',async t=>{
   assert.deepEqual(f.counts(),[1,1]);
   assert.equal(f.service.busy(f.id),false);
 });
+test('cancelar aguarda operação de ferramenta já despachada e libera lease após limpeza',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'paco-chat-mutation-'));
+  const store=createChatStore({file:path.join(dir,'chat.json')});
+  t.after(async()=>{await store.flush();fs.rmSync(dir,{recursive:true,force:true});});
+  const id=store.create().id;
+  let release=0,finish,started;
+  const entered=new Promise(resolve=>{started=resolve;});
+  const provider=createFakeProvider({script:{tool:{name:'executar_fase',input:{demanda:'PIX-1',fase:'discovery'}},text:'Fim'}});
+  const service=createChatService({store,integration:{},leaseProvider:()=>({provider,release(){release++;}}),asLlm,model:()=>'',member:()=>({id:'a',epoch:1}),confirm:async()=>'permitir',dispatchAs:async()=>{started();return new Promise(resolve=>{finish=resolve;});}});
+  const operation=service.send({conversationId:id,text:'Executar',mode:'agente',context:[]});
+  await entered;service.cancel(id);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(service.busy(id),true);
+  assert.equal(release,0);
+  finish({ok:true});await operation;
+  assert.equal(release,1);
+  assert.ok(store.get(id).messages.some(m=>m.tool?.status==='feita'));
+});
+test('identidade é capturada antes da disponibilidade',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'paco-chat-member-'));
+  const store=createChatStore({file:path.join(dir,'chat.json')});
+  t.after(async()=>{await store.flush();fs.rmSync(dir,{recursive:true,force:true});});
+  const id=store.create().id;let current={id:'a',epoch:1},available,seen;
+  const provider={...createFakeProvider({script:{tool:{name:'executar_fase',input:{demanda:'PIX-1',fase:'discovery'}},text:'Fim'}}),available:()=>new Promise(resolve=>{available=resolve;})};
+  const service=createChatService({store,integration:{},leaseProvider:()=>({provider,release(){}}),asLlm,model:()=>'',member:()=>current,confirm:async()=>'permitir',dispatchAs:async m=>{seen=m;return {ok:false,code:'FORBIDDEN'};}});
+  const pending=service.send({conversationId:id,text:'Executar',mode:'agente',context:[]});
+  current={id:'b',epoch:2};available({ok:true});await pending;
+  assert.deepEqual(seen,{id:'a',epoch:1});
+});

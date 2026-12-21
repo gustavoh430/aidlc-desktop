@@ -56,7 +56,7 @@ function toolsFor({mode, providerKind, integration, member, conversationId, perm
     if(args.conteudo&&Buffer.byteLength(args.conteudo)>200*1024)return 'Artefato maior que 200 KB.';
     if(entry.params.some(p=>p!=='conteudo'&&args[p].length>120)) return 'Parâmetros inválidos.';
     const input=Object.fromEntries(entry.params.map(p=>[p,args[p]]));
-    const req={conversationId,requestId:randomUUID(),tool:name,summary:entry.summary.replace(/\{(\w+)\}/g,(_,p)=>input[p]||''),details:{demanda:input.demanda,fase:input.fase,...(input.conteudo?{preview:input.conteudo.slice(0,600),bytes:Buffer.byteLength(input.conteudo)}:{})}};
+    const req={conversationId,requestId:randomUUID(),tool:name,summary:entry.summary.replace(/\{(\w+)\}/g,(_,p)=>input[p]||''),details:{demanda:input.demanda,fase:input.fase,workflow:input.workflow,...(input.conteudo?{preview:input.conteudo.slice(0,600),content:input.conteudo,bytes:Buffer.byteLength(input.conteudo)}:{})}};
     let decision=permissions.has(name)?'conversa':await decisionFor(confirm,req,signal);
     if(signal?.aborted||!['permitir','conversa'].includes(decision)){
       say(name,'recusada');onCard?.({...req,status:'recusada',result:refused});return refused;
@@ -71,8 +71,8 @@ function toolsFor({mode, providerKind, integration, member, conversationId, perm
         if(!lock.ok)result=lock;
         else{
           try{
-            result=signal?.aborted?{ok:false,code:'CANCELED',message:'Operação cancelada.'}:await dispatchAs(member,entry.action,{...input,baseVersion:lock.result?.lock?.baseVersion});
-          }finally{await dispatchAs(member,'artifact.unlock',target);}
+            result=signal?.aborted?{ok:false,code:'CANCELED',message:'Operação cancelada.'}:await dispatchAs(member,entry.action,{...input,baseVersion:lock.result?.lock?.baseVersion,lockId:lock.result?.lock?.id});
+          }finally{if(!result?.ok){const unlocked=await dispatchAs(member,'artifact.unlock',{...target,lockId:lock.result?.lock?.id});if(!unlocked.ok)result={ok:false,code:unlocked.code||'LOCKED',message:'Não foi possível liberar a trava do chat. Confira o artefato.'};}}
         }
       }else result=await dispatchAs(member,entry.action,input);
     }catch{result={ok:false,code:'INTERNAL',message:'Falha ao executar a ação.'};}

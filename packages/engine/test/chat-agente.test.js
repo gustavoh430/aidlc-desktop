@@ -38,3 +38,8 @@ test('abortar enquanto cartão aguarda impede despacho',async()=>{
  const result=tools.invoke('executar_fase',{demanda:'PIX-1',fase:'discovery'});controller.abort();
  assert.match(await result,/recusou/);assert.equal(calls,0);
 });
+test('salvar bem sucedido não libera uma trava posterior',async()=>{
+ const calls=[]; const tools=toolsFor({mode:'agente',providerKind:'falso',integration:{},member:{id:'a'},confirm:async()=>'permitir',dispatchAs:async(m,a)=>{calls.push(a);return {ok:true,result:{lock:{id:'l',baseVersion:1}}};}});
+ await tools.invoke('salvar_rascunho_artefato',{demanda:'PIX-1',fase:'discovery',conteudo:'Texto'});
+ assert.deepEqual(calls,['artifact.lock','artifact.saveVersion']);
+});

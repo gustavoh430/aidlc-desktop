@@ -130,15 +130,16 @@
       let node=cards.get(card.requestId);
       if(!node){node=h('div',{class:'ds-card conversa-card'});cards.set(card.requestId,node);list.append(node);}
       node.replaceChildren(h('span',{class:'ds-badge'},card.status),h('strong',{},card.summary||card.tool||'Ferramenta'));
+      if(card.details?.workflow)node.append(h('p',{},'Workflow: '+card.details.workflow));
       if(card.details?.preview){
-        const preview=h('details',{},h('summary',{},'Ver conteúdo ('+card.details.bytes+' bytes)'),h('pre',{},card.details.preview));
+        const preview=h('details',{},h('summary',{},'Ver conteúdo ('+card.details.bytes+' bytes)'),h('pre',{},card.details.content||card.details.preview));
         node.append(preview);
       }
       if(card.result)node.append(h('p',{},card.result));
       if(card.status==='aguardando'){
         const controls=h('div',{class:'conversa-card-actions'});
         for(const [decision,label] of [['permitir','Permitir'],['conversa','Permitir nesta conversa'],['recusar','Recusar']]){
-          const b=h('button',{type:'button',class:decision==='permitir'?'ds-btn ds-btn-primary':'ds-btn'},label);
+          const b=h('button',{type:'button',class:decision==='permitir'?'ds-btn ds-btn-primary':decision==='recusar'?'ds-btn ds-btn-subtle':'ds-btn'},label);
           b.onclick=()=>{for(const control of controls.querySelectorAll('button'))control.disabled=true;post('conversaDecidir',{conversationId:current,requestId:card.requestId,decision});};
           controls.append(b);
         }

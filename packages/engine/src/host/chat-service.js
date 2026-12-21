@@ -6,6 +6,7 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
   const active = new Map();
   const pending = new Set();
   const permissions = new Map();
+  const mutating = new Set();
   const error = (code, message) => ({ code, message });
 
   async function run(request, callbacks = {}) {
@@ -15,6 +16,7 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
     if (typeof text !== 'string' || !text.trim()) return onError(error('BAD_INPUT', 'Escreva uma mensagem.'));
     if (active.has(id)) return onError(error('BUSY', 'A conversa já está respondendo.'));
     if (!store.get(id)) return onError(error('NOT_FOUND', 'Conversa não encontrada.'));
+    const currentMember=member?.();
     const controller = new AbortController();
     active.set(id, controller);
     const signal = controller.signal;
@@ -27,7 +29,9 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
       signal.addEventListener('abort', abort, {once:true});
       Promise.resolve(promise).then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
     });
-    const timer = setTimeout(() => controller.abort(), 180000);
+    const turnTimeout = request.mode === 'agente' ? 780000 : 180000;
+    const timer = setTimeout(() => controller.abort(), turnTimeout);
+    const operations = new Set();
     try {
       try {
         lease = leaseProvider();
@@ -42,13 +46,22 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
       stored = true;
       const context = await abortable(resolveContext(request.context || [], integration));
       if(context.cut) callbacks.onNotice?.('Parte do contexto foi cortada para caber no limite.');
-      const currentMember=member?.();
-      const key=id+'|'+(currentMember?.id||'');
+      const key=id+'|'+(currentMember?.id||'')+'|'+(currentMember?.epoch||0);
       if(!permissions.has(key))permissions.set(key,new Set());
-      const tools = toolsFor({ mode: request.mode, providerKind: lease.provider.id, integration, member:currentMember, conversationId:id, permissions:permissions.get(key), confirm, dispatchAs, signal, log, onCard: card => { if (live() || card.status === 'recusada') { store.append(id,{role:'ferramenta',content:card.summary+' · '+card.status,tool:{name:card.tool,status:card.status,result:card.result||''}}); callbacks.onTool?.(card); } } });
+      const tools = toolsFor({ mode: request.mode, providerKind: lease.provider.id, integration, member:currentMember, conversationId:id, permissions:permissions.get(key), confirm, dispatchAs, signal, log, onCard: card => { if (['feita','recusada','erro'].includes(card.status)) store.append(id,{role:'ferramenta',content:card.summary+' · '+card.status,tool:{name:card.tool,status:card.status,result:card.result||''}}); if(active.get(id)===controller) callbacks.onTool?.(card); } });
       if (tools) {
+        const invoke=tools.invoke;
+        tools.invoke=(name,args)=>{
+          if(!live())return Promise.resolve('Operação cancelada.');
+          const operation=invoke(name,args);
+          if(request.mode==='agente' && !['ler_status','ler_proximo_passo','ler_artefato','listar_demandas','abrir_demanda'].includes(name)){
+            operations.add(operation);mutating.add(operation);
+            operation.then(()=>{operations.delete(operation);mutating.delete(operation);},()=>{operations.delete(operation);mutating.delete(operation);});
+          }
+          return operation;
+        };
         tools.onResult = (name, args, result) => {
-          if (!live()) return;
+          if (!live() || (request.mode==='agente' && !['ler_status','ler_proximo_passo','ler_artefato','listar_demandas'].includes(name))) return;
           const card = { name, args, result, status: 'done' };
           store.append(id, { role: 'ferramenta', content: '', tool: card });
           callbacks.onTool?.(card);
@@ -63,14 +76,17 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
         if (!live()) return;
         partial += chunk;
         callbacks.onDelta?.(chunk);
-      }, () => signal.aborted, 180000, tools, signal);
+      }, () => signal.aborted, turnTimeout, tools, signal);
       if (signal.aborted) throw new Error('cancelada');
       store.append(id, { role: 'agente', content: result });
       callbacks.onEnd?.({ text: result });
     } catch (err) {
-      if (signal.aborted && !stored) {
+      const canceled=signal.aborted;
+      controller.abort();
+      await Promise.allSettled([...operations]);
+      if (canceled && !stored) {
         onError(error('CANCELED', 'Resposta interrompida.'));
-      } else if (signal.aborted && stored) {
+      } else if (canceled && stored) {
         const interrupted = partial + ' (interrompida)';
         store.append(id, { role: 'agente', content: interrupted });
         callbacks.onEnd?.({ text: interrupted });
@@ -104,6 +120,6 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
     } finally { lease?.release?.(); }
   }
 
-  return { send, cancel(id) { active.get(id)?.abort(); }, busy: id => active.has(id), capabilities, async cancelAll() { for (const controller of active.values()) controller.abort(); await Promise.allSettled([...pending]); } };
+  return { send, isActing:()=>mutating.size>0, invalidatePermissions(){permissions.clear();}, cancel(id) { active.get(id)?.abort(); }, busy: id => active.has(id), capabilities, async cancelAll() { for (const controller of active.values()) controller.abort(); await Promise.allSettled([...pending]); } };
 }
 module.exports = { createChatService };

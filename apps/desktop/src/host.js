@@ -36,6 +36,14 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
   checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery', 'ui.turnsChanged', 'ui.openTeams', 'ui.confirmEdit']);
   let focusedDemand = null;
+  let chatIdentityKey = '';
+  let chatEpoch = 0;
+  const chatIdentity = () => {
+    const w = engine.state?.workspace;
+    const key = JSON.stringify([w?.currentMemberId,w?.name,w?.repo,w?.setupCompletedAt,w?.members?.find(m=>m.id===w.currentMemberId)?.roleId]);
+    if(key!==chatIdentityKey){chatIdentityKey=key;chatEpoch++;}
+    return {id:w?.currentMemberId,epoch:chatEpoch};
+  };
   let focusedPhase = null;
   let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
   let gitMessage = null;
@@ -81,6 +89,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     onState: (view, revision, requestId, result) => {
       if (!tour.demo) send(null, { type: 'state', view, revision, requestId: requestId || null, result: result || null });
       tour.onRealState();
+      chatIdentity();
       watchTurns();
     },
     onProgress: (m) => { if (!tour.demo) send(null, m); },
@@ -174,7 +183,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   const allowedChatActions = new Set(['phase.run','phase.cancel','artifact.lock','artifact.saveVersion','artifact.unlock','phase.deliver','demand.create']);
   async function dispatchAs(member, action, args) {
     const state = engine.state;
-    if ((fechando && action !== 'artifact.unlock') || tour.active || !member?.id || state.workspace.currentMemberId !== member.id || !allowedChatActions.has(action)) return {ok:false,code:'FORBIDDEN',message:'A ação não é permitida nesta sessão.'};
+    if ((fechando && action !== 'artifact.unlock') || tour.active || !member?.id || state.workspace.currentMemberId !== member.id || member.epoch !== chatIdentity().epoch || !allowedChatActions.has(action)) return {ok:false,code:'FORBIDDEN',message:'A ação não é permitida nesta sessão.'};
     let payload;
     if(action==='demand.create'){
       const workflow=state.workflows.find(w=>w.id===args.workflow||w.name===args.workflow);
@@ -187,13 +196,18 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       if(!phase)return {ok:false,code:'NOT_FOUND',message:'Fase não encontrada.'};
       payload={demandId:demand.id,phaseId:phase.def.id};
       if(action==='artifact.lock'&&state.locks?.some(l=>l.demandId===demand.id&&l.phaseId===phase.def.id&&Date.parse(l.expiresAt)>Date.now())) return {ok:false,code:'LOCKED',message:'O artefato já está com uma trava ativa.'};
+      if(['artifact.saveVersion','artifact.unlock'].includes(action)){
+        const lock=state.locks?.find(l=>l.demandId===demand.id&&l.phaseId===phase.def.id);
+        if(!lock && action==='artifact.unlock')return {ok:true};
+        if(!args.lockId||lock?.id!==args.lockId)return {ok:false,code:'LOCKED',message:'A trava mudou.'};
+      }
       if(action==='artifact.saveVersion')Object.assign(payload,{content:args.conteudo,baseVersion:args.baseVersion});
       if(action==='phase.deliver')Object.assign(payload,{content:args.conteudo,source:'Chat PACO'});
     }
     const r=await engine.handle({requestId:'chat-agent',action,payload,stateRevision:engine.revision});
     return r.ok?r:{ok:false,code:r.error?.code,message:r.error?.message};
   }
-  const chatService = createChatService({ store: chatStore, integration, leaseProvider, asLlm, model: () => config.settings().model, log: line => log('app', line), member: () => ({id:engine.state?.workspace?.currentMemberId}), confirm:chatConfirm.confirm, dispatchAs });
+  const chatService = createChatService({ store: chatStore, integration, leaseProvider, asLlm, model: () => config.settings().model, log: line => log('app', line), member: chatIdentity, confirm:chatConfirm.confirm, dispatchAs });
   let login = null;
   let background = Promise.resolve();
   const emitState = () => { try { engine.o.onState(engine.view(), engine.revision); } catch (e) { log('app', `erro ao atualizar a tela: ${e.message}`); } };
@@ -410,7 +424,9 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       log('app', `comando ui ignorado: ${String(msg.command)}`);
       return undefined;
     }
+    if (chatService.isActing() && /^(reset$|setup\.|settings\.|member\.|role\.|repo\.connect)/.test(msg.action || '')) return send(kind,{type:'error',requestId:msg.requestId??null,message:'Aguarde a ação do chat terminar.'});
     if (msg.action === 'reset') {
+      chatEpoch++; chatService.invalidatePermissions();
       if (!(await confirm('Restaurar o exemplo? O app volta ao primeiro uso e o estado local é apagado.'))) {
         return send(kind, { type: 'error', requestId: msg.requestId ?? null, message: 'Restauração cancelada.' });
       }

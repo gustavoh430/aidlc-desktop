@@ -107,7 +107,7 @@ for(const decision of ['Permitir','Recusar','Parar']){
     const saved=JSON.parse(fs.readFileSync(path.join(dir,'state.json'),'utf8'));
     const after=saved.demands.find(d=>d.key==='PIX-1').phases.find(p=>p.phaseId===phaseId);
     if(decision!=='Permitir')expect(after.status).toBe('ready');
-    else expect(['running','review','failed']).toContain(after.status);
+    else expect(['running','review']).toContain(after.status);
   }finally{if(app)await app.close().catch(()=>{});fs.rmSync(dir,{recursive:true,force:true});}
  });
 }
