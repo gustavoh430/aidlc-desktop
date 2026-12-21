@@ -143,13 +143,26 @@ function toolsFor(root, opts) {
     defs.push({ name: 'executar_comando', description: `Executa um comando na raiz do repositório da aplicação e devolve a saída (código de saída e o final do log). Só são aceitos, exatamente: ${cmds.join(' | ')}. A pessoa confirma antes de rodar.`,
       inputSchema: { type: 'object', required: ['comando'], properties: { comando: { type: 'string', enum: cmds, description: 'Um dos comandos permitidos, exatamente.' } } } });
   }
+  // Modo agente (incremento 7): com opts.edits = { exists, confirm }, as ferramentas de edição entram e as
+  // mudanças ficam pendentes (ver edits.js); ler_arquivo passa a ver o que o agente já escreveu no passo.
+  const editMod = o.edits ? require('./edits') : null;
+  const edits = editMod && editMod.EDIT_FNS.some((n) => allowed.has(n))
+    ? editMod.createEditStage({ root, exists: o.edits.exists, confirm: o.edits.confirm }) : null;
+  if (edits) for (const d of edits.defs) if (allowed.has(d.name)) defs.push(d);
   const calls = [];
   const commands = [];
   return {
-    root, defs, calls, commands,
+    root, defs, calls, commands, edits,
     invoke(name, input) {
       calls.push({ name, input: JSON.stringify(input || {}).slice(0, 200) });
       if (!defs.some((d) => d.name === name)) return `Ferramenta não disponível neste passo: ${name}.`;
+      if (edits && edits.has(name)) return edits.invoke(name, input);
+      if (edits && name === 'ler_arquivo') {
+        const staged = edits.read(input && input.caminho);
+        const shown = String((input && input.caminho) || '').trim().replace(/\\/g, '/').replace(/^\.\/+/, '');
+        if (staged === null) return `Arquivo ${shown} foi removido neste passo (mudança pendente).`;
+        if (typeof staged === 'string') return `Arquivo ${shown} (versão pendente deste passo, ainda não gravada):\n${staged.length > MAX_READ ? `${staged.slice(0, MAX_READ)}\n… (cortado)` : staged}`;
+      }
       if (name === 'executar_comando') {
         const cmd = String((input && input.comando) || '').trim();
         if (!cmds.includes(cmd)) return `Comando não permitido: "${cmd}". Permitidos: ${cmds.join(' | ')}.`;

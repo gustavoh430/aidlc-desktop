@@ -18,6 +18,7 @@ const changes = require('./core/changes');
 const buildMod = require('./core/build');
 const codebaseMod = require('./codebase');
 const sig = require('./core/signals');
+const { EDIT_FNS } = require('./edits');
 
 const STEP_TIMEOUT_MS = 3 * 60 * 1000;
 const TOOL_STEP_TIMEOUT_MS = 10 * 60 * 1000; // passos que leem o código fazem várias idas e voltas ao modelo
@@ -97,6 +98,7 @@ function accessNote(sc, hasRepo) {
   if (fns.includes('listar_arquivos')) lines.push('- listar_arquivos: lista os arquivos do repositório da aplicação.');
   if (fns.includes('ler_arquivo')) lines.push('- ler_arquivo: lê um arquivo (por intervalo de linhas). Não cite classes, métodos ou arquivos sem confirmar lendo.');
   if (fns.includes('buscar_no_codigo')) lines.push('- buscar_no_codigo: busca um texto ou expressão no código.');
+  if (fns.includes('escrever_arquivo')) lines.push('- escrever_arquivo, editar_arquivo e remover_arquivo (modo agente): mudam o código do repositório. A pessoa autoriza cada arquivo; o que ela recusar não muda. As mudanças ficam pendentes e, no fim do passo, a pipeline as põe no artefato no formato de mudança de código e as grava. NÃO repita no artefato os arquivos que você mudou por ferramenta; antes de mudar um arquivo, leia-o.');
   if (fns.includes('executar_comando')) lines.push(`- executar_comando: roda, na raiz do repositório, SOMENTE um destes comandos (exatamente): ${sc.commands.map((c) => `\`${c}\``).join(', ') || '(nenhum permitido)'}. A pessoa confirma antes.`);
   if (sc.actions.includes('aplicar-no-workspace')) lines.push('- Ao terminar, os arquivos que você escrever no formato de mudança de código serão GRAVADOS no repositório da máquina (branch aidlc/…).');
   if (sc.actions.includes('aplicar-no-workspace') && sc.compile && sc.compile.length) lines.push(`- Depois de gravar, a pipeline COMPILA o projeto (${sc.compile.map((c) => `\`${c}\``).join(' ou ')}). Se não compilar, você recebe o log e corrige; se continuar sem compilar depois de ${MAX_BUILD_FIXES} correções, o passo falha. Entregue código que compila de primeira.`);
@@ -131,14 +133,16 @@ function buildSteps(state, x, env) {
   const context = [phaseContext(x, state), appCtx, archCtx, repoCtx].filter(Boolean).join('\n\n');
   const fmt = caps.writesCode ? CODE_FORMAT : '';
   const spec = [outputSpec(x, skills, type), fmt].filter(Boolean).join('\n\n');
-  const toolsOfStep = (sc) => (code ? sc.fns : []);
+  // Modo agente (incremento 7): os passos que aplicam código ganham as ferramentas de edição.
+  const toolsOfStep = (sc) => (!code ? [] : code.agent && sc.actions.includes('aplicar-no-workspace') ? [...new Set([...sc.fns, ...EDIT_FNS])] : sc.fns);
+  const noteOf = (sc) => accessNote(code ? Object.assign({}, sc, { fns: toolsOfStep(sc) }) : sc, !!code);
   const sigOf = (sc) => { const t = sig.signalSpec(sc.signals); return t ? `\n\n${t}` : ''; };
   const sc0 = capsMod.stepCaps(caps, 0);
   const steps = [{
     kind: 'agent', key: agent.key || '', name: agent.name, model: caps.agentCaps.model || agent.model || null,
     fns: toolsOfStep(sc0), commands: sc0.commands, compile: sc0.compile, actions: sc0.actions, tools: toolsOfStep(sc0).length > 0,
     signals: sc0.signals, failBack: sc0.failBack,
-    messages: (draft, note) => [persona, `${context}\n\n${accessNote(sc0, !!code)}\n\n${spec}${sigOf(sc0)}\n\nEscreva o artefato completo.${note ? `\n\n# Ajuste pedido na aprovação\n${note}` : ''}`],
+    messages: (draft, note) => [persona, `${context}\n\n${noteOf(sc0)}\n\n${spec}${sigOf(sc0)}\n\nEscreva o artefato completo.${note ? `\n\n# Ajuste pedido na aprovação\n${note}` : ''}`],
   }];
   skills.forEach((sk, k) => {
     const sc = capsMod.stepCaps(caps, k + 1);
@@ -151,7 +155,7 @@ function buildSteps(state, x, env) {
       fns: toolsOfStep(sc), commands: sc.commands, compile: sc.compile, actions: sc.actions, tools: toolsOfStep(sc).length > 0,
       signals: sc.signals, failBack: sc.failBack,
     };
-    const head = (draft) => `${context}\n\n${accessNote(sc, !!code)}\n\n# Skill a aplicar agora: ${sk.name}\n\n${body}${io ? `\n\n${io}` : ''}\n\n# Rascunho atual do artefato\n\n${draft}`;
+    const head = (draft) => `${context}\n\n${noteOf(sc)}\n\n# Skill a aplicar agora: ${sk.name}\n\n${body}${io ? `\n\n${io}` : ''}\n\n# Rascunho atual do artefato\n\n${draft}`;
     if (own.length) { // skill dona de seções: reescreve só elas; o resto do artefato não muda
       steps.push(Object.assign(base, {
         sections: own,
@@ -226,13 +230,36 @@ async function runPhase(llm, state, demandId, phaseId, hooks) {
   const toolsets = [];
   const toolsetFor = (st) => {
     if (!st.tools || !code) return null;
-    const ts = code.toolsFor(code.root, { fns: st.fns, commands: st.commands, runCommand: code.runCommand });
+    const edits = st.fns.includes('escrever_arquivo') && code.confirmEdit ? { exists, confirm: code.confirmEdit } : null;
+    const ts = code.toolsFor(code.root, { fns: st.fns, commands: st.commands, runCommand: code.runCommand, edits });
     toolsets.push(ts);
     return ts;
   };
   const codeSections = (draft) => {
     const secs = art.parse(draft).sections.filter((sc) => /^###\s+`?[^`\s]+`?\s*\((criar|alterar|remover)\)/im.test(sc.body)).map((sc) => sc.title);
     return secs.length ? secs : (type ? type.sections.filter((t) => /codigo|testes/.test(t.key)).map((t) => t.title) : []);
+  };
+  // Modo agente: as mudanças pendentes do passo viram blocos no rascunho, na seção de código do passo.
+  const agentFiles = new Map(); // tudo o que o agente mudou por ferramenta nesta fase (o rascunho precisa continuar mostrando)
+  const codeSectionOf = (st) => {
+    const own = (st && st.sections ? st.sections.map((t) => t.title) : []).find((t) => /c[óo]digo|testes/i.test(t));
+    return own || (type ? (type.sections.find((t) => /c[óo]digo/i.test(t.title)) || {}).title : '') || '';
+  };
+  const absorb = (toolset, st) => {
+    const staged = toolset && toolset.edits ? toolset.edits.drain() : [];
+    if (staged.length) {
+      for (const f of staged) agentFiles.set(f.path, f);
+      draft = changes.upsertBlocks(draft, staged, { section: codeSectionOf(st) });
+      if (hooks.onNote) hooks.onNote(`${st ? st.name : 'Correção'}: ${staged.length} arquivo(s) mudado(s) por ferramenta: ${staged.map((f) => `${f.path} (${f.action})`).join(', ')}.`);
+    }
+    return staged;
+  };
+  // Um passo seguinte que reescreve a seção de código não apaga do artefato o que o agente já mudou.
+  const keepAgentBlocks = (st) => {
+    if (!agentFiles.size) return;
+    const have = new Set(changes.parseChanges(draft).files.map((f) => f.path));
+    const missing = [...agentFiles.values()].filter((f) => !have.has(f.path));
+    if (missing.length) draft = changes.upsertBlocks(draft, missing, { section: codeSectionOf(st) });
   };
   const trace = [];
   const pauses = [];
@@ -260,6 +287,8 @@ async function runPhase(llm, state, demandId, phaseId, hooks) {
       if (hooks.onStepStart) hooks.onStepStart(-1, { kind: 'repair', name: 'Correção do código' }, model);
       const text = stripFence(await llm.stream(model, repairCode(draft, c.problems, codeSections(draft)), (n, chunk) => { if (hooks.onText && chunk) hooks.onText(-1, chunk); }, hooks.isCanceled, toolset ? TOOL_STEP_TIMEOUT_MS : STEP_TIMEOUT_MS, toolset));
       if (text) draft = art.mergeSections(draft, text, type);
+      absorb(toolset, null);
+      keepAgentBlocks(null);
       trace.push({ name: 'Correção do código', chars: text.length, ms: Date.now() - t0 });
       c = check();
     }
@@ -292,7 +321,10 @@ async function runPhase(llm, state, demandId, phaseId, hooks) {
       const text = stripFence(await llm.stream(model, repairBuild(draft, cmd, errors, buildMod.tail(out, 6000), round + 1, cited), (n, chunk) => { if (hooks.onText && chunk) hooks.onText(-1, chunk); }, hooks.isCanceled, toolset ? TOOL_STEP_TIMEOUT_MS : STEP_TIMEOUT_MS, toolset));
       const parsed = changes.parseChanges(text);
       trace.push({ name, chars: text.length, ms: Date.now() - t0 });
-      const files = parsed.files.filter((f) => f.action !== 'remover' || exists(f.path));
+      const viaTools = toolset && toolset.edits ? toolset.edits.drain() : [];
+      for (const f of viaTools) agentFiles.set(f.path, f);
+      const byTool = new Set(viaTools.map((f) => f.path));
+      const files = parsed.files.filter((f) => !byTool.has(f.path)).concat(viaTools).filter((f) => f.action !== 'remover' || exists(f.path));
       changes.checkAgainst({ files, errors: [] }, exists);
       if (!files.length) return fail('codigo', `o código não compila (\`${cmd}\` terminou com código ${r.code}) e a correção ${round + 1} não trouxe nenhum arquivo: ${errors.slice(0, 5).join('; ') || 'veja o log'}`);
       draft = changes.upsertBlocks(draft, files);
@@ -328,6 +360,8 @@ async function runPhase(llm, state, demandId, phaseId, hooks) {
       const stepCmds = toolset && toolset.commands ? toolset.commands.slice(cmd0) : [];
       const outcome = sig.stepOutcome(taken.signal, stepCmds);
       draft = st.sections ? art.mergeSections(draft, text, type) : text;
+      absorb(toolset, st);
+      keepAgentBlocks(st);
       trace.push({ name: attempt ? `${st.name} (refeito)` : st.name, chars: text.length, ms: Date.now() - t0 });
       if (hooks.onStepDone) hooks.onStepDone(i, st, trace[trace.length - 1]);
       if (outcome) {

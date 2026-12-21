@@ -125,8 +125,10 @@ function renderBlock(f) {
  * 0.14.4: põe os arquivos corrigidos no rascunho. O bloco do mesmo arquivo é trocado (e as repetições somem);
  * arquivo novo entra depois do último bloco de arquivo. Assim o artefato continua com um bloco por arquivo.
  */
-function upsertBlocks(md, files) {
+function upsertBlocks(md, files, opts) {
   let text = String(md || '').replace(/\r\n/g, '\n');
+  const section = opts && opts.section ? String(opts.section).trim().toLowerCase() : '';
+  const isH2 = (l) => /^##(?!#)\s+/.test(l);
   for (const f of files || []) {
     const { lines, ranges } = blockRanges(text);
     const same = ranges.filter((r) => r.path === f.path);
@@ -136,6 +138,16 @@ function upsertBlocks(md, files) {
       for (const r of same.slice(0, -1).reverse()) lines.splice(r.start, r.end - r.start + 1);
       const shift = same.slice(0, -1).reduce((a, r) => a + (r.end - r.start + 1), 0);
       lines.splice(keep.start - shift, keep.end - keep.start + 1, ...block);
+      text = lines.join('\n');
+      continue;
+    }
+    // incremento 7: com opts.section, o arquivo novo entra no fim dessa seção (a de código do passo), se ela existir
+    const at = section ? lines.findIndex((l, k) => isH2(l) && l.replace(/^##\s+/, '').trim().toLowerCase() === section && !ranges.some((r) => k > r.start && k <= r.end)) : -1;
+    if (at >= 0) {
+      let end = lines.findIndex((l, k) => k > at && isH2(l) && !ranges.some((r) => k > r.start && k <= r.end));
+      if (end < 0) end = lines.length;
+      while (end > at + 1 && !lines[end - 1].trim()) end--;
+      lines.splice(end, 0, '', ...block, ...(end < lines.length ? [''] : []));
     } else if (ranges.length) {
       const last = ranges[ranges.length - 1];
       lines.splice(last.end + 1, 0, '', ...block);

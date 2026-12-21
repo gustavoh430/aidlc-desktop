@@ -51,6 +51,7 @@ function ports(fullText) {
         pause: ({ name, applied }) => request('pause', repo, [{ name, applied }]),
         runCommand: cmd => request('runCommand', repo, [cmd]),
         applyLocal: ({ files }) => request('applyLocal', repo, [{ files }]),
+        confirmEdit: ({ path, action, lines, bytes }) => request('confirmEdit', repo, [{ path, action, lines, bytes }]),
       };
     },
   };

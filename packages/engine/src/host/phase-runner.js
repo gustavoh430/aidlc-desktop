@@ -6,7 +6,7 @@ const codebase = require('../codebase');
 const { slugOfRepo } = require('../core/apps');
 
 // Mesma execução no utilitário e no adaptador local dos testes do motor.
-async function runPhaseJob({ state, demandId, phaseId, root, apps, concurrency }, ports) {
+async function runPhaseJob({ state, demandId, phaseId, root, apps, concurrency, agent }, ports) {
   const { llm, isCanceled, onStep, onApp } = ports;
   function hooksFor(repo, dir) {
     const h = ports.hooksFor(repo);
@@ -21,6 +21,9 @@ async function runPhaseJob({ state, demandId, phaseId, root, apps, concurrency }
         return tools;
       },
       runCommand: h.runCommand,
+      // Modo agente (incremento 7): só com a confirmação por arquivo ligada pelo principal.
+      agent: !!agent && typeof h.confirmEdit === 'function',
+      confirmEdit: h.confirmEdit,
     } : null;
     return { ...h, code, isCanceled };
   }

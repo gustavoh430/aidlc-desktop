@@ -77,7 +77,7 @@ test('normalizeSettings corrige inválidos', () => {
 });
 test('normalizeSettings(undefined) dá os padrões', () => {
   const { values, problems } = normalizeSettings(undefined);
-  assert.deepEqual(values, { copilotGeneration: true, model: 'auto', provider: 'copilot', cliCommand: SETTINGS.cliCommand.default, parallelApps: 3, chatDetail: 'resumo', runInChat: true, notifyTurn: true, closeToTray: true });
+  assert.deepEqual(values, { copilotGeneration: true, model: 'auto', provider: 'copilot', cliCommand: SETTINGS.cliCommand.default, parallelApps: 3, agentMode: false, chatDetail: 'resumo', runInChat: true, notifyTurn: true, closeToTray: true });
   assert.deepEqual(problems, []);
   assert.ok(Object.isFrozen(SETTINGS));
 });

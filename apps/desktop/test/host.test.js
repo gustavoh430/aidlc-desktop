@@ -36,6 +36,7 @@ function montar(opts = {}) {
     accountChanged() { this.calls.push(['accountChanged']); },
     runEvent(ev) { this.calls.push(['runEvent', ev]); },
     confirmCommand: async (req) => { ui.calls.push(['confirmCommand', req]); return opts.confirmCommand === undefined ? false : opts.confirmCommand; },
+    confirmEdit: async (req) => { ui.calls.push(['confirmEdit', req]); return opts.confirmEdit === undefined ? 'recusar' : opts.confirmEdit; },
     openChat(i) { this.calls.push(['openChat', i]); },
     askPause(p) { this.calls.push(['askPause', p]); },
     closePause(id) { this.calls.push(['closePause', id]); },

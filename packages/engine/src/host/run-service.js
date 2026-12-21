@@ -166,6 +166,37 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
     };
   }
 
+  /**
+   * Modo agente (incremento 7): a pessoa autoriza cada arquivo que o agente quer mudar. "todos" vale para o resto
+   * desta execução (por aplicação). Qualquer outra resposta, fechar a caixa ou cancelar é recusa.
+   */
+  function editConfirmer(root, label, lg, ev, isCanceled, signal) {
+    let all = false;
+    return async (req) => {
+      if (isCanceled()) throw new Error('cancelada');
+      const r = req || {};
+      const what = `${r.action} ${r.path}`;
+      if (!all) {
+        const ac = new AbortController();
+        const abort = () => ac.abort();
+        signal.addEventListener('abort', abort);
+        const watch = setInterval(() => { if (isCanceled()) ac.abort(); }, POLL_MS);
+        const aborted = new Promise((res) => ac.signal.addEventListener('abort', () => res(null), { once: true }));
+        let answer = null;
+        try { answer = await Promise.race([Promise.resolve(ui.confirmEdit({ label, root, path: r.path, action: r.action, lines: r.lines, bytes: r.bytes, signal: ac.signal })), aborted]); } catch (e) { answer = null; } finally { clearInterval(watch); signal.removeEventListener('abort', abort); }
+        if (isCanceled()) throw new Error('cancelada');
+        if (answer === 'todos') { all = true; lg('edições autorizadas para o resto desta execução'); } else if (answer !== 'permitir') {
+          lg(`edição recusada: ${what}`);
+          ev({ type: 'edit', path: r.path, action: r.action, refused: true });
+          return false;
+        }
+      }
+      lg(`edição autorizada: ${what}`);
+      ev({ type: 'edit', path: r.path, action: r.action, lines: r.lines });
+      return true;
+    };
+  }
+
   /** Executa a fase no provedor: agente + skills em sequência (pipeline real). Mostra o motivo se falhar. */
   async function run(state, demandId, phaseId, hooks) {
     let label = phaseId;
@@ -173,6 +204,7 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
     const t = () => new Date().toLocaleTimeString('pt-BR');
     const emit = (ev) => { try { ui.runEvent(Object.assign({ demandId, phaseId }, ev)); } catch (e) { /* a tela foi fechada */ } };
     const fullText = settings.get('chatDetail') === 'completo';
+    const agent = settings.get('agentMode') === true && typeof ui.confirmEdit === 'function';
     const names = [];
     const runLines = []; // as linhas desta execução vão para o log completo da falha
     const lgRun = (l) => { const line = `[${t()}] ${label} · ${l}`; runLines.push(line); log('execucao', line); };
@@ -193,6 +225,7 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
       const ev = (e) => emit(tag ? Object.assign({ app: tag }, e) : e);
       const h = {
         runCommand: root && commandRunner(root, tag ? `${label} · ${tag}` : label, lg, ev, isCanceled, signal),
+        confirmEdit: root && agent ? editConfirmer(root, tag ? `${label} · ${tag}` : label, lg, ev, isCanceled, signal) : undefined,
         onTool: (n, inp) => { lg(`${n} ${JSON.stringify(inp || {}).slice(0, 160)}`); ev({ type: 'tool', name: n, input: inp || {} }); },
         onStep: (i, status, progress) => {
           if (!appRepo) hooks.onStep(i, status, progress); // por aplicação, o progresso agregado vem do multiapp
@@ -254,16 +287,19 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
       const root = found.apps.length ? null : delivery.codeRoot();
       lgRun(`pipeline com ${plan.steps.length} passo(s): ${names.join(' → ')}${found.apps.length ? ` · por aplicação: ${found.apps.map((a) => a.repo).join(', ')} (de ${found.source.phase})` : plan.tools ? ` · lê o código de ${root || '(nenhuma pasta de trabalho)'}` : ''}`);
       emit({ type: 'plan', label, names, reads: !!plan.tools, code: root ? path.basename(root) : null, opensPr: !!plan.opensPr,
-        apps: found.apps.map((a) => a.repo), appsSource: found.source,
+        apps: found.apps.map((a) => a.repo), appsSource: found.source, agent: agent && plan.caps.applies.length > 0,
         consumes: plan.caps.consumes.map((c) => c.key + (c.optional ? '?' : '')), produces: plan.caps.produces, applies: plan.caps.applies, pauses: plan.caps.pauses, pr: plan.caps.pr, commands: plan.caps.runsCommands });
+      if (agent && plan.caps.applies.length) lgRun('modo agente: o agente muda o código por ferramentas; cada arquivo pede autorização.');
       const scopes = new Map();
       if (!found.apps.length) scopes.set(null, hooksFor(llm, root, null, xx, plan.steps));
       const commands = new Set(plan.steps.flatMap(st => [...st.commands, ...st.compile]));
       const r = await runPhaseJob({
         state, demandId, phaseId, root, apps: found.apps,
         concurrency: Math.max(1, Math.min(6, Number(settings.get('parallelApps')) || 3)),
+        agent: agent && plan.caps.applies.length > 0,
       }, {
         llm, controller, isCanceled, onStep: hooks.onStep, commands, fullText, applies: plan.caps.applies.length > 0,
+        agent: agent && plan.caps.applies.length > 0,
         async resolveApp(repo) {
           const { root: dir, source } = await delivery.resolveApp(repo, xx.inst, signal);
           if (isCanceled()) throw new Error('cancelada');
