@@ -23,7 +23,7 @@ test('tema único claro', () => {
   for (const k of ['--r7', '--r12', '--r26', '--shadow-composer', '--dur-hover', '--ease-out', '--t-base', '--accent-soft', '--inverse']) assert.ok(root[k], `falta ${k}`);
 });
 
-test('sem cor solta fora dos tokens', { todo: 'Tarefa 3' }, () => {
+test('sem cor solta fora dos tokens', () => {
   const semTokens = (t) => t.replace(/\/\* tokens:start \*\/[\s\S]*?\/\* tokens:end \*\//, '').replace(/\/\*[\s\S]*?\*\//g, '');
   const shell = fs.readFileSync(path.join(__dirname, '../shell/shell.css'), 'utf8');
   for (const [nome, texto] of [['styles.css', semTokens(css)], ['shell.css', semTokens(shell)]]) {
