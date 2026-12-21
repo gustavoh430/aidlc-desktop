@@ -47,7 +47,7 @@
       title: pending && !always ? 'Bloqueado até concluir o cadastro da squad' : null, onclick: () => go(screen, screen === 'help' ? { helpFrom: null } : null),
     }, icon(pending && !always ? 'lock' : ic), label);
     return h('nav', { class: 'nav', 'aria-label': 'Navegação do painel', 'data-tour': 'panel-nav' },
-      h('div', { class: 'brand' }, h('strong', {}, 'AI-DLC Workbench'), h('span', { class: 'muted small' }, pending ? 'Cadastro da squad' : 'Configuração'), h('span', { class: 'muted nav-ws ellipsis' }, pending ? '' : S().workspace.name), h('span', { class: 'nav-repo' }, U.repoBadge())),
+      h('div', { class: 'brand' }, h('strong', {}, 'PACO'), h('span', { class: 'muted small' }, pending ? 'Cadastro da squad' : 'Configuração'), h('span', { class: 'muted nav-ws ellipsis' }, pending ? '' : S().workspace.name), h('span', { class: 'nav-repo' }, U.repoBadge())),
       pending ? h('button', { class: `nav-item${ui.screen === 'onboarding' ? ' active' : ''}`, onclick: () => go('onboarding') }, icon('gear'), 'Cadastro da squad') : null,
       item('workflows', 'Workflows', 'workflow', ['workflows', 'editor']),
       item('catalog', 'Catálogo', 'package', ['catalog', 'createItem']),

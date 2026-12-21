@@ -17,7 +17,7 @@ test('turnNotices: 5 vezes viram 3 notificações e "Sua vez em mais 2 fases"', 
   const r = planTurnNotices([1, 2, 3, 4, 5].map((n) => vez(n)));
   assert.equal(r.length, 4);
   assert.deepEqual(r.slice(0, 3).map((x) => x.demandId), ['dm-1', 'dm-2', 'dm-3']);
-  assert.deepEqual(r[3], { title: 'Sua vez em mais 2 fases', body: 'Abra o AI-DLC Workbench para ver.' });
+  assert.deepEqual(r[3], { title: 'Sua vez em mais 2 fases', body: 'Abra o PACO para ver.' });
   assert.equal('demandId' in r[3], false);
 });
 

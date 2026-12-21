@@ -35,9 +35,9 @@ const ultimo = (f) => f.log.menus[f.log.menus.length - 1];
 test('tray: sem vezes, "Nada esperando por você" desabilitado; Abrir e Sair chamam as portas', () => {
   const f = fake();
   f.tray.update([]);
-  assert.equal(f.log.tooltips.at(-1), 'AI-DLC Workbench');
+  assert.equal(f.log.tooltips.at(-1), 'PACO');
   const m = ultimo(f);
-  assert.equal(m[0].label, 'Abrir o AI-DLC Workbench');
+  assert.equal(m[0].label, 'Abrir o PACO');
   const sua = m.find((i) => i.label === 'Sua vez');
   assert.deepEqual(sua.submenu.map((i) => [i.label, i.enabled]), [['Nada esperando por você', false]]);
   assert.equal(m.filter((i) => i.type === 'separator').length, 1);
@@ -53,12 +53,12 @@ test('tray: com vezes, um item por vez minha (até 10), com a chave, a fase e o 
   assert.deepEqual(sub.map((i) => i.label), ['PIX-1 · Fase 1 (executar)', 'PIX-2 · Fase 2 (revisar)']);
   sub[1].click();
   assert.deepEqual(f.calls.demand, ['dm-2']);
-  assert.equal(f.log.tooltips.at(-1), 'AI-DLC Workbench · Sua vez em 2 fases');
+  assert.equal(f.log.tooltips.at(-1), 'PACO · Sua vez em 2 fases');
   f.tray.update([vez(1)]);
-  assert.equal(f.log.tooltips.at(-1), 'AI-DLC Workbench · Sua vez em 1 fase');
+  assert.equal(f.log.tooltips.at(-1), 'PACO · Sua vez em 1 fase');
   f.tray.update(Array.from({ length: 14 }, (_, i) => vez(i)));
   assert.equal(ultimo(f).find((i) => i.label === 'Sua vez').submenu.length, 10);
-  assert.equal(f.log.tooltips.at(-1), 'AI-DLC Workbench · Sua vez em 14 fases');
+  assert.equal(f.log.tooltips.at(-1), 'PACO · Sua vez em 14 fases');
 });
 
 test('tray: ícones por plataforma (macOS: Template; Windows: colorido) e clique no ícone só abre no Windows', () => {
@@ -74,7 +74,7 @@ test('tray: ícones por plataforma (macOS: Template; Windows: colorido) e clique
 
 test('tray: notify mostra uma Notification por item; o clique chama onDemand; o resumo não tem demandId', () => {
   const f = fake();
-  f.tray.notify([{ title: 'Sua vez · PIX-1', body: 'Fase 1: executar', demandId: 'dm-1' }, { title: 'Sua vez em mais 2 fases', body: 'Abra o AI-DLC Workbench para ver.' }]);
+  f.tray.notify([{ title: 'Sua vez · PIX-1', body: 'Fase 1: executar', demandId: 'dm-1' }, { title: 'Sua vez em mais 2 fases', body: 'Abra o PACO para ver.' }]);
   assert.equal(f.log.notifications.length, 2);
   assert.ok(f.log.notifications.every((n) => n.shown));
   assert.deepEqual(f.log.notifications[0].o, { title: 'Sua vez · PIX-1', body: 'Fase 1: executar' });

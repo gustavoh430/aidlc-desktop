@@ -86,7 +86,7 @@ function createControlServer({ userData, platform = process.platform, net = node
         else fail(id, (r && r.code) || 'INTERNAL', (r && r.message) || 'Erro inesperado.');
       } catch (e) {
         say(`canal de controle: erro em ${msg.method}: ${e && e.message}`);
-        fail(id, 'INTERNAL', 'Erro inesperado no AI-DLC Workbench.');
+        fail(id, 'INTERNAL', 'Erro inesperado no PACO.');
       } finally { inflight--; }
     }, {
       maxBytes: MAX_LINE_BYTES,

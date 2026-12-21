@@ -10,6 +10,8 @@ const { utilityProcess, app, BaseWindow, WebContentsView, protocol, ipcMain, ses
 // Em desenvolvimento (não empacotado) sem AIDLC_USER_DATA, usa outra pasta: não divide estado nem trava com o app instalado.
 if (process.env.AIDLC_USER_DATA) app.setPath('userData', path.resolve(process.env.AIDLC_USER_DATA));
 else if (!app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'AI-DLC Workbench (dev)'));
+// Marca PACO (incremento 11): o productName mudou para PACO; a pasta de dados do app instalado continua a de antes.
+else app.setPath('userData', path.join(app.getPath('appData'), 'AI-DLC Workbench'));
 
 // 2º: instância única. A segunda abertura sai sem criar nada; a primeira recebe `second-instance`.
 if (!app.requestSingleInstanceLock()) {
@@ -56,8 +58,8 @@ const UI_ROOT = path.dirname(require.resolve('@aidlc/ui/package.json'));
 // Ruling P9: a pasta `min` do monaco-editor (require.resolve de 'monaco-editor/package.json' falha: o `exports` não o expõe).
 const MONACO_ROOT = path.dirname(path.dirname(require.resolve('monaco-editor', { paths: [UI_ROOT] })));
 const RAIZES = { monaco: MONACO_ROOT };
-const TITULO = 'AI-DLC Workbench';
-const FUNDO = '#0F172A';
+const TITULO = 'PACO';
+const FUNDO = '#F5F5F4'; // fundo PACO (--bg)
 const LARGURA_SIDEBAR = 360;
 const SMOKE = process.argv.includes('--smoke');
 const SMOKE_LIMITE_MS = (() => {
@@ -82,6 +84,8 @@ const CHAT_TEXTO_MAX = 4000;
 const PAUSE_ACOES = new Set(['continue', 'redo', 'stop']);
 const NOTA_PAUSA_MAX = 2000;
 
+// Nome interno do Electron (pasta de logs, chaves do sistema): o de antes; a marca visível é o TITULO.
+app.setName('AI-DLC Workbench');
 const dados = app.getPath('userData');
 const stateStore = createJsonStore(path.join(dados, 'state.json'));
 const prefsStore = createJsonStore(path.join(dados, 'prefs.json'));
@@ -1030,7 +1034,7 @@ async function tratarShell(kind, msg, info) {
   await hostPronto;
   if (BLOQUEADOS_NO_FECHAMENTO.has(cmd) && saida.closing()) {
     log('app', `comando ignorado durante o fechamento: ${cmd}`);
-    statusTemporario('O AI-DLC Workbench está fechando.', 3000);
+    statusTemporario('O PACO está fechando.', 3000);
     responderNoFechamento(kind, cmd, msg, info);
     return;
   }

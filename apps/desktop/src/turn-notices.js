@@ -10,7 +10,7 @@ function planTurnNotices(added, { max = 3 } = {}) {
     demandId: t.demandId,
   }));
   const resto = mine.length - out.length;
-  if (resto > 0) out.push({ title: `Sua vez em mais ${resto} ${resto === 1 ? 'fase' : 'fases'}`, body: 'Abra o AI-DLC Workbench para ver.' });
+  if (resto > 0) out.push({ title: `Sua vez em mais ${resto} ${resto === 1 ? 'fase' : 'fases'}`, body: 'Abra o PACO para ver.' });
   return out;
 }
 

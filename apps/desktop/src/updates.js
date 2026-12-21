@@ -16,7 +16,7 @@ const MENSAGENS = Object.freeze({
   signedOut: 'Entre com o GitHub para receber atualizações.',
   idle: 'Nenhuma verificação de atualização ainda.',
   checking: 'Verificando atualizações…',
-  upToDate: 'O AI-DLC Workbench está atualizado.',
+  upToDate: 'O PACO está atualizado.',
   downloading: 'Baixando a atualização…',
   unauthorized: 'Sua sessão do GitHub expirou. Entre de novo para receber atualizações.',
   forbidden: 'Sua conta do GitHub não tem acesso às atualizações.',

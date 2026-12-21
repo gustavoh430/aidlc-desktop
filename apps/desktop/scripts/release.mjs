@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const DESKTOP = path.resolve(AQUI, '..');
-const PRODUTO = 'AI-DLC Workbench';
+const PRODUTO = 'PACO'; // productName (o .exe e o .app levam este nome)
 const REPO = { owner: 'gustavoh430', repo: 'aidlc-desktop' };
 
 const VERSAO = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;

@@ -15,7 +15,7 @@ const MENSAGENS = Object.freeze({
   deliveries: 'Há uma entrega em andamento. Espere terminar antes de reiniciar.',
   providers: 'O agente ainda está respondendo. Espere terminar antes de reiniciar.',
   changed: 'Os editores mudaram enquanto o app perguntava. Nada foi fechado; tente sair de novo.',
-  closing: 'O AI-DLC Workbench está fechando. Tente de novo se o fechamento for cancelado.',
+  closing: 'O PACO está fechando. Tente de novo se o fechamento for cancelado.',
   writeFailed: 'Não foi possível gravar os dados do app. Nada foi fechado; confira o espaço e as permissões da pasta de dados e tente de novo.',
 });
 

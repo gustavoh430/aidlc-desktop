@@ -14,7 +14,7 @@ const { dispatch } = require('@aidlc/engine/src/core/actions');
 const { makeCtx } = require('@aidlc/engine/src/core/util');
 const { squadKey } = require('./config');
 
-const AVISO_FECHANDO = 'O AI-DLC Workbench está fechando. Tente de novo se o fechamento for cancelado.';
+const AVISO_FECHANDO = 'O PACO está fechando. Tente de novo se o fechamento for cancelado.';
 // Durante o fechamento só passam o `ready` das telas e a navegação (não mudam o estado).
 const UI_DURANTE_FECHAMENTO = new Set(['openPanel', 'openSidebar', 'focusDemand']);
 const AVISO_DEMO = 'AI-DLC: no modo demo isso fica desligado (nada vai para o repositório, o chat ou o editor). Saia do tour para usar.';

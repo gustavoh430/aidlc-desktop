@@ -127,8 +127,8 @@
     return e;
   }
 
-  function botao(id, rotulo, comando) {
-    var b = texto('button', id, rotulo, 'btn');
+  function botao(id, rotulo, comando, tipo) {
+    var b = texto('button', id, rotulo, 'btn ' + (tipo || 'secondary'));
     b.type = 'button';
     b.addEventListener('click', function () { aidlc.post({ type: 'host', command: comando }); });
     return b;
@@ -141,16 +141,16 @@
       itens.push(texto('p', 'conta-codigo', String(m.pending.userCode), 'codigo mono'));
       var acoes = document.createElement('div');
       acoes.className = 'conta-acoes';
-      acoes.append(botao('btn-copiar-codigo', 'Copiar código', 'githubCopyCode'), botao('btn-abrir-github', 'Abrir github.com/login/device', 'githubOpen'));
+      acoes.append(botao('btn-copiar-codigo', 'Copiar código', 'githubCopyCode'), botao('btn-abrir-github', 'Abrir github.com/login/device', 'githubOpen', 'dark'));
       itens.push(acoes);
       itens.push(texto('p', 'conta-aguardando', 'Aguardando a confirmação no GitHub…', 'muted'));
-      itens.push(botao('btn-cancelar-login', 'Cancelar', 'githubCancel'));
+      itens.push(botao('btn-cancelar-login', 'Cancelar', 'githubCancel', 'ghost'));
     } else if (m.login) {
       itens.push(texto('p', 'conta-estado', 'Conectado como @' + m.login));
       itens.push(botao('btn-sair-github', 'Sair', 'githubLogout'));
     } else if (m.configured) {
       itens.push(texto('p', 'conta-estado', 'Você não entrou no GitHub. O app usa as credenciais Git da máquina.', 'muted'));
-      itens.push(botao('btn-entrar-github', 'Entrar com o GitHub', 'githubLogin'));
+      itens.push(botao('btn-entrar-github', 'Entrar com o GitHub', 'githubLogin', 'dark'));
     }
     if (m.error) itens.push(texto('p', 'conta-erro', String(m.error), 'erro'));
     if (m.configured && m.persistent === false) itens.push(texto('p', 'conta-cofre', 'O login vale só até fechar o app (sem cofre do sistema)', 'muted small'));

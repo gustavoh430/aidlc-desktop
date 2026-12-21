@@ -10,8 +10,7 @@
 // o conhece pelo registro de páginas (Ruling P11).
 (function () {
   var aidlc = window.aidlc;
-  var claro = window.matchMedia('(prefers-color-scheme: light)');
-  function tema() { return claro.matches ? 'vs' : 'vs-dark'; }
+  function tema() { return 'vs'; } // tema único claro (PACO)
 
   var area = document.getElementById('editor');
   var areaDiff = document.getElementById('diff');
@@ -143,7 +142,6 @@
 
   window.require(['vs/editor/editor.main'], function () {
     var monaco = window.monaco;
-    claro.addEventListener('change', function () { monaco.editor.setTheme(tema()); });
     aidlc.onMessage(function (m) {
       if (!m) return;
       if (m.type === 'doc') mostrar(monaco, m);

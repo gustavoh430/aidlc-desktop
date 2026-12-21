@@ -9,7 +9,7 @@ const { which } = require('@aidlc/providers/src/which');
 const { loginShellPath } = require('./shell-env');
 
 const SEM_NODE = 'O comando aidlc precisa do Node 22 ou mais novo. Instale em https://nodejs.org e tente de novo.';
-const SEM_APLICATIVOS = 'Mova o AI-DLC Workbench para Aplicativos e abra de novo antes de instalar o comando.';
+const SEM_APLICATIVOS = 'Mova o PACO para Aplicativos e abra de novo antes de instalar o comando.';
 const NODE_MIN = 22;
 const PASTA_WIN = 'AI-DLC Workbench';
 

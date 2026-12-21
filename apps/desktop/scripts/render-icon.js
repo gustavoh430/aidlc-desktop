@@ -1,5 +1,5 @@
 'use strict';
-// Gera build/icon.png e build/icons/N.png a partir de build/icon.svg com o próprio Electron.
+// Gera build/icon.png e build/icons/N.png a partir de build/icon.svg (e a bandeja Template de build/tray-template.svg) com o próprio Electron.
 // Cada tamanho é desenhado num <canvas> próprio (nada de capturePage, que depende de DPI).
 // Rode por `node scripts/electron.js scripts/render-icon.js`. Sai com 0 em sucesso e 1 em qualquer falha.
 const { app, BrowserWindow } = require('electron');
@@ -22,9 +22,9 @@ async function renderizar() {
   });
   await janela.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent('<!doctype html><meta charset="utf-8"><body></body>'));
   const dataUrlSvg = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-  // Template: sem o fundo, só o glifo em preto sobre transparente (o macOS pinta conforme o tema da barra de menus).
-  const svgTemplate = svg.replace(/<rect [^>]*\/>\s*/, '').replace(/#22C55E/g, '#000000');
-  if (svgTemplate === svg || svgTemplate.includes('<rect')) throw new Error('Não foi possível montar o ícone Template a partir do icon.svg');
+  // Template: desenho próprio em preto sobre transparente (o macOS pinta conforme o tema da barra de menus).
+  const svgTemplate = fs.readFileSync(path.join(build, 'tray-template.svg'), 'utf8');
+  if (svgTemplate.includes('url(#')) throw new Error('tray-template.svg não pode usar gradiente nem máscara');
   const dataUrlTemplate = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgTemplate);
   const script = `(async () => {
     const carregar = async (src) => { const i = new Image(); i.src = src; await i.decode(); return i; };

@@ -17,8 +17,8 @@ function dimensoesPng(buf) {
 test('icon.svg usa o viewBox 1024, as cores da marca e nada de texto ou script', () => {
   const svg = ler('icon.svg').toString('utf8');
   assert.match(svg, /viewBox="0 0 1024 1024"/);
-  assert.ok(svg.includes('#0F172A'));
-  assert.ok(svg.includes('#22C55E'));
+  assert.ok(svg.includes('#F5F5F4')); // fundo PACO
+  assert.ok(/#cc092f/i.test(svg)); // acento do símbolo PACO
   assert.ok(!/<text/i.test(svg));
   assert.ok(!/<script/i.test(svg));
 });

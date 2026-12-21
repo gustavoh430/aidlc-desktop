@@ -46,7 +46,7 @@
   function headerRow() {
     const iconBtn = (ic, label, screen) => h('button', { class: 'icon-btn', title: label, 'aria-label': label, onclick: () => U.ui('openPanel', { screen }) }, icon(ic, 16));
     return h('div', { class: 'sb-head', 'data-tour': 'sb-head' },
-      h('span', { class: 'brand-title grow ellipsis', title: S().workspace.name || '' }, 'AI-DLC Workbench'),
+      h('span', { class: 'brand-title grow ellipsis', title: S().workspace.name || '' }, 'PACO'),
       U.repoBadge(),
       h('span', { class: 'row gap4', 'data-tour': 'sb-shortcuts' },
         iconBtn('workflow', 'Abrir configuração no painel', 'workflows'),
@@ -83,7 +83,7 @@
     const locked = (label) => h('button', { class: 'tab', disabled: true, title: 'Bloqueado até cadastrar a squad' }, icon('lock', 12), label);
     return h('div', {},
       h('div', { class: 'sb-top' },
-        h('div', { class: 'sb-head' }, h('span', { class: 'brand-title grow' }, 'AI-DLC Workbench'), helpBtn()),
+        h('div', { class: 'sb-head' }, h('span', { class: 'brand-title grow' }, 'PACO'), helpBtn()),
         h('div', { class: 'tabs', 'data-tour': 'locked-tabs' }, locked('Demandas'), locked('Lifecycle'), locked('Artefatos'), locked('Agente'))),
       h('div', { class: 'sb-body' },
         U.tourOffer ? U.tourOffer() : null,
@@ -299,7 +299,7 @@
         actions.push(U.gate(h('button', { class: 'btn small', 'data-tour': `chat-${p.key}`, onclick: () => U.ui('openChat', { query: `@aidlc /discovery ${d.key} ` }) }, icon('chat', 12), 'Conversar com o agente'), pe));
         actions.push(h('button', { class: 'btn small secondary', onclick: () => go('discovery', { phaseId: p.id }) }, pe.ok ? 'Questionário' : 'Ver conversa'));
       }
-      actions.push(h('button', { class: `btn small${isConv && convPending ? ' ghost' : ''}`, 'data-tour': `run-${p.key}`, disabled: !!why || !pe.ok, title: why || (pe.ok ? null : pe.reason), onclick: () => runPhase(d, p) }, icon('play', 12), isConv ? 'Gerar história' : 'Executar'));
+      actions.push(h('button', { class: `btn small${isConv && convPending ? ' ghost' : ' cta'}`, 'data-tour': `run-${p.key}`, disabled: !!why || !pe.ok, title: why || (pe.ok ? null : pe.reason), onclick: () => runPhase(d, p) }, icon('play', 12), isConv ? 'Gerar história' : 'Executar'));
       if (p.optional) actions.push(U.gate(h('button', { class: 'btn small ghost', 'data-tour': `skip-${p.key}`, onclick: () => skipPhase(d, p) }, 'Pular'), ps));
     }
     if (active && inst.status === 'failed') { // 0.11.0: corrigir e executar de novo (o log da falha vai para o agente)
@@ -314,7 +314,7 @@
       if (last && last.state === 'failed') actions.push(h('button', { class: 'btn small ghost', onclick: () => go('artifact', { phaseId: p.id, artifactId: last.id }) }, 'Ver o resultado'));
     }
     if (active && inst.status === 'running') actions.push(U.gate(h('button', { class: 'btn small danger', onclick: () => act('phase.cancel', { demandId: d.id, phaseId: p.id }, 'Execução cancelada.') }, icon('stop', 12), 'Cancelar execução'), pe));
-    if (inst.status === 'review') actions.push(h('button', { class: `btn small${pa.ok ? '' : ' secondary'}`, onclick: () => go('artifact', { phaseId: p.id, artifactId: last.id }) }, pa.ok ? 'Revisar artefato' : 'Ver artefato'));
+    if (inst.status === 'review') actions.push(h('button', { class: `btn small${pa.ok ? ' cta' : ' secondary'}`, onclick: () => go('artifact', { phaseId: p.id, artifactId: last.id }) }, pa.ok ? 'Revisar artefato' : 'Ver artefato'));
     if (canEdit && last && (inst.status === 'review' || (inst.status === 'ready' && last)) && active && !lock) actions.push(U.gate(h('button', { class: 'btn small ghost', onclick: () => U.ui('editArtifact', { demandId: d.id, phaseId: p.id }) }, icon('edit', 12), 'Editar'), pe));
     if (DONE(inst.status) && stageIdx <= curIdx) actions.push(U.gate(h('button', { class: 'btn small ghost', 'data-tour': `reopen-${p.key}`, onclick: () => reopenPhase(d, p, stageIdx) }, icon('undo', 12), 'Devolver'), pa));
     if ((inst.status === 'approved' || inst.status === 'ready') && last) actions.push(h('button', { class: 'btn small ghost', onclick: () => go('artifact', { phaseId: p.id, artifactId: last.id }) }, inst.status === 'approved' ? 'Ver artefato' : 'Histórico'));
