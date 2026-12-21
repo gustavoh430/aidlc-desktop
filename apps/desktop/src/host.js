@@ -31,7 +31,7 @@ const strOuNull = (v) => (typeof v === 'string' ? v : null);
 
 function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, secrets, github, openExternal, reveal, storageDir, platform, git, fetch, getProvider, acquireProvider, spawnCommand, runPhaseJob, onUnauthorized }) {
   // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
-  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery', 'ui.turnsChanged', 'ui.openTeams']);
+  checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery', 'ui.turnsChanged', 'ui.openTeams', 'ui.confirmEdit']);
   let focusedDemand = null;
   let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
   let gitMessage = null;

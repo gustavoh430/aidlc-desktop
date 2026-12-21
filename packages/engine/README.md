@@ -22,3 +22,12 @@ npm test
 ```
 
 Resultado esperado: 86 testes, 0 falhas.
+
+## Modo agente (incremento 7)
+
+`src/edits.js` guarda as mudanças que o modelo pede por ferramenta (`escrever_arquivo`, `editar_arquivo`, `remover_arquivo`) num
+passo que aplica código. A ação é relativa ao repositório antes da fase; caminhos fora da raiz, `.git` e arquivos de segredo são
+recusados; no máximo 40 arquivos e 400 KB por passo. Cada mudança passa por `confirm`. Com `code.agent`, a pipeline liga as
+ferramentas e, depois de cada chamada ao modelo, põe as mudanças pendentes no rascunho (`changes.upsertBlocks` com a seção de
+código do passo). Daí em diante vale o caminho do formato de texto. `run-service` pergunta pela porta `ui.confirmEdit`
+(`'permitir' | 'todos' | 'recusar'`) quando a configuração `agentMode` está ligada.

@@ -214,6 +214,27 @@ function confirmarComando({ label, command, root, signal }) {
   return p.then((r) => r.response === 0, () => false);
 }
 
+// ui.confirmEdit (modo agente, incremento 7): o agente quer mudar um arquivo. Padrão "Recusar"; fechar a caixa ou
+// cancelar a execução (signal) valem como recusa. "Permitir todos" vale para o resto desta execução.
+// Só no e2e e fora do pacote: AIDLC_E2E_CONFIRM=gravar responde "Permitir" sozinho (registrado no log).
+const VERBO_EDICAO = { criar: 'criar', alterar: 'alterar', remover: 'remover' };
+function confirmarEdicao({ label, path: arquivo, action, lines, bytes, root, signal }) {
+  if (!app.isPackaged && process.env.AIDLC_E2E_CONFIRM === 'gravar') {
+    log('app', `[e2e] AIDLC_E2E_CONFIRM=gravar: edição ${action} ${arquivo} permitida sem diálogo`);
+    return Promise.resolve('permitir');
+  }
+  const ci = /^\.github\/workflows\//i.test(String(arquivo)) ? '\n\nAtenção: este arquivo roda no CI do repositório.' : '';
+  const tamanho = action === 'remover' ? '' : `\nTamanho: ${lines} linha(s), ${Math.max(1, Math.round(bytes / 1024))} KB`;
+  const opcoes = {
+    type: 'warning', title: TITULO, buttons: ['Permitir', 'Permitir todos nesta execução', 'Recusar'], defaultId: 2, cancelId: 2, noLink: true, signal,
+    message: `AI-DLC · ${label} quer ${VERBO_EDICAO[action] || 'mudar'} um arquivo (modo agente).`,
+    detail: `Arquivo: ${arquivo}\nPasta: ${root}${tamanho}\n\nA mudança fica pendente e, no fim do passo, entra no artefato e é gravada numa branch aidlc/…, como as demais mudanças da fase.${ci}`,
+  };
+  const pai = paiDialogo && !paiDialogo.isDestroyed() ? paiDialogo : win && !win.isDestroyed() ? win : null;
+  const p = pai ? dialog.showMessageBox(pai, opcoes) : dialog.showMessageBox(opcoes);
+  return p.then((r) => (r.response === 0 ? 'permitir' : r.response === 1 ? 'todos' : 'recusar'), () => 'recusar');
+}
+
 // ui.showWindow: mostra e foca a janela principal (a que o pedido do canal de controle quer ver).
 function mostrarJanela() {
   if (!win || win.isDestroyed()) return;
@@ -1483,6 +1504,7 @@ app.whenReady().then(() => {
     showChanges: abrirMudancas,
     accountChanged: () => { enviarConta(); aoMudarConta(); },
     confirmCommand: confirmarComando,
+    confirmEdit: confirmarEdicao,
     runEvent: createRunEventSink({ log, openLog: abrirLog, runInChat: () => config.settings().runInChat }),
     openChat: abrirChat,
     askPause: abrirPausa,

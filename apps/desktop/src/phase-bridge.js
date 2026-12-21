@@ -104,6 +104,12 @@ function createPhaseBridge({ fork }) {
               && ['criar', 'alterar', 'remover'].includes(f.action) && typeof f.content === 'string'));
             check(!Object.hasOwn(a, 'previous'));
             return h.applyLocal({ files: a.files });
+          case 'confirmEdit':
+            // Modo agente (incremento 7): só na execução em que o principal ligou o modo e que aplica código.
+            check(h.confirmEdit && ports.agent && ports.applies && a && typeof a.path === 'string'
+              && !badPath(a.path.replaceAll('\\', '/')) && ['criar', 'alterar', 'remover'].includes(a.action)
+              && Number.isSafeInteger(a.lines) && a.lines >= 0 && Number.isSafeInteger(a.bytes) && a.bytes >= 0);
+            return Promise.resolve(h.confirmEdit({ path: a.path, action: a.action, lines: a.lines, bytes: a.bytes }));
           case 'pause':
             check(typeof a?.name === 'string' && strings(a.applied));
             return h.pause(a);

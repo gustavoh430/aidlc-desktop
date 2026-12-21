@@ -156,3 +156,38 @@ test('queda cancela a seleção de modelo só do filho afetado', async () => {
   await assert.rejects(second, /cancelada/);
   assert.deepEqual(status, [true, false]);
 });
+
+// ---- Modo agente (incremento 7) ----
+test('confirmEdit: pergunta ao principal e devolve a resposta ao filho', async t => {
+  const { start, children, bridge } = fixture();
+  t.after(() => bridge.dispose());
+  const asked = [];
+  const run = start({ agent: true, applies: true, hooksFor: () => ({ async confirmEdit(req) { asked.push(req); return true; } }) });
+  const [child] = children;
+  child.emit('message', { job: child.sent.job, type: 'confirmEdit', id: 1, repo: null, args: [{ path: 'src/A.java', action: 'alterar', lines: 3, bytes: 40, extra: 'x' }] });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(asked, [{ path: 'src/A.java', action: 'alterar', lines: 3, bytes: 40 }]);
+  assert.deepEqual({ type: child.sent.type, id: child.sent.id, value: child.sent.value }, { type: 'reply', id: 1, value: true });
+  child.emit('message', { job: child.sent.job, type: 'result', value: { content: 'ok', model: 'f', steps: [] } });
+  await run;
+});
+
+for (const [nome, ports, args] of [
+  ['sem modo agente', { applies: true }, { path: 'a.txt', action: 'criar', lines: 1, bytes: 1 }],
+  ['fase que não aplica código', { agent: true }, { path: 'a.txt', action: 'criar', lines: 1, bytes: 1 }],
+  ['caminho fora da raiz', { agent: true, applies: true }, { path: '../a.txt', action: 'criar', lines: 1, bytes: 1 }],
+  ['caminho .git', { agent: true, applies: true }, { path: '.git/config', action: 'alterar', lines: 1, bytes: 1 }],
+  ['ação desconhecida', { agent: true, applies: true }, { path: 'a.txt', action: 'executar', lines: 1, bytes: 1 }],
+  ['números inválidos', { agent: true, applies: true }, { path: 'a.txt', action: 'criar', lines: -1, bytes: 1 }],
+]) {
+  test(`confirmEdit recusado: ${nome}`, async () => {
+    const { start, children } = fixture();
+    let asked = false;
+    const run = start({ ...ports, hooksFor: () => ({ async confirmEdit() { asked = true; return true; } }) });
+    const [child] = children;
+    child.emit('message', { job: child.sent.job, type: 'confirmEdit', id: 1, repo: null, args: [args] });
+    await assert.rejects(run, /inválid/);
+    assert.equal(asked, false);
+    assert.ok(child.killed);
+  });
+}

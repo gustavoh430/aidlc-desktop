@@ -10,6 +10,8 @@ const SETTINGS = Object.freeze({
     description: 'Usado com o provedor "cli". O prompt vai pela entrada padrão; {modelo} é trocado pelo modelo escolhido. Use o modo somente leitura da sua CLI. Predefinições: Codex (padrão) e Cursor (confira em cursor-agent --help se ele lê o prompt pela entrada padrão).' }),
   parallelApps: Object.freeze({ type: 'integer', default: 3, min: 1, max: 6, label: 'Aplicações em paralelo',
     description: 'Fases com "por-aplicacao: sim": quantos repositórios trabalham ao mesmo tempo.' }),
+  agentMode: Object.freeze({ type: 'boolean', default: false, label: 'Modo agente',
+    description: 'Nas fases que aplicam código, o agente muda os arquivos por ferramentas (escrever, editar, remover) em vez de escrever os blocos no artefato. Cada arquivo pede sua autorização; o resultado segue pela branch aidlc/…, a compilação, a pausa e o PR de sempre. Vale para Claude e GitHub Copilot; a CLI continua no formato de texto.' }),
   chatDetail: Object.freeze({ type: 'enum', default: 'resumo', values: Object.freeze(['resumo', 'completo']), label: 'Detalhe da execução',
     description: 'resumo: uma linha por passo; completo: também o texto gerado, no log da execução.' }),
   runInChat: Object.freeze({ type: 'boolean', default: true, label: 'Abrir o log da execução',

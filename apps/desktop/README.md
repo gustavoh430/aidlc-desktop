@@ -38,6 +38,16 @@ quando a execução das fases chegar ao app. A seção "Pasta de trabalho" (tamb
 pasta por squad. Cada tipo de página só aceita os seus comandos (`status`, `log`, `prefs`); a barra lateral e o painel nunca
 aceitam `type: 'host'`.
 
+## Modo agente (incremento 7)
+
+Configurações → **Modo agente** (desligado por padrão). Ligado, as fases que aplicam código (`ao-concluir: aplicar-no-workspace`)
+ganham as ferramentas `escrever_arquivo`, `editar_arquivo` e `remover_arquivo`. Cada arquivo abre uma caixa nativa com
+"Permitir", "Permitir todos nesta execução" e "Recusar" (o padrão; fechar a caixa ou cancelar a execução também recusa). Nada vai
+para o disco durante o passo: as mudanças ficam pendentes no processo da fase e, no fim do passo, entram no artefato como blocos
+de arquivo e seguem o caminho de sempre (branch `aidlc/…`, compilação, pausa e PR). A ponte só aceita o pedido `confirmEdit` numa
+execução em que o principal ligou o modo e que aplica código. No e2e fora do pacote, `AIDLC_E2E_CONFIRM=gravar` permite sem caixa.
+Desenho: `docs/superpowers/specs/2026-12-21-incremento-7-modo-agente-design.md`.
+
 ## Editor de documentos (somente leitura)
 
 "Abrir arquivo" de um artefato, `artifact.open` e o log de falha abrem uma janela de 1000x720 por documento (`shell/editor.html`,

@@ -151,7 +151,7 @@ function fakeAsLlm(provider, { onFallback } = {}) {
 }
 
 function makeService(o = {}) {
-  const seen = { logs: [], events: [], notify: [], confirms: [], pauses: [], closed: [], spawns: [], steps: [] };
+  const seen = { logs: [], events: [], notify: [], confirms: [], edits: [], pauses: [], closed: [], spawns: [], steps: [] };
   const values = Object.assign({ copilotGeneration: true, parallelApps: 3, chatDetail: 'resumo' }, o.settings);
   const provider = o.provider || fakeProvider(o.providerOpts);
   let svc;
@@ -159,6 +159,7 @@ function makeService(o = {}) {
     notify: (level, text, action) => seen.notify.push({ level, text, action }),
     runEvent: (ev) => seen.events.push(ev),
     confirmCommand: async (req) => { seen.confirms.push(req); return o.confirmCommand ? o.confirmCommand(req) : true; },
+    ...(o.confirmEdit ? { confirmEdit: async (req) => { seen.edits.push(req); return o.confirmEdit(req); } } : {}),
     askPause: (p) => { seen.pauses.push(p); setImmediate(() => (o.onPause ? o.onPause(p, svc, seen) : svc.decidePause(p.id, 'continue'))); },
     closePause: (id) => seen.closed.push(id),
   };
@@ -536,4 +537,115 @@ test('run: não persiste branch inventada em checkpoint ou resultado para uso na
     if (failed) await assert.rejects(svc.run(s, d.id, impl.id, hooks), e => e.message === 'falha' && !e.checkpoint);
     else await assert.rejects(svc.run(s, d.id, impl.id, hooks), /branch inválida/);
   }
+});
+
+// ---- Modo agente (incremento 7) ----
+
+/** Como `implementacao`, mas os arquivos mudam por ferramenta quando o passo tem as ferramentas de edição. */
+function agente(log) {
+  return async (messages, tools) => {
+    const p = messages[1];
+    const names = tools ? tools.defs.map((d) => d.name) : [];
+    log.push({ prompt: p, names });
+    const edita = names.includes('escrever_arquivo');
+    if (edita && /Skill a aplicar agora: Implementar mudança/.test(p)) {
+      log.push({ out: await tools.invoke('editar_arquivo', { caminho: 'src/Tela.kt', trecho_atual: 'class Tela', trecho_novo: 'class Tela { val limite = 1000 }\n// fim' }) });
+      log.push({ out: await tools.invoke('ler_arquivo', { caminho: 'src/Tela.kt' }) });
+      return '## Rastreabilidade\n\n| T-02 | HU-01 / CA-01.1 | src/Tela.kt | testes da tarefa |\n\n## Código de produção\n\nA tela mostra o limite (mudança por ferramenta).\n';
+    }
+    if (edita && /Skill a aplicar agora: Escrever testes/.test(p)) {
+      log.push({ out: await tools.invoke('escrever_arquivo', { caminho: 'test/TelaTest.kt', conteudo: 'class TelaTest\n' }) });
+      return '## Testes automatizados\n\nUm teste para o CA-01.1.\n';
+    }
+    if (edita && !/Skill a aplicar agora/.test(p)) { // agente: rascunho sem blocos
+      const doc = await implementacao(messages, null);
+      return doc.replace(/### `[^`]+` \((criar|alterar)\)\n```\w*\n[^`]*```\n?/g, '');
+    }
+    return implementacao(messages, tools);
+  };
+}
+
+test('modo agente: o agente muda o código por ferramenta, a pessoa autoriza cada arquivo e os blocos entram no artefato', async () => {
+  const { s, d, impl } = atImplementation(SD_SEM_APPS);
+  const root = gitRepo({ 'src/Tela.kt': 'class Tela\n' });
+  const log = [];
+  const { svc, seen, hooks } = makeService({ state: s, root, settings: { agentMode: true }, providerOpts: { respond: agente(log) }, confirmEdit: () => 'permitir' });
+  const r = await svc.run(s, d.id, impl.id, hooks);
+  assert.ok(!r.failure, r.failure && r.failure.reason);
+  assert.deepEqual(seen.edits.map((e) => [e.path, e.action]), [['src/Tela.kt', 'alterar'], ['test/TelaTest.kt', 'criar']]);
+  assert.ok(seen.edits.every((e) => e.root === root && typeof e.lines === 'number' && e.signal));
+  assert.ok(log.some((l) => l.out && /versão pendente deste passo[\s\S]*\/\/ fim/.test(l.out)), 'ler_arquivo vê o pendente');
+  assert.ok(log.some((l) => l.prompt && /modo agente/.test(l.prompt)), 'o prompt explica as ferramentas');
+  // os blocos entram nas seções de código e de testes
+  const prod = r.content.indexOf('## Código de produção');
+  const tst = r.content.indexOf('## Testes automatizados');
+  const blocoTela = r.content.indexOf('### `src/Tela.kt` (alterar)');
+  const blocoTeste = r.content.indexOf('### `test/TelaTest.kt` (criar)');
+  assert.ok(prod >= 0 && blocoTela > prod && blocoTela < tst, 'bloco da tela na seção de código');
+  assert.ok(blocoTeste > tst, 'bloco do teste na seção de testes');
+  // gravado na branch aidlc/…, nunca na main
+  const applied = seen.events.filter((e) => e.type === 'applied');
+  assert.ok(applied.length >= 2);
+  const branch = applied[applied.length - 1].branch;
+  assert.match(branch, /^aidlc\//);
+  assert.equal(fs.readFileSync(path.join(root, 'src/Tela.kt'), 'utf8'), 'class Tela { val limite = 1000 }\n// fim\n');
+  assert.equal(fs.readFileSync(path.join(root, 'test/TelaTest.kt'), 'utf8'), 'class TelaTest\n');
+  assert.equal(sh(root, 'show', 'main:src/Tela.kt'), 'class Tela');
+  // rastro no log e nos eventos
+  assert.ok(seen.events.some((e) => e.type === 'edit' && e.path === 'src/Tela.kt' && !e.refused));
+  assert.ok(execucao(seen).some((l) => /modo agente/.test(l)));
+  assert.ok(seen.events.some((e) => e.type === 'plan' && e.agent === true));
+});
+
+test('modo agente: "todos" autoriza o resto da execução; recusa não grava nada', async () => {
+  {
+    const { s, d, impl } = atImplementation(SD_SEM_APPS);
+    const root = gitRepo({ 'src/Tela.kt': 'class Tela\n' });
+    const { svc, seen, hooks } = makeService({ state: s, root, settings: { agentMode: true }, providerOpts: { respond: agente([]) }, confirmEdit: () => 'todos' });
+    await svc.run(s, d.id, impl.id, hooks);
+    assert.equal(seen.edits.length, 1, 'só a primeira pergunta');
+    assert.equal(seen.events.filter((e) => e.type === 'edit' && !e.refused).length, 2);
+  }
+  {
+    const { s, d, impl } = atImplementation(SD_SEM_APPS);
+    const root = gitRepo({ 'src/Tela.kt': 'class Tela\n' });
+    const log = [];
+    const { svc, seen, hooks } = makeService({ state: s, root, settings: { agentMode: true }, providerOpts: { respond: agente(log) }, confirmEdit: () => 'recusar' });
+    try { await svc.run(s, d.id, impl.id, hooks); } catch (e) { assert.match(e.message, /não pôde aplicar|nenhum arquivo/); }
+    assert.ok(seen.edits.length >= 1);
+    assert.ok(log.some((l) => l.out && /não autorizou/.test(l.out)));
+    // o que foi recusado nunca chega ao repositório (o falso ainda escreve blocos de texto nas correções)
+    const recusados = new Set(seen.events.filter((e) => e.type === 'edit' && e.refused).map((e) => e.path));
+    assert.ok(recusados.has('src/Tela.kt'));
+    assert.equal(fs.readFileSync(path.join(root, 'src/Tela.kt'), 'utf8'), 'class Tela\n');
+    assert.ok(seen.events.filter((e) => e.type === 'applied').every((e) => e.files.every((f) => f.path !== 'src/Tela.kt')));
+    assert.ok(seen.events.some((e) => e.type === 'edit' && e.refused));
+  }
+});
+
+test('modo agente: desligado (padrão) ou sem a porta confirmEdit, nenhuma ferramenta de edição aparece', async () => {
+  for (const o of [{ settings: {}, confirmEdit: () => 'permitir' }, { settings: { agentMode: true } }]) {
+    const { s, d, impl } = atImplementation(SD_SEM_APPS);
+    const root = gitRepo({ 'src/Tela.kt': 'class Tela\n' });
+    const log = [];
+    const { svc, seen, hooks } = makeService({ state: s, root, providerOpts: { respond: agente(log) }, ...o });
+    const r = await svc.run(s, d.id, impl.id, hooks);
+    assert.ok(log.every((l) => !l.names || !l.names.includes('escrever_arquivo')));
+    assert.equal(seen.edits.length, 0);
+    assert.match(r.content, /### `src\/Tela\.kt` \(alterar\)/, 'segue o formato de texto de sempre');
+  }
+});
+
+test('modo agente: cancelar com a caixa aberta cancela a execução sem gravar', async () => {
+  const { s, d, impl } = atImplementation(SD_SEM_APPS);
+  const root = gitRepo({ 'src/Tela.kt': 'class Tela\n' });
+  let canceled = false;
+  let fechou = false;
+  const confirmEdit = async (req) => { canceled = true; await new Promise((res) => req.signal.addEventListener('abort', res)); fechou = true; return 'permitir'; };
+  const { svc, seen, hooks } = makeService({ state: s, root, settings: { agentMode: true }, providerOpts: { respond: agente([]) }, confirmEdit, isCanceled: () => canceled });
+  await assert.rejects(svc.run(s, d.id, impl.id, hooks), /cancelada/);
+  await sleep(400); // a caixa é avisada pelo sinal da execução
+  assert.ok(fechou, 'a caixa recebeu o aviso para fechar');
+  assert.equal(seen.events.filter((e) => e.type === 'applied').length, 0);
+  assert.equal(fs.readFileSync(path.join(root, 'src/Tela.kt'), 'utf8'), 'class Tela\n');
 });
