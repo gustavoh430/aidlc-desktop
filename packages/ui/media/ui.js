@@ -1,9 +1,22 @@
 /* Utilitários compartilhados pelas webviews. Renderização só com DOM + textContent (sem innerHTML). */
 (function () {
   'use strict';
-  const vscode = acquireVsCodeApi();
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const SVG_TAGS = new Set(['svg', 'circle', 'path', 'rect', 'g', 'line', 'polyline']);
+
+  /**
+   * Incremento 12: uma tela montável. `root` recebe a tela; `layer`, o toast, o leitor de tela, a faixa de gravação e os
+   * diálogos; `api` = { postMessage, getState, setState, onMessage }. Nada aqui usa document.body, #app nem acquireVsCodeApi.
+   * `scroller` é quem rola (na página isolada, o documento; na bancada, a área). `idPrefix` separa IDs auxiliares por área.
+   */
+  function createApp(opts) {
+  const { root, api, layer } = opts;
+  const pane = opts.pane;
+  const vscode = api;
+  const scroller = opts.scroller || root;
+  const idPrefix = opts.idPrefix || '';
+  // Onde procurar o que a tela desenhou (botões, progresso, rolagens): a área inteira, com a camada.
+  const scope = layer.contains(root) ? layer : (root.parentElement && root.parentElement.contains(layer) ? root.parentElement : root);
 
   const App = {
     view: null,
@@ -117,7 +130,7 @@
     const inst = d && d.phases.find((p) => p.phaseId === msg.phaseId);
     if (inst && inst.status === 'running') inst.run = msg.run;
     const base = `${msg.demandId}|${msg.phaseId}`;
-    document.querySelectorAll('[data-prog]').forEach((el) => {
+    scope.querySelectorAll('[data-prog]').forEach((el) => {
       const k = el.dataset.prog;
       if (k === `${base}|phase`) updateProgressEl(el, msg.run.progress >= 100 ? 'done' : 'running', msg.run.progress);
       else if (k.startsWith(`${base}|`)) {
@@ -183,7 +196,7 @@
   // um indicador e fica desabilitado até a resposta; se a tela for redesenhada no meio, o botão novo com o
   // mesmo texto continua ocupado. Sem botão (ação vinda de uma janela de confirmação), aparece um aviso no topo.
   let lastPress = null;
-  document.addEventListener('click', (e) => {
+  scope.addEventListener('click', (e) => {
     const b = e.target && e.target.closest ? e.target.closest('button') : null;
     if (b) lastPress = { el: b, label: (b.dataset.label || b.textContent || '').trim(), at: Date.now() };
   }, true);
@@ -199,7 +212,7 @@
     b.prepend(h('span', { class: 'spin', 'aria-hidden': 'true' }));
   }
   function clearBusy(label) {
-    document.querySelectorAll('button.is-busy').forEach((b) => {
+    scope.querySelectorAll('button.is-busy').forEach((b) => {
       if (b.dataset.label !== label) return;
       b.classList.remove('is-busy');
       b.removeAttribute('aria-busy');
@@ -209,17 +222,17 @@
     });
   }
   function busyBar() {
-    let bar = document.getElementById('busy-bar');
+    let bar = layer.querySelector(':scope > .busy-bar');
     const global = [...busy.values()].some((l) => !l);
     if (!global) { if (bar) bar.remove(); return; }
     if (!bar) {
-      bar = h('div', { id: 'busy-bar', role: 'status' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Gravando no repositório…');
-      document.body.appendChild(bar);
+      bar = h('div', { class: 'busy-bar', role: 'status' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Gravando no repositório…');
+      layer.appendChild(bar);
     }
   }
   function markBusy() {
     const labels = new Set([...busy.values()].filter(Boolean));
-    if (labels.size) document.querySelectorAll('button').forEach((b) => { const t = (b.dataset.label || b.textContent || '').trim(); if (labels.has(t)) setBusy(b, t); });
+    if (labels.size) scope.querySelectorAll('button').forEach((b) => { const t = (b.dataset.label || b.textContent || '').trim(); if (labels.has(t)) setBusy(b, t); });
     busyBar();
   }
   function beginBusy() {
@@ -258,8 +271,7 @@
   }
   function ui(command, extra) { vscode.postMessage(Object.assign({ type: 'ui', command }, extra || {})); }
 
-  window.addEventListener('message', (ev) => {
-    const m = ev.data;
+  api.onMessage((m) => {
     if (!m || typeof m !== 'object') return;
     if (m.type === 'state') {
       App.view = m.view;
@@ -289,12 +301,12 @@
     let sel = null;
     try { sel = id && active.selectionStart !== undefined ? [active.selectionStart, active.selectionEnd] : null; } catch (e) { sel = null; }
     const scrolls = {};
-    document.querySelectorAll('[data-scroll]').forEach((el) => { scrolls[el.dataset.scroll] = el.scrollTop; });
-    const y = window.scrollY;
+    scope.querySelectorAll('[data-scroll]').forEach((el) => { scrolls[el.dataset.scroll] = el.scrollTop; });
+    const y = scroller.scrollTop;
     App.render();
     markBusy();
-    document.querySelectorAll('[data-scroll]').forEach((el) => { if (scrolls[el.dataset.scroll]) el.scrollTop = scrolls[el.dataset.scroll]; });
-    window.scrollTo(0, y);
+    scope.querySelectorAll('[data-scroll]').forEach((el) => { if (scrolls[el.dataset.scroll]) el.scrollTop = scrolls[el.dataset.scroll]; });
+    scroller.scrollTop = y;
     if (id) {
       const el = document.getElementById(id);
       if (el) { el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) { try { el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* tipo sem seleção */ } } }
@@ -303,13 +315,24 @@
   }
 
   // ---------- Toast, leitor de tela e diálogos ----------
+  // #toast e #sr: os da página isolada; na bancada, criados na camada da área (o ID só se ainda não existir na página).
+  function auxiliar(id, attrs) {
+    let el = layer.querySelector(`[data-aux="${id}"]`) || (layer.ownerDocument.body === layer ? layer.ownerDocument.getElementById(id) : null);
+    if (!el) {
+      el = h('div', Object.assign({ 'data-aux': id }, attrs));
+      const livre = !layer.ownerDocument.getElementById(idPrefix + id);
+      if (livre) el.id = idPrefix + id;
+      layer.appendChild(el);
+    }
+    return el;
+  }
   function toast(text, error) {
-    const box = document.getElementById('toast');
+    const box = auxiliar('toast', { class: 'toast-box', role: 'status', 'aria-live': 'polite' });
     const t = h('div', { class: `toast${error ? ' error' : ''}` }, icon(error ? 'circle-x' : 'circle-check'), h('span', {}, text));
     box.appendChild(t);
     setTimeout(() => t.remove(), error ? 6000 : 3000);
   }
-  function sr(text) { const el = document.getElementById('sr'); if (el) { el.textContent = ''; setTimeout(() => { el.textContent = text; }, 30); } }
+  function sr(text) { const el = auxiliar('sr', { class: 'sr-only', 'aria-live': 'polite' }); if (el) { el.textContent = ''; setTimeout(() => { el.textContent = text; }, 30); } }
 
   /** Diálogo modal (elemento <dialog>, com foco preso). `body` pode ser função que recebe o objeto de valores. */
   function dialog({ title, body, okLabel, okClass, cancelLabel, validate }) {
@@ -330,7 +353,7 @@
           h('button', { class: 'btn secondary', type: 'button', onclick: () => { dlg.close(); dlg.remove(); resolve(null); } }, cancelLabel || 'Cancelar'),
           okBtn)));
       dlg.addEventListener('cancel', () => { dlg.remove(); resolve(null); });
-      document.body.appendChild(dlg);
+      layer.appendChild(dlg);
       dlg.showModal();
     });
   }
@@ -532,9 +555,13 @@
     return h('div', { class: 'local-banner' }, icon('info', 12), h('span', {}, text || 'Teams simulado · as mensagens aparecem na janela Teams simulado'));
   }
 
-  window.UI = {
+  return {
+    pane, root, layer, scope, scroller, api, idPrefix, onMessage: (fn) => api.onMessage(fn), scrollTop: () => { scroller.scrollTop = 0; },
     App, h, icon, ring, progressView, phaseStatus, PHASE_STATUS, warningsOf, signalTip, failureTip, send, act, ui, toast, sr, dialog, confirm, field, input, select,
     rerender, saveUi, init, role, roleKey, agentById, skillById, itemName, workflowById, latest, versionOf, flatten, phaseName,
     me, fmtDate, uuid, ORIGIN, S, hhmm, lockOf, repoBadge, tag, repoFlow, checkList, repoBanner, localBanner, can, gate, turnOf, turnLine,
   };
+  }
+
+  window.UI = { createApp };
 })();

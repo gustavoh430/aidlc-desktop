@@ -1,7 +1,8 @@
 /* Painel amplo: onboarding, workflows (editor, seletor, publicação), catálogo, marketplace, configurações. */
-(function () {
+// Incremento 12: tela montável. Na página isolada o boot.js chama esta função; na bancada, o workbench.js.
+window.AidlcScreens = window.AidlcScreens || {};
+window.AidlcScreens.panel = function mount(U) {
   'use strict';
-  const U = window.UI;
   const { App, h, icon, act, S } = U;
   const ui = App.ui;
   ui.screen = ui.screen || 'workflows';
@@ -18,7 +19,7 @@
     if (p.obStep) { ui.ob.step = p.obStep; ui.ob.errors = {}; delete p.obStep; } // 0.13.0: tour do cadastro abre o passo certo
     Object.assign(ui, { screen }, p);
     U.rerender();
-    window.scrollTo(0, 0);
+    U.scrollTop();
   }
   App.onNavigate = (screen, params) => go(screen, params);
   App.onState = () => {
@@ -34,7 +35,7 @@
   const errFor = (errors, k) => (errors && errors[k]) || null;
 
   function render() {
-    const root = document.getElementById('app');
+    const root = U.root;
     const pending = App.view.setupRequired;
     if (pending && ui.screen !== 'help') ui.screen = 'onboarding'; // a Ajuda fica aberta mesmo com a squad pendente
     const screens = { onboarding, workflows, editor, catalog, marketplace, createItem, settings, help: () => U.helpView(ui.helpFrom) };
@@ -1076,4 +1077,4 @@
   }
 
   U.init(render);
-})();
+};
