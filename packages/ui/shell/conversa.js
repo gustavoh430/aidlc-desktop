@@ -4,7 +4,8 @@
   telas.conversa=function({root,api}){
     const h=window.UI.panel.h;
     const markdown=window.PacoMarkdown;
-    const post=(command,args={})=>api.postMessage({type:'host',command,...args});
+    let sequence=0, turnId=null, optionsId=null;
+    const post=(command,args={})=>{const requestId=String(++sequence);if(command==='conversaEnviar')turnId=requestId;if(command==='conversaOpcoes')optionsId=requestId;api.postMessage({type:'host',command,requestId,...args});};
     const title=h('strong',{id:'conversa-titulo'},'Chat');
     const nova=h('button',{id:'conversa-nova',class:'btn ghost',type:'button'},'Nova');
     const rename=h('button',{class:'btn ghost',type:'button',title:'Renomear conversa'},'Renomear');
@@ -102,7 +103,7 @@
       }
       if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendQuestion();}
     });
-    root.addEventListener('keydown',event=>{if(event.key==='Escape'&&busy&&current)post('conversaParar',{conversationId:current});});
+    root.addEventListener('keydown',event=>{if(event.key==='Escape'&&busy)sendQuestion();});
     send.onclick=sendQuestion;
     nova.onclick=()=>post('conversaNova');
     rename.onclick=()=>{
@@ -124,6 +125,9 @@
     };
     history.onchange=()=>{if(history.value)post('conversaAbrir',{conversationId:history.value});};
     api.onMessage(event=>{
+      if(event.type==='conversa.opcoes'&&event.requestId!==optionsId)return;
+      if(['conversa.delta','conversa.fim','conversa.aviso'].includes(event.type)&&event.requestId!==turnId)return;
+      if(event.type==='conversa.erro'&&event.turn&&event.requestId!==turnId)return;
       if(event.type==='conversa.lista'){
         history.replaceChildren(h('option',{value:''},'Histórico'),...(event.items||[]).map(x=>h('option',{value:x.id},x.title)));history.value=current||'';
       }else if(event.type==='conversa.aberta'){
@@ -139,7 +143,7 @@
       }else if(event.type==='conversa.erro'){
         if(event.turn&&event.conversationId===current){
           state(false);stream?.remove();stream=null;
-          if(requestDraft && ['NO_PROVIDER','CANCELED','BAD_INPUT'].includes(event.code)){input.value=requestDraft.text;selected=requestDraft.context;renderChips();list.lastElementChild?.remove();}
+          if(requestDraft && event.stored===false){input.value=requestDraft.text;selected=requestDraft.context;renderChips();list.lastElementChild?.remove();}
           requestDraft=null;
         }
         error(event.message);

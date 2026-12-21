@@ -326,7 +326,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     }
     if (msg.command === 'openArtifactFile') await artifacts.open(msg.demandId, msg.phaseId);
     else if (msg.command === 'openFailureLog') await artifacts.openFailureLog(msg.demandId, msg.phaseId);
-    else await artifacts.edit(msg.demandId, msg.phaseId); // editArtifact e publishArtifact
+    else { focusedDemand = msg.demandId; focusedPhase = msg.phaseId; await artifacts.edit(msg.demandId, msg.phaseId); } // editArtifact e publishArtifact
     return undefined;
   }
 

@@ -12,6 +12,7 @@ function validarConversa(msg) {
   if (!msg || msg.type !== 'host' || 'action' in msg || !commands.has(msg.command)) return invalid();
   const cmd = msg.command;
   const args = {};
+  if (msg.requestId !== undefined) { if (!str(msg.requestId,64)) return invalid(); args.requestId = msg.requestId; }
   if (cmd === 'conversaEnviar') {
     if (!str(msg.text,8000) || !['perguntar','agente'].includes(msg.mode) || !Array.isArray(msg.context) || msg.context.length > 10 || !msg.context.every(contextItem)) return invalid();
     if (msg.conversationId !== undefined && !str(msg.conversationId,64)) return invalid();

@@ -9,7 +9,8 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
 
   async function run(request, callbacks = {}) {
     const { conversationId: id, text } = request;
-    const onError = value => callbacks.onError?.(value);
+    let stored = false;
+    const onError = value => callbacks.onError?.({...value, stored});
     if (typeof text !== 'string' || !text.trim()) return onError(error('BAD_INPUT', 'Escreva uma mensagem.'));
     if (active.has(id)) return onError(error('BUSY', 'A conversa já está respondendo.'));
     if (!store.get(id)) return onError(error('NOT_FOUND', 'Conversa não encontrada.'));
@@ -26,7 +27,6 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
       Promise.resolve(promise).then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
     });
     const timer = setTimeout(() => controller.abort(), 180000);
-    let stored = false;
     try {
       try {
         lease = leaseProvider();
@@ -53,7 +53,9 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
       const system = 'Você é o agente do PACO. Responda em pt-BR, direto. Ferramentas disponíveis: ' + (tools?.defs.map(t => t.name).join(', ') || 'nenhuma');
       const llm = asLlm(lease.provider);
       const selected = await llm.pickModel(request.model || model(), signal);
-      const result = await llm.stream(selected, buildMessages({system,context,history,question:text}), (_, chunk) => {
+      const messages = buildMessages({system,context,history,question:text});
+      if (!context.cut && context.text && !messages[1].includes(context.text)) callbacks.onNotice?.('Parte do contexto foi cortada para caber no limite.');
+      const result = await llm.stream(selected, messages, (_, chunk) => {
         if (!live()) return;
         partial += chunk;
         callbacks.onDelta?.(chunk);

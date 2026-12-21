@@ -1043,7 +1043,7 @@ async function tratarConversa(msg) {
   if (!parsed.ok) return;
   const { cmd, args } = parsed;
   const { chatStore: store, chatService: service } = host;
-  const emit = (type, data = {}) => paraBancada('conversa', { type, ...data });
+  const emit = (type, data = {}) => paraBancada('conversa', { type, requestId: args.requestId, ...data });
   const list = () => emit('conversa.lista', { items: store.list() });
   const show = conversation => emit('conversa.aberta', { conversation });
   const fail = (message, code = 'CHAT_ERROR') => emit('conversa.erro', { conversationId: args.conversationId, code, message });
