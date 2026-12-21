@@ -1,0 +1,112 @@
+/*
+ * PACO design tokens - extracted from the PACO | Agent Workspace home screen.
+ * Authored units are kept: sizes/spacing/radii are authored in px; root font size is 16px.
+ * Single light theme: the source declares no prefers-color-scheme block and no theme selector.
+ */
+:root {
+  /* Palette - 8 core colors */
+  --bg-primary: #F5F5F4;
+  --surface: #FFFFFF;
+  --text-primary: #14171B;
+  --text-secondary: #6C7177;
+  --border: #E2E2DF;
+  --accent: #C7203F;
+  --success: #287957;
+  --warning: #9B6B18;
+
+  /* Palette - long tail (flagged for cleanup: real roles, but beyond the 5-8 core) */
+  --bg-secondary: #F8F8F6;
+  --text-body: #292B2F;
+  --text-tertiary: #7A8793;
+  --border-strong: #C9C9C5;
+  --border-hover: #B5B3AB;
+  --accent-soft: #FFF1F3;
+  --accent-hover: #991B35;
+  --success-soft: #EBF5EF;
+  --warning-soft: #FBF5E8;
+  --danger: #B42318;
+  --danger-soft: #FEF3F2;
+  --surface-inverse: var(--text-primary);
+  --text-inverse: var(--surface);
+  --surface-inverse-soft: #252B32;
+  --surface-inverse-hover: #333333;
+  --text-inverse-secondary: #A8A9AE;
+  --text-inverse-tertiary: #9B9CA2;
+  --accent-on-inverse: #FF7590;
+  --info-on-inverse: #84A7E8;
+  --connector-gradient: linear-gradient(90deg, #C7203F 0%, #666B70 100%);
+
+  /* Typography (authored in px, root 16px) */
+  --font-body: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  --font-heading: var(--font-body);
+  --font-mono: 'IBM Plex Mono', Consolas, monospace;
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-base: 14px;
+  --text-lg: 15px;
+  --text-xl: 16px;
+  --text-2xl: 24px;
+  --text-3xl: 34px;
+  --text-4xl: clamp(30px, 3.8vw, 44px);
+  --text-display: clamp(43px, 5.3vw, 77px);
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* Spacing (base 4px; 6px and 10px also occur on the source) */
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 8px;
+  --space-4: 10px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 20px;
+  --space-8: 24px;
+  --space-9: 28px;
+  --space-10: 32px;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 18px;
+  --radius-3xl: 24px;
+  --radius-4xl: 26px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px rgba(31, 42, 53, 0.05);
+  --shadow-md: 0 8px 22px rgba(31, 42, 53, 0.08);
+  --shadow-lg: 0 8px 28px rgba(31, 42, 53, 0.1);
+  --shadow-composer: 0 1px 2px rgba(23, 23, 23, 0.03), 0 12px 32px -16px rgba(23, 23, 23, 0.14);
+  --shadow-float: 0 20px 40px -24px rgba(23, 23, 23, 0.3);
+  --shadow-ring-accent: 0 0 0 6px var(--accent-soft);
+
+  /* Motion */
+  --duration-hover: 120ms;
+  --duration-fast: 150ms;
+  --duration-glyph: 160ms;
+  --duration-exit: 180ms;
+  --duration-base: 220ms;
+  --duration-enter: 240ms;
+  --duration-slow: 320ms;
+  --duration-stagger: 40ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-accelerate: cubic-bezier(0.3, 0, 1, 1);
+  --ease-pop: cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-enter: var(--duration-enter) var(--ease-out);
+  --transition-exit: var(--duration-exit) var(--ease-accelerate);
+  --transition-glyph: var(--duration-glyph) var(--ease-out);
+
+  /* Layout */
+  --layout-sidebar-width: 264px;
+  --layout-topbar-height: 60px;
+  --layout-content-max: 1440px;
+}
