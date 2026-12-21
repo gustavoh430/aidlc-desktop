@@ -12,6 +12,7 @@ const appsMod = require('../core/apps');
 const lc = require('../core/lifecycle');
 const repoMod = require('../git/repo');
 const { checkPorts } = require('./ports');
+const { badFreeCommand } = require('../codebase');
 
 const POLL_MS = 200;
 const COMMAND_TIMEOUT_MS = 15 * 60 * 1000;
@@ -138,10 +139,12 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
   }
 
   /** "executar-comando": só comandos da lista do item, com confirmação da pessoa (uma vez por comando e execução). */
-  function commandRunner(root, label, lg, ev, isCanceled, signal) {
+  function commandRunner(root, label, lg, ev, isCanceled, signal, { livre = false } = {}) {
     const allowed = new Set();
     return async (cmd) => {
       if (isCanceled()) throw new Error('cancelada');
+      // Incremento 8: o comando livre vem do modelo; o formato é conferido aqui de novo, antes da caixa.
+      if (livre && badFreeCommand(cmd)) { lg(`comando livre inválido: ${badFreeCommand(cmd)}`); return { refused: true, code: null }; }
       if (!allowed.has(cmd)) {
         const ac = new AbortController();
         const abort = () => ac.abort();
@@ -149,12 +152,12 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
         const watch = setInterval(() => { if (isCanceled()) ac.abort(); }, POLL_MS);
         const aborted = new Promise((r) => ac.signal.addEventListener('abort', () => r(false), { once: true }));
         let ok = false;
-        try { ok = await Promise.race([Promise.resolve(ui.confirmCommand({ label, command: cmd, root, signal: ac.signal })), aborted]); } catch (e) { ok = false; } finally { clearInterval(watch); signal.removeEventListener('abort', abort); }
+        try { ok = await Promise.race([Promise.resolve(ui.confirmCommand(livre ? { label, command: cmd, root, signal: ac.signal, livre: true } : { label, command: cmd, root, signal: ac.signal })), aborted]); } catch (e) { ok = false; } finally { clearInterval(watch); signal.removeEventListener('abort', abort); }
         if (isCanceled()) throw new Error('cancelada');
-        if (ok !== true) { lg(`comando recusado: ${cmd}`); ev({ type: 'command', command: cmd, refused: true }); return { refused: true, code: null }; }
+        if (ok !== true) { lg(`comando${livre ? ' livre' : ''} recusado: ${cmd}`); ev(Object.assign({ type: 'command', command: cmd, refused: true }, livre ? { free: true } : {})); return { refused: true, code: null }; }
         allowed.add(cmd);
       }
-      ev({ type: 'command', command: cmd, start: true });
+      ev(Object.assign({ type: 'command', command: cmd, start: true }, livre ? { free: true } : {}));
       lg(`$ ${cmd}  (em ${root})`);
       const t0 = Date.now();
       const r = await runCmd(buildMod.shellCommand(cmd, plat), { cwd: root, timeout: COMMAND_TIMEOUT_MS, maxOutput: COMMAND_OUTPUT_MAX, signal, isCanceled });
@@ -225,6 +228,7 @@ function createRunService({ engine, asLlm, getProvider, settings, ui, log, git =
       const ev = (e) => emit(tag ? Object.assign({ app: tag }, e) : e);
       const h = {
         runCommand: root && commandRunner(root, tag ? `${label} · ${tag}` : label, lg, ev, isCanceled, signal),
+        runFreeCommand: root && agent ? commandRunner(root, tag ? `${label} · ${tag}` : label, lg, ev, isCanceled, signal, { livre: true }) : undefined,
         confirmEdit: root && agent ? editConfirmer(root, tag ? `${label} · ${tag}` : label, lg, ev, isCanceled, signal) : undefined,
         onTool: (n, inp) => { lg(`${n} ${JSON.stringify(inp || {}).slice(0, 160)}`); ev({ type: 'tool', name: n, input: inp || {} }); },
         onStep: (i, status, progress) => {

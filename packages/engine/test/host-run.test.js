@@ -649,3 +649,50 @@ test('modo agente: cancelar com a caixa aberta cancela a execução sem gravar',
   assert.equal(seen.events.filter((e) => e.type === 'applied').length, 0);
   assert.equal(fs.readFileSync(path.join(root, 'src/Tela.kt'), 'utf8'), 'class Tela\n');
 });
+
+// ---- Incremento 8: comando livre ----
+test('modo agente: comando livre pede autorização, vê as mudanças pendentes já gravadas e não falha o passo', async () => {
+  const { s, d, impl } = atImplementation(SD_SEM_APPS);
+  const root = gitRepo({ 'src/Tela.kt': 'class Tela\n' });
+  const log = [];
+  const vistos = [];
+  const respond = async (messages, tools) => {
+    const p = messages[1];
+    const names = tools ? tools.defs.map((x) => x.name) : [];
+    if (names.includes('executar_comando_livre') && /Skill a aplicar agora: Implementar mudança/.test(p)) {
+      log.push(await tools.invoke('escrever_arquivo', { caminho: 'src/Tela.kt', conteudo: 'class Tela { val v = 2 }\n' }));
+      log.push(await tools.invoke('executar_comando_livre', { comando: 'cat src/Tela.kt' }));
+      log.push(await tools.invoke('executar_comando_livre', { comando: 'rm -rf build' }));
+      return '## Rastreabilidade\n\n| T-02 | HU-01 | src/Tela.kt | x |\n\n## Código de produção\n\nMudança por ferramenta.\n';
+    }
+    return agente([])(messages, tools);
+  };
+  const spawnCommand = async (cmd, opts) => {
+    vistos.push({ cmd, conteudo: fs.readFileSync(path.join(opts.cwd, 'src/Tela.kt'), 'utf8'), branch: sh(opts.cwd, 'branch', '--show-current') });
+    return /cat /.test(cmd) ? { code: 1, output: 'saída do comando' } : { code: 0, output: 'ok' };
+  };
+  const confirmCommand = (req) => !(req.livre && /rm -rf/.test(req.command));
+  const { svc, seen, hooks } = makeService({ state: s, root, settings: { agentMode: true }, providerOpts: { respond }, confirmEdit: () => 'permitir', confirmCommand, spawnCommand });
+  const r = await svc.run(s, d.id, impl.id, hooks);
+  assert.ok(!r.failure, r.failure && r.failure.reason);
+  const cat = vistos.find((v) => /cat src\/Tela\.kt/.test(v.cmd));
+  assert.ok(cat, 'o comando autorizado rodou');
+  assert.equal(cat.conteudo, 'class Tela { val v = 2 }\n', 'o comando viu a mudança pendente, já gravada');
+  assert.match(cat.branch, /^aidlc\//);
+  assert.ok(!vistos.some((v) => /rm -rf/.test(v.cmd)), 'o recusado não rodou');
+  assert.ok(seen.confirms.some((c) => c.livre === true && c.command === 'cat src/Tela.kt'));
+  assert.ok(log.some((l) => /código de saída: 1/.test(l)));
+  assert.ok(log.some((l) => /não autorizou rodar "rm -rf build"/.test(l)));
+  assert.ok(seen.events.some((e) => e.type === 'command' && e.free && e.refused));
+  assert.ok(r.commands.some((c) => c.free && c.command === 'cat src/Tela.kt'));
+  assert.match(r.content, /### `src\/Tela\.kt` \(alterar\)/);
+});
+
+test('modo agente desligado: nenhum comando livre', async () => {
+  const { s, d, impl } = atImplementation(SD_SEM_APPS);
+  const root = gitRepo({ 'src/Tela.kt': 'class Tela\n' });
+  const log = [];
+  const { svc, hooks } = makeService({ state: s, root, providerOpts: { respond: agente(log) } });
+  await svc.run(s, d.id, impl.id, hooks);
+  assert.ok(log.every((l) => !l.names || !l.names.includes('executar_comando_livre')));
+});

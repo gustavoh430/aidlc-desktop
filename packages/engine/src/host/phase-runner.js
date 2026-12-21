@@ -24,6 +24,8 @@ async function runPhaseJob({ state, demandId, phaseId, root, apps, concurrency, 
       // Modo agente (incremento 7): só com a confirmação por arquivo ligada pelo principal.
       agent: !!agent && typeof h.confirmEdit === 'function',
       confirmEdit: h.confirmEdit,
+      // Incremento 8: comando livre, também só no modo agente.
+      runFreeCommand: agent ? h.runFreeCommand : undefined,
     } : null;
     return { ...h, code, isCanceled };
   }

@@ -80,8 +80,8 @@ jobs:
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
-          # Lê todos os resumos (engine, mcp, providers, cli, desktop e ui, no mínimo 6); soma mínima = 229 (engine) + 10 (mcp) + 68 (providers) + 10 (cli) + 347 (desktop) + 7 (ui) = 671.
-          min=671
+          # Lê todos os resumos (engine, mcp, providers, cli, desktop e ui, no mínimo 6); soma mínima = 233 (engine) + 10 (mcp) + 68 (providers) + 10 (cli) + 348 (desktop) + 7 (ui) = 676.
+          min=676
           limpo=$(tr -d '\r' < test-output.txt)
           get() { printf '%s\n' "$limpo" | grep -E "^(ℹ|#) $1 [0-9]+" | grep -Eo '[0-9]+$' || true; }
           totais=$(get tests); falhas=$(get fail)

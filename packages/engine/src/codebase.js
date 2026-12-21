@@ -149,14 +149,38 @@ function toolsFor(root, opts) {
   const edits = editMod && editMod.EDIT_FNS.some((n) => allowed.has(n))
     ? editMod.createEditStage({ root, exists: o.edits.exists, confirm: o.edits.confirm }) : null;
   if (edits) for (const d of edits.defs) if (allowed.has(d.name)) defs.push(d);
+  // Modo agente (incremento 8): comando livre, digitado pelo modelo. A pessoa autoriza cada comando diferente.
+  // Antes de rodar, o.beforeFreeCommand() grava as mudanças pendentes (o comando vê o código atual).
+  const free = allowed.has(FREE_COMMAND) && typeof o.runFreeCommand === 'function';
+  if (free) defs.push(FREE_COMMAND_DEF);
   const calls = [];
   const commands = [];
+  const freeCommands = []; // não decidem a falha do passo: o agente pode rodar testes que falham enquanto corrige
+  async function runFree(input) {
+    const cmd = String((input && input.comando) || '').trim();
+    const bad = badFreeCommand(cmd);
+    if (bad) return `Erro: ${bad}.`;
+    const t0 = Date.now();
+    try {
+      if (o.beforeFreeCommand) await o.beforeFreeCommand();
+      const res = (await o.runFreeCommand(cmd)) || {};
+      freeCommands.push({ command: cmd, code: res.code === undefined ? null : res.code, ms: Date.now() - t0, refused: !!res.refused, timedOut: !!res.timedOut, free: true, tail: String(res.output || '').slice(-3000) });
+      if (res.refused) return `A pessoa não autorizou rodar "${cmd}". Continue sem o resultado e registre isso.`;
+      const out = String(res.output || '');
+      return `$ ${cmd}\ncódigo de saída: ${res.code}${res.timedOut ? ' (tempo esgotado)' : ''}\n${out.length > COMMAND_OUT_MAX ? `… (início omitido)\n${out.slice(-COMMAND_OUT_MAX)}` : out}`;
+    } catch (e) {
+      if (e && e.message === 'cancelada') throw e;
+      freeCommands.push({ command: cmd, code: 1, ms: Date.now() - t0, free: true, tail: String((e && e.message) || '').slice(0, 3000) });
+      return `Erro ao executar "${cmd}": ${e && e.message}`;
+    }
+  }
   return {
-    root, defs, calls, commands, edits,
+    root, defs, calls, commands, freeCommands, edits,
     invoke(name, input) {
       calls.push({ name, input: JSON.stringify(input || {}).slice(0, 200) });
       if (!defs.some((d) => d.name === name)) return `Ferramenta não disponível neste passo: ${name}.`;
       if (edits && edits.has(name)) return edits.invoke(name, input);
+      if (name === FREE_COMMAND) return runFree(input);
       if (edits && name === 'ler_arquivo') {
         const staged = edits.read(input && input.caminho);
         const shown = String((input && input.caminho) || '').trim().replace(/\\/g, '/').replace(/^\.\/+/, '');
@@ -181,6 +205,19 @@ function toolsFor(root, opts) {
       try { return fn(root, input || {}); } catch (e) { return `Erro: ${e.message}`; }
     },
   };
+}
+
+const FREE_COMMAND = 'executar_comando_livre';
+const FREE_COMMAND_MAX = 2000;
+const FREE_COMMAND_DEF = { name: FREE_COMMAND, description: 'Modo agente: executa um comando de shell na raiz do repositório da aplicação (ex.: rodar os testes, um linter, git status) e devolve o código de saída e o final da saída. A pessoa autoriza cada comando diferente. Antes de rodar, as mudanças pendentes do passo são gravadas na branch aidlc/…, para o comando ver o código atual. Não use para editar arquivos (use as ferramentas de edição) nem para rede, push ou instalação de pacotes.',
+  inputSchema: { type: 'object', required: ['comando'], properties: { comando: { type: 'string', description: `Comando de shell, uma linha, até ${FREE_COMMAND_MAX} caracteres.` } } } };
+
+/** Comando livre aceitável: uma linha, sem caractere de controle, tamanho limitado. Devolve o motivo ou ''. */
+function badFreeCommand(cmd) {
+  if (typeof cmd !== 'string' || !cmd.trim()) return 'informe o comando';
+  if (cmd.length > FREE_COMMAND_MAX) return `comando longo demais (máximo ${FREE_COMMAND_MAX} caracteres)`;
+  if (/[\u0000-\u0008\u000a-\u001f\u007f]/.test(cmd)) return 'o comando precisa ser uma linha só, sem caracteres de controle';
+  return '';
 }
 
 /** Estado atual dos arquivos citados por uma mudança proposta: existe? conteúdo? (para validar e para o diff). */
@@ -214,4 +251,4 @@ function architectureDoc(root) {
   return null;
 }
 
-module.exports = { architectureDoc, ARCH_CANDIDATES, toolsFor, tree, listFiles, readFile, search, resolveInside, currentOf, TOOL_DEFS, SECRET_FILE, CodebaseError };
+module.exports = { FREE_COMMAND, FREE_COMMAND_MAX, badFreeCommand, architectureDoc, ARCH_CANDIDATES, toolsFor, tree, listFiles, readFile, search, resolveInside, currentOf, TOOL_DEFS, SECRET_FILE, CodebaseError };

@@ -19,6 +19,8 @@ const buildMod = require('./core/build');
 const codebaseMod = require('./codebase');
 const sig = require('./core/signals');
 const { EDIT_FNS } = require('./edits');
+const { FREE_COMMAND } = codebaseMod;
+const AGENT_FNS = [...EDIT_FNS, FREE_COMMAND];
 
 const STEP_TIMEOUT_MS = 3 * 60 * 1000;
 const TOOL_STEP_TIMEOUT_MS = 10 * 60 * 1000; // passos que leem o código fazem várias idas e voltas ao modelo
@@ -99,6 +101,7 @@ function accessNote(sc, hasRepo) {
   if (fns.includes('ler_arquivo')) lines.push('- ler_arquivo: lê um arquivo (por intervalo de linhas). Não cite classes, métodos ou arquivos sem confirmar lendo.');
   if (fns.includes('buscar_no_codigo')) lines.push('- buscar_no_codigo: busca um texto ou expressão no código.');
   if (fns.includes('escrever_arquivo')) lines.push('- escrever_arquivo, editar_arquivo e remover_arquivo (modo agente): mudam o código do repositório. A pessoa autoriza cada arquivo; o que ela recusar não muda. As mudanças ficam pendentes e, no fim do passo, a pipeline as põe no artefato no formato de mudança de código e as grava. NÃO repita no artefato os arquivos que você mudou por ferramenta; antes de mudar um arquivo, leia-o.');
+  if (fns.includes(FREE_COMMAND)) lines.push('- executar_comando_livre (modo agente): roda um comando de shell na raiz do repositório (testes, linter, git status…). A pessoa autoriza cada comando diferente. Antes de rodar, as suas mudanças pendentes são gravadas na branch aidlc/…, então o comando vê o código atual. Um comando livre que falha não marca o passo como falha: use o resultado para corrigir. Não use para rede, push ou instalar pacotes.');
   if (fns.includes('executar_comando')) lines.push(`- executar_comando: roda, na raiz do repositório, SOMENTE um destes comandos (exatamente): ${sc.commands.map((c) => `\`${c}\``).join(', ') || '(nenhum permitido)'}. A pessoa confirma antes.`);
   if (sc.actions.includes('aplicar-no-workspace')) lines.push('- Ao terminar, os arquivos que você escrever no formato de mudança de código serão GRAVADOS no repositório da máquina (branch aidlc/…).');
   if (sc.actions.includes('aplicar-no-workspace') && sc.compile && sc.compile.length) lines.push(`- Depois de gravar, a pipeline COMPILA o projeto (${sc.compile.map((c) => `\`${c}\``).join(' ou ')}). Se não compilar, você recebe o log e corrige; se continuar sem compilar depois de ${MAX_BUILD_FIXES} correções, o passo falha. Entregue código que compila de primeira.`);
@@ -134,7 +137,7 @@ function buildSteps(state, x, env) {
   const fmt = caps.writesCode ? CODE_FORMAT : '';
   const spec = [outputSpec(x, skills, type), fmt].filter(Boolean).join('\n\n');
   // Modo agente (incremento 7): os passos que aplicam código ganham as ferramentas de edição.
-  const toolsOfStep = (sc) => (!code ? [] : code.agent && sc.actions.includes('aplicar-no-workspace') ? [...new Set([...sc.fns, ...EDIT_FNS])] : sc.fns);
+  const toolsOfStep = (sc) => (!code ? [] : code.agent && sc.actions.includes('aplicar-no-workspace') ? [...new Set([...sc.fns, ...AGENT_FNS])] : sc.fns);
   const noteOf = (sc) => accessNote(code ? Object.assign({}, sc, { fns: toolsOfStep(sc) }) : sc, !!code);
   const sigOf = (sc) => { const t = sig.signalSpec(sc.signals); return t ? `\n\n${t}` : ''; };
   const sc0 = capsMod.stepCaps(caps, 0);
@@ -231,7 +234,20 @@ async function runPhase(llm, state, demandId, phaseId, hooks) {
   const toolsetFor = (st) => {
     if (!st.tools || !code) return null;
     const edits = st.fns.includes('escrever_arquivo') && code.confirmEdit ? { exists, confirm: code.confirmEdit } : null;
-    const ts = code.toolsFor(code.root, { fns: st.fns, commands: st.commands, runCommand: code.runCommand, edits });
+    const free = st.fns.includes(FREE_COMMAND) && code.runFreeCommand && hooks.applyLocal;
+    let ts = null;
+    // Incremento 8: antes de um comando livre, as mudanças pendentes vão para o rascunho e para a branch aidlc/…
+    const beforeFreeCommand = async () => {
+      const staged = absorb(ts, st);
+      if (!staged.length) return;
+      const r = await hooks.applyLocal({ files: staged, previous: local.branch ? { branch: local.branch, base: local.base } : null, demand: x.demand });
+      local.branch = r.branch;
+      local.base = local.base || r.base;
+      for (const f of staged) if (!local.applied[f.path]) local.applied[f.path] = f.action;
+      if (hooks.onApplied) hooks.onApplied(st, r);
+    };
+    ts = code.toolsFor(code.root, { fns: st.fns, commands: st.commands, runCommand: code.runCommand, edits,
+      runFreeCommand: free ? code.runFreeCommand : undefined, beforeFreeCommand: free ? beforeFreeCommand : undefined });
     toolsets.push(ts);
     return ts;
   };
@@ -449,10 +465,10 @@ async function runPhase(llm, state, demandId, phaseId, hooks) {
   }
   hooks.onStep(steps.length - 1, 'done', 100);
   const calls = toolsets.flatMap((t) => t.calls);
-  const commands = toolsets.flatMap((t) => t.commands || []).concat(builds); // 0.14.4: inclui as compilações da pipeline
+  const commands = toolsets.flatMap((t) => (t.commands || []).concat(t.freeCommands || [])).concat(builds); // 0.14.4: inclui as compilações da pipeline
   return {
     content: draft, model: modelName(model), steps: trace,
-    reads: calls.filter((c) => c.name !== 'executar_comando').length,
+    reads: calls.filter((c) => c.name !== 'executar_comando' && !AGENT_FNS.includes(c.name)).length,
     commands,
     pauses,
     workspace: local.branch ? { branch: local.branch, base: local.base, files: Object.keys(local.applied) } : null,

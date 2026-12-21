@@ -151,3 +151,35 @@ test('upsertBlocks: sem bloco, entra no fim da seção indicada', () => {
   const end = changes.upsertBlocks(md, [{ path: 'b.txt', action: 'remover' }], { section: 'Nada' });
   assert.ok(end.trimEnd().endsWith('### `b.txt` (remover)'));
 });
+
+// ---- Incremento 8: comando livre no modo agente ----
+test('comando livre: grava o pendente antes, roda e não entra nos comandos que decidem a falha', async () => {
+  const root = repo({ 'a.txt': 'x' });
+  const order = [];
+  const tools = codebase.toolsFor(root, {
+    fns: [...EDIT_FNS, codebase.FREE_COMMAND],
+    edits: { exists: (p) => fs.existsSync(path.join(root, p)), confirm: async () => true },
+    beforeFreeCommand: async () => order.push('flush'),
+    runFreeCommand: async (cmd) => { order.push(cmd); return { code: 3, output: 'falhou' }; },
+  });
+  assert.ok(tools.defs.some((d) => d.name === 'executar_comando_livre'));
+  const out = await tools.invoke('executar_comando_livre', { comando: ' npm test ' });
+  assert.match(out, /\$ npm test\ncódigo de saída: 3\nfalhou/);
+  assert.deepEqual(order, ['flush', 'npm test']);
+  assert.equal(tools.commands.length, 0);
+  assert.deepEqual(tools.freeCommands.map((c) => [c.command, c.code, c.free]), [['npm test', 3, true]]);
+});
+
+test('comando livre: formato inválido não roda; recusa vira aviso; sem runFreeCommand a ferramenta não existe', async () => {
+  const root = repo({});
+  let ran = 0;
+  const tools = codebase.toolsFor(root, { fns: [codebase.FREE_COMMAND], runFreeCommand: async () => { ran++; return { refused: true }; } });
+  for (const comando of ['', '   ', 'a\nb', 'x'.repeat(codebase.FREE_COMMAND_MAX + 1), 'echo \u0007']) {
+    assert.match(await tools.invoke('executar_comando_livre', { comando }), /^Erro: /);
+  }
+  assert.equal(ran, 0);
+  assert.match(await tools.invoke('executar_comando_livre', { comando: 'ls' }), /não autorizou/);
+  assert.equal(codebase.badFreeCommand('npm test -- --grep "a b"'), '');
+  const sem = codebase.toolsFor(root, { fns: [codebase.FREE_COMMAND] });
+  assert.ok(!sem.defs.some((d) => d.name === 'executar_comando_livre'));
+});

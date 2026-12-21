@@ -48,6 +48,10 @@ de arquivo e seguem o caminho de sempre (branch `aidlc/…`, compilação, pausa
 execução em que o principal ligou o modo e que aplica código. No e2e fora do pacote, `AIDLC_E2E_CONFIRM=gravar` permite sem caixa.
 Desenho: `docs/superpowers/specs/2026-12-21-incremento-7-modo-agente-design.md`.
 
+Incremento 8: no modo agente, o agente também tem `executar_comando_livre`. Cada comando diferente abre a caixa de comando, com o
+aviso "escrito pelo agente"; o padrão é Cancelar. Antes de rodar, as mudanças pendentes são gravadas na branch `aidlc/…`. Um comando
+livre que falha não marca o passo como falha. Desenho: `docs/superpowers/specs/2026-12-21-incremento-8-comandos-livres-design.md`.
+
 ## Editor de documentos (somente leitura)
 
 "Abrir arquivo" de um artefato, `artifact.open` e o log de falha abrem uma janela de 1000x720 por documento (`shell/editor.html`,
