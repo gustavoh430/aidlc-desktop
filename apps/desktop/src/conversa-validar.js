@@ -1,5 +1,5 @@
 'use strict';
-const commands = new Set(['conversaReady','conversaEnviar','conversaParar','conversaNova','conversaAbrir','conversaRenomear','conversaApagar','conversaOpcoes','openExternal','openPrefs','conversaInserir']);
+const commands = new Set(['conversaReady','conversaEnviar','conversaParar','conversaNova','conversaAbrir','conversaRenomear','conversaApagar','conversaOpcoes','openExternal','openPrefs','conversaInserir','conversaDecidir']);
 const str = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 const invalid = () => ({ok:false});
 function contextItem(item) {
@@ -25,6 +25,9 @@ function validarConversa(msg) {
       if (!str(msg.title,60)) return invalid();
       args.title=msg.title;
     }
+  } else if (cmd === 'conversaDecidir') {
+    if(!str(msg.conversationId,64)||!str(msg.requestId,64)||!['permitir','conversa','recusar'].includes(msg.decision))return invalid();
+    Object.assign(args,{conversationId:msg.conversationId,requestId:msg.requestId,decision:msg.decision});
   } else if (cmd === 'conversaInserir') {
     if (!str(msg.text, 61440)) return invalid();
     args.text = msg.text;

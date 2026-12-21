@@ -31,3 +31,7 @@ recusados; no máximo 40 arquivos e 400 KB por passo. Cada mudança passa por `c
 ferramentas e, depois de cada chamada ao modelo, põe as mudanças pendentes no rascunho (`changes.upsertBlocks` com a seção de
 código do passo). Daí em diante vale o caminho do formato de texto. `run-service` pergunta pela porta `ui.confirmEdit`
 (`'permitir' | 'todos' | 'recusar'`) quando a configuração `agentMode` está ligada.
+
+## Chat
+
+O serviço de chat do host guarda as conversas localmente, limita o contexto a 60 KiB e empresta o provedor para streaming e cancelamento. O modo Perguntar oferece somente consultas de status, próximos passos, demandas e artefatos. O modo Agente exige decisão antes de executar ou cancelar fase, salvar rascunho, entregar artefato ou criar demanda. O despacho utiliza o membro atual e as validações do motor. A autorização na conversa é limitada à ferramenta e ao membro. Ações de aprovação, rejeição, cancelamento da demanda e administração não estão expostas.

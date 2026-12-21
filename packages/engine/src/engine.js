@@ -3,7 +3,7 @@ const { ensureArtifactTypes } = require('./core/artifacts');
 // Autoridade do estado no host: fila de mutações, revisão, persistência local, repositório Git
 // compartilhado (pull antes / commit + push depois, sincronização a cada 60 s) e simulador.
 // Não depende de vscode, para ser reaproveitado pelo servidor de prévia e pelos testes.
-const { ActionError, clone, makeCtx, nowIso } = require('./core/util');
+const { ActionError, clone, makeCtx, nowIso, addEvent } = require('./core/util');
 const { dispatch, LOCAL_ONLY, BEFORE_REPO } = require('./core/actions');
 const { buildView } = require('./core/viewmodel');
 const { buildFixture, MARKETPLACE, DISCOVERY_QUESTIONS, seedDefinitions, ensureBuiltinWorkflows } = require('./core/fixture');
@@ -147,10 +147,11 @@ class Engine {
 
   // ------------------------------------------------------------------ mensagens
 
-  handle(msg) {
+  handle(msg, { guard } = {}) {
     return this.enqueue(async () => {
       const requestId = msg && typeof msg.requestId === 'string' ? msg.requestId.slice(0, 64) : '';
       try {
+        if (guard && !guard()) throw new ActionError('CANCELED', 'Operação cancelada ou contexto alterado.');
         if (!this.state) throw new ActionError('PERSISTENCE_FAILED', 'Estado inválido: restaure o exemplo ou exporte o estado bruto.');
         if (!msg || typeof msg.action !== 'string') throw new ActionError('UNKNOWN_ACTION', 'Mensagem inválida.');
         if (msg.action.startsWith('repo.')) {
@@ -182,6 +183,7 @@ class Engine {
               ? (chk.hasStructure ? 'Repositório validado e estrutura .aidlc/ encontrada: confirme para reutilizá-la.' : 'Repositório validado. A estrutura .aidlc/ não existe: confirme para criá-la.')
               : 'O repositório Git não passou na validação. Veja os itens abaixo.', null, { check: chk });
         }
+        if (guard && !guard()) throw new ActionError('CANCELED', 'Operação cancelada ou contexto alterado.');
         const ctx = makeCtx({ listings: this.listings });
         let { state, result, changed } = dispatch(this.state, msg.action, msg.payload, ctx);
         if (msg.action === 'reset') {
@@ -487,6 +489,29 @@ class Engine {
     this.lastFiles = serialize(merged);
     this.info.lastSync = nowIso();
     return merged;
+  }
+
+  /** Limpa somente a aquisição exata feita pelo chat, mesmo após troca da pessoa atual.
+   * Chamada interna do host; não é uma ação IPC nem uma ferramenta do modelo.
+   */
+  releaseChatLock(acquisition) {
+    return this.enqueue(async () => {
+      try {
+        if (this.connected) await this.pullAndReload();
+        const matches = lock => lock.id === acquisition.id && lock.memberId === acquisition.memberId &&
+          lock.demandId === acquisition.demandId && lock.phaseId === acquisition.phaseId;
+        if (!(this.state.locks || []).some(matches)) return { ok: true };
+        const next = clone(this.state);
+        const ctx = makeCtx({ listings: this.listings });
+        next.locks = next.locks.filter(lock => !matches(lock));
+        addEvent(next, ctx, { type: 'artifact.unlocked', demandId: acquisition.demandId, text: 'Trava da edição do chat liberada ao concluir a operação.' });
+        await this.commit(next, ctx, 'artifact.unlock', this.connected, { demandId: acquisition.demandId, phaseId: acquisition.phaseId });
+        this.o.onState(this.view(), this.revision);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, code: err.code || 'PERSISTENCE_FAILED', message: err.message };
+      }
+    });
   }
 
   /** Mutação interna (conclusão de execução simulada). */

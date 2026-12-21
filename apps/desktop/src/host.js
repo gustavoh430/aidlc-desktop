@@ -5,6 +5,7 @@ const { Engine } = require('@aidlc/engine');
 const { Tour } = require('@aidlc/engine/src/tour');
 const { ACTIONS } = require('@aidlc/engine/src/core/actions');
 const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, createRunService, createDiscoveryService, createIntegrationService, checkPorts, messageOf } = require('@aidlc/engine/src/host');
+const { createChatConfirm } = require('./conversa-decidir');
 const { createChatStore } = require('@aidlc/engine/src/host/chat-store');
 const { createChatService } = require('@aidlc/engine/src/host/chat-service');
 const { asLlm } = require('@aidlc/providers');
@@ -35,6 +36,15 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
   checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery', 'ui.turnsChanged', 'ui.openTeams', 'ui.confirmEdit']);
   let focusedDemand = null;
+  let chatIdentityKey = '';
+  let chatEpoch = 0;
+  let chatService, chatConfirm;
+  const chatIdentity = () => {
+    const w = engine.state?.workspace;
+    const key = JSON.stringify([w?.currentMemberId,w?.name,w?.repo,w?.branch,w?.setupCompletedAt,w?.members?.find(m=>m.id===w.currentMemberId)?.roleId]);
+    if(key!==chatIdentityKey){chatIdentityKey=key;chatEpoch++;chatService?.invalidatePermissions();chatConfirm?.cancelAll();}
+    return {id:w?.currentMemberId,epoch:chatEpoch};
+  };
   let focusedPhase = null;
   let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
   let gitMessage = null;
@@ -80,6 +90,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     onState: (view, revision, requestId, result) => {
       if (!tour.demo) send(null, { type: 'state', view, revision, requestId: requestId || null, result: result || null });
       tour.onRealState();
+      chatIdentity();
       watchTurns();
     },
     onProgress: (m) => { if (!tour.demo) send(null, m); },
@@ -169,7 +180,54 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     deliver: (p) => (fechando ? Promise.resolve({ ok: false, code: 'CLOSING', message: AVISO_FECHANDO }) : contar('deliveries', integracao.deliver(p))),
   };
   const chatStore = createChatStore({ file: require('node:path').join(storageDir, 'chats.json') });
-  const chatService = createChatService({ store: chatStore, integration, leaseProvider, asLlm, model: () => config.settings().model, log: line => log('app', line), member: () => engine.state?.workspace?.me });
+  chatConfirm = createChatConfirm({ send: event => ui.chatEvent?.(event) });
+  const chatLocks = new Map();
+  const allowedChatActions = new Set(['phase.run','phase.cancel','artifact.lock','artifact.saveVersion','artifact.unlock','phase.deliver','demand.create']);
+  async function dispatchAs(member, action, args, signal) {
+    const state = engine.state;
+    if(action==='artifact.unlock'){
+      const acquisition=chatLocks.get(args.lockId);
+      if(!acquisition || acquisition.memberId!==member?.id)return {ok:false,code:'LOCKED',message:'Aquisição do chat não encontrada.'};
+      const result=await engine.releaseChatLock(acquisition);
+      if(result.ok)chatLocks.delete(args.lockId);
+      return result;
+    }
+    if ((fechando && action !== 'artifact.unlock') || (tour.active && action !== 'artifact.unlock') || (signal?.aborted && action !== 'artifact.unlock') || !member?.id || state.workspace.currentMemberId !== member.id || member.epoch !== chatIdentity().epoch || !allowedChatActions.has(action)) return {ok:false,code:'FORBIDDEN',message:'A ação não é permitida nesta sessão.'};
+    let payload;
+    if(action==='demand.create'){
+      const workflow=state.workflows.find(w=>w.id===args.workflow||w.name===args.workflow);
+      if(!workflow)return {ok:false,code:'NOT_FOUND',message:'Workflow não encontrado.'};
+      payload={title:args.titulo,workflowId:workflow.id};
+    }else{
+      const demand=state.demands.find(d=>d.key===args.demanda||d.id===args.demanda);
+      if(!demand)return {ok:false,code:'NOT_FOUND',message:'Demanda não encontrada.'};
+      const phase=lc.context(state,demand).flat.find(f=>f.def.key===args.fase||f.def.id===args.fase);
+      if(!phase)return {ok:false,code:'NOT_FOUND',message:'Fase não encontrada.'};
+      payload={demandId:demand.id,phaseId:phase.def.id};
+      if(action==='artifact.lock'&&state.locks?.some(l=>l.demandId===demand.id&&l.phaseId===phase.def.id&&Date.parse(l.expiresAt)>Date.now())) return {ok:false,code:'LOCKED',message:'O artefato já está com uma trava ativa.'};
+      if(['artifact.saveVersion','artifact.unlock'].includes(action)){
+        const lock=state.locks?.find(l=>l.demandId===demand.id&&l.phaseId===phase.def.id);
+        if(!lock && action==='artifact.unlock')return {ok:true};
+        if(!args.lockId||lock?.id!==args.lockId)return {ok:false,code:'LOCKED',message:'A trava mudou.'};
+      }
+      if(action==='artifact.saveVersion')Object.assign(payload,{content:args.conteudo,baseVersion:args.baseVersion});
+      if(action==='phase.deliver')Object.assign(payload,{content:args.conteudo,source:'Chat PACO'});
+    }
+    const authorized = () => {
+      if (chatIdentity().epoch !== member.epoch || engine.state?.workspace?.currentMemberId !== member.id) return false;
+      if(action !== 'artifact.unlock' && (fechando || tour.active || signal?.aborted)) return false;
+      if(action==='artifact.lock')return !engine.state.locks?.some(l=>l.demandId===payload.demandId&&l.phaseId===payload.phaseId&&Date.parse(l.expiresAt)>Date.now());
+      if(['artifact.saveVersion','artifact.unlock'].includes(action))return engine.state.locks?.some(l=>l.demandId===payload.demandId&&l.phaseId===payload.phaseId&&l.id===args.lockId);
+      return true;
+    };
+    let r=await engine.handle({requestId:'chat-agent',action,payload,stateRevision:engine.revision},{guard:authorized});
+    if(action==='artifact.unlock'&&!r.ok&&r.error?.code==='STALE_STATE'&&authorized())r=await engine.handle({requestId:'chat-agent',action,payload,stateRevision:engine.revision},{guard:authorized});
+    if(action==='artifact.unlock'&&!engine.state.locks?.some(l=>l.id===args.lockId))return {ok:true};
+    if(r.ok&&action==='artifact.lock'&&r.result?.lock)chatLocks.set(r.result.lock.id,r.result.lock);
+    if(r.ok&&action==='artifact.saveVersion')chatLocks.delete(args.lockId);
+    return r.ok?r:{ok:false,code:r.error?.code,message:r.error?.message};
+  }
+  chatService = createChatService({ store: chatStore, integration, leaseProvider, asLlm, model: () => config.settings().model, log: line => log('app', line), member: chatIdentity, confirm:chatConfirm.confirm, dispatchAs });
   let login = null;
   let background = Promise.resolve();
   const emitState = () => { try { engine.o.onState(engine.view(), engine.revision); } catch (e) { log('app', `erro ao atualizar a tela: ${e.message}`); } };
@@ -293,6 +351,10 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   }
 
   async function repositorio(msg) {
+    if (['recloneRepo','cloneRepo'].includes(msg.command)) {
+      if(chatService.isActing())return ui.notify('info','Aguarde a ação do chat terminar.');
+      chatEpoch++;chatService.invalidatePermissions();chatConfirm.cancelAll();
+    }
     if (msg.command !== 'openPr' && semGit()) return; // openPr só abre um link guardado
     switch (msg.command) {
       case 'cloneRepo': await repoService.clone(); emitState(); break;
@@ -354,6 +416,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       return send(kind, { type: 'error', requestId: msg.requestId ?? null, message: AVISO_FECHANDO });
     }
     if (msg.type === 'ui' && msg.command === 'tour') {
+      if(chatService.isActing())return aviso(kind,'Aguarde a ação do chat terminar.');
       await tour.command(strOuNull(msg.op) || '', strOuNull(msg.tourId), strOuNull(msg.chapterId));
       return;
     }
@@ -386,7 +449,9 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       log('app', `comando ui ignorado: ${String(msg.command)}`);
       return undefined;
     }
+    if (chatService.isActing() && /^(reset$|setup\.|settings\.|member\.|role\.|repo\.connect)/.test(msg.action || '')) return send(kind,{type:'error',requestId:msg.requestId??null,message:'Aguarde a ação do chat terminar.'});
     if (msg.action === 'reset') {
+      chatEpoch++; chatService.invalidatePermissions();
       if (!(await confirm('Restaurar o exemplo? O app volta ao primeiro uso e o estado local é apagado.'))) {
         return send(kind, { type: 'error', requestId: msg.requestId ?? null, message: 'Restauração cancelada.' });
       }
@@ -403,6 +468,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   }
 
   function dispose() {
+    chatConfirm.cancelAll();
     chatService.cancelAll();
     tour.dispose();
     engine.dispose();
@@ -412,7 +478,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   const setClosing = (v) => { fechando = v === true; };
   const isClosing = () => fechando;
 
-  return { busy, setClosing, isClosing, leaseProvider, chatStore, chatService, chatDemo: () => tour.active, engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; }, get focusedPhase() { return focusedPhase; } };
+  return { busy, setClosing, isClosing, leaseProvider, chatStore, chatService, chatConfirm, chatDemo: () => tour.active, engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; }, get focusedPhase() { return focusedPhase; } };
 }
 
 module.exports = { createHost };

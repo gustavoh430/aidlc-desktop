@@ -85,3 +85,6 @@ body.is-resizing-row, body.is-resizing-row * { cursor: row-resize !important; us
 @media (prefers-reduced-motion:no-preference) { .conversa-msg.streaming::after { content:'▍'; animation:paco-cursor 1s steps(2,start) infinite; } @keyframes paco-cursor { 50% { opacity:0; } } }
 .conversa-header { flex-wrap:wrap; }
 .conversa-header strong { min-width:45px; }
+.conversa-card { padding:var(--s12); display:grid; gap:var(--s8); overflow-wrap:anywhere; }
+.conversa-card-actions { display:flex; gap:var(--s6); flex-wrap:wrap; }
+.conversa-card pre { max-height:240px; overflow:auto; white-space:pre-wrap; }
