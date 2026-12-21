@@ -19,7 +19,7 @@
     const chips=h('div',{id:'conversa-fichas'});
     const hash=h('div',{id:'conversa-hash',role:'listbox',hidden:true});
     root.append(h('div',{class:'conversa-header'},title,nova,history,rename,remove),list,notice,h('div',{class:'conversa-compose'},hash,h('div',{class:'ds-composer'},chips,input,h('div',{class:'ds-composer-actions'},h('div',{class:'ds-composer-meta'},h('label',{class:'ds-pill-select'},mode),h('label',{class:'ds-pill-select'},model)),send))));
-    let current=null, busy=false, partial='', stream=null, options=[], selected=[], matches=[], focusIndex=0;
+    let current=null, busy=false, stopPending=false, partial='', stream=null, options=[], selected=[], matches=[], focusIndex=0;
     function renderText(container,text){
       container.replaceChildren(markdown.renderMarkdown(markdown.parseMarkdown(text),h,{
         openExternal:url=>post('openExternal',{url}),
@@ -41,7 +41,7 @@
       list.append(node);list.scrollTop=list.scrollHeight;return node;
     }
     function state(active){
-      busy=active;send.textContent=active?'Parar':'Enviar';send.setAttribute('aria-label',send.textContent);
+      busy=active;if(!active)stopPending=false;send.textContent=active?'Parar':'Enviar';send.setAttribute('aria-label',send.textContent);
       nova.disabled=active;history.disabled=active;input.disabled=active;rename.disabled=active||!current;remove.disabled=active||!current;
     }
     function show(conversation){
@@ -59,7 +59,7 @@
       }
     }
     function sendQuestion(){
-      if(busy){if(current)post('conversaParar',{conversationId:current});return;}
+      if(busy){if(current)post('conversaParar',{conversationId:current});else stopPending=true;return;}
       const text=input.value.trim();if(!text)return;
       notice.hidden=true;
       if(!current)list.replaceChildren();
@@ -126,7 +126,7 @@
       if(event.type==='conversa.lista'){
         history.replaceChildren(h('option',{value:''},'Histórico'),...(event.items||[]).map(x=>h('option',{value:x.id},x.title)));history.value=current||'';
       }else if(event.type==='conversa.aberta'){
-        if(busy&&!current&&event.conversation){current=event.conversation.id;title.textContent=event.conversation.title;return;}
+        if(busy&&!current&&event.conversation){current=event.conversation.id;title.textContent=event.conversation.title;if(stopPending)post('conversaParar',{conversationId:current});return;}
         if(!busy)show(event.conversation);
       }else if(event.type==='conversa.delta'&&event.conversationId===current){
         partial+=event.chunk;if(stream)renderText(stream,partial);
