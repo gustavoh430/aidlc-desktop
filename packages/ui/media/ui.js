@@ -365,7 +365,7 @@
   let fid = 0;
   function field(label, control, opts) {
     const o = opts || {};
-    const id = control.id || `f${fid++}`;
+    const id = control.id || `${idPrefix}f${fid++}`;
     control.id = id;
     if (o.error) { control.classList.add('invalid'); control.setAttribute('aria-invalid', 'true'); control.setAttribute('aria-describedby', `${id}-err`); }
     return h('div', { class: `field ${o.class || ''}` },

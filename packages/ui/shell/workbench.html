@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src app:; style-src app:; img-src app: data:; font-src app:">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="../media/styles.css">
+<link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="workbench.css">
+<title>PACO</title>
+</head>
+<body class="workbench">
+<div id="bancada" class="wb">
+  <nav id="atividades" class="wb-atividades" aria-label="Atividades">
+    <img class="wb-marca" src="../media/paco/assets/paco-mark.svg" alt="PACO" width="28" height="28">
+  </nav>
+  <section id="area-sidebar" class="wb-area wb-sidebar" data-pane="sidebar" aria-label="Demandas"></section>
+  <div class="sash" data-area="sidebar" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Largura da lista de demandas"></div>
+  <div class="wb-centro">
+    <section id="area-panel" class="wb-area wb-panel" data-pane="panel" aria-label="Painel"></section>
+    <div class="sash" data-area="bottom" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Altura do log"></div>
+    <section id="area-bottom" class="wb-area wb-log" data-pane="log" aria-label="Log"></section>
+  </div>
+  <div class="sash" data-area="chat" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Largura do chat"></div>
+  <section id="area-chat" class="wb-area wb-chat" data-pane="conversa" aria-label="Chat"></section>
+</div>
+<footer id="area-status" class="wb-status" data-pane="status"></footer>
+<script src="../media/icons.js"></script>
+<script src="../media/ui.js"></script>
+<script src="../media/tour.js"></script>
+<script src="../media/sidebar.js"></script>
+<script src="../media/panel.js"></script>
+<script src="../media/workbench-layout.js"></script>
+<script src="status.js"></script>
+<script src="log.js"></script>
+<script src="workbench.js"></script>
+</body>
+</html>

@@ -105,7 +105,7 @@ h1 { font-size: var(--t-xl); line-height: 1.4; }
 h2 { font-size: var(--t-base); line-height: 1.4; }
 h3 { font-size: var(--t-md); line-height: 1.45; }
 h4 { font-size: var(--t-sm); line-height: 1.4; }
-body.panel h1 { font-size: var(--t-2xl); line-height: 1.25; letter-spacing: -0.015em; }
+body.panel h1, .wb-panel h1 { font-size: var(--t-2xl); line-height: 1.25; letter-spacing: -0.015em; }
 p { margin: 0; }
 a, .link { color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: none; }
 a:hover, .link:hover { color: var(--accent-hover); text-decoration: underline; text-underline-offset: 2px; }

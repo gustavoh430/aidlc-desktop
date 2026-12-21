@@ -44,6 +44,8 @@ const cliInstall = require('./cli-install');
 const { createProviderRegistry, cwdDoCodigo } = require('./providers');
 const { normalizarAcao, executarAcao } = require('./notice-action');
 const { checkGit } = require('./git-check');
+const { routeWorkbench, COMANDOS_WORKBENCH } = require('./workbench-routes');
+const { readLayout, writeLayout, normalizeLayout } = require('./layout-store');
 const { spawn } = require('node:child_process');
 const oauth = require('./github-oauth.json');
 const { parseE2eGithubBase } = require('./e2e-github');
@@ -60,14 +62,12 @@ const MONACO_ROOT = path.dirname(path.dirname(require.resolve('monaco-editor', {
 const RAIZES = { monaco: MONACO_ROOT };
 const TITULO = 'PACO';
 const FUNDO = '#F5F5F4'; // fundo PACO (--bg)
-const LARGURA_SIDEBAR = 360;
 const SMOKE = process.argv.includes('--smoke');
 const SMOKE_LIMITE_MS = (() => {
   const n = Number(process.env.AIDLC_SMOKE_TIMEOUT_MS);
   return Number.isInteger(n) && n > 0 ? n : 30_000;
 })();
 const KINDS = ['sidebar', 'panel'];
-const ALTURA_STATUS = 24;
 const CANAIS_LOG = ['app', 'git', 'execucao', 'teams', 'todos'];
 // Ruling P11: cada tipo de página só manda os comandos desta tabela (msg.type === 'host', nunca `action`).
 const COMANDOS = {
@@ -79,6 +79,7 @@ const COMANDOS = {
   changes: new Set(['changesReady']), // a chave da janela vem do registro
   pause: new Set(['pauseReady', 'pauseDecide']), // o id da pausa vem do registro
   chat: new Set(['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate']), // o demandId vem do registro; nenhum leva `action`
+  workbench: COMANDOS_WORKBENCH, // incremento 12: layoutReady, layoutSave (a bancada em si)
 };
 const CHAT_TEXTO_MAX = 4000;
 const PAUSE_ACOES = new Set(['continue', 'redo', 'stop']);
@@ -110,7 +111,9 @@ let githubAuth = null;
 let loginGithub = null; // { userCode, verificationUri, expiresAt, ctrl }: login por device flow em andamento (só no principal)
 let erroConta = null;
 let focarConta = false; // a próxima mensagem `account` pede à página que role até a seção
-const views = { sidebar: null, panel: null, status: null };
+// Incremento 12: a janela principal tem uma view só, a bancada (workbench.html), com as áreas sidebar, panel, status, log e conversa.
+const views = { workbench: null };
+const painelLog = { pronta: false, canal: 'app' }; // o log no painel inferior da bancada (a janela de log continua separada)
 const secundarias = { log: null, prefs: null, teams: null }; // { win, view, canal? }: uma janela de cada
 const paginas = new Map(); // webContents.id -> { kind, docId? }: quem pode falar pelo IPC (Ruling P11)
 const editores = new Map(); // docId -> { win, view, doc, pronto, dirty, liberado, perguntando, publicando, conflito }: uma janela de editor por documento
@@ -170,11 +173,15 @@ function smokeUtilitario() {
   filho.postMessage({ type: 'start', job: 'smoke', input: {} });
 }
 
+// Mensagem para uma área da bancada: a página recebe { pane, data } e entrega à área.
+function paraBancada(pane, data) {
+  const wc = wcVivo(views.workbench);
+  if (wc) wc.send('aidlc:message', { pane, data });
+  return !!wc;
+}
+
 function entregar(kind, msg) {
-  const v = views[kind];
-  const wc = wcVivo(v);
-  if (!wc) return;
-  wc.send('aidlc:message', msg);
+  if (!paraBancada(kind, msg)) return;
   if (SMOKE && msg && msg.type === 'state' && !smoke[kind]) {
     smoke[kind] = true;
     if (KINDS.every((k) => smoke[k])) {
@@ -273,7 +280,8 @@ function mensagemStatus() {
 }
 
 function enviarPara(kind, msg) {
-  const v = kind === 'log' || kind === 'prefs' || kind === 'teams' ? secundarias[kind] && secundarias[kind].view : views[kind];
+  if (kind === 'status') { paraBancada('status', msg); return; }
+  const v = kind === 'log' || kind === 'prefs' || kind === 'teams' ? secundarias[kind] && secundarias[kind].view : null;
   const wc = wcVivo(v);
   if (wc) wc.send('aidlc:message', msg);
 }
@@ -342,8 +350,8 @@ function statusTemporario(text, ms) {
 }
 
 // ---------- Janela de log e de Configurações ----------
-function mensagemLog() {
-  const s = secundarias.log;
+function mensagemLog(alvo = secundarias.log) {
+  const s = alvo;
   const lines = hub.lines(s.canal === 'todos' ? undefined : s.canal).slice(-2000);
   return { type: 'log', lines, channel: s.canal };
 }
@@ -369,6 +377,7 @@ function enviarConta() {
 
 // Linhas novas do log chegam ao vivo à janela de log, se ela está pronta e o canal combina.
 hub.subscribe((line) => {
+  if (painelLog.pronta && (painelLog.canal === 'todos' || painelLog.canal === line.channel)) paraBancada('log', { type: 'log.line', line });
   const s = secundarias.log;
   if (!s || !pronta.log || s.win.isDestroyed()) return;
   if (s.canal === 'todos' || s.canal === line.channel) enviarPara('log', { type: 'log.line', line });
@@ -1109,7 +1118,14 @@ async function tratarShell(kind, msg, info) {
     const models = await registry.listModels(); // erro vira lista vazia
     enviarPara('prefs', { type: 'models', models });
   }
-  else if (cmd === 'logReady') {
+  else if (cmd === 'logReady' && info && info.bancada) {
+    painelLog.pronta = true;
+    paraBancada('log', mensagemLog(painelLog));
+  } else if (cmd === 'logChannel' && info && info.bancada) {
+    if (!CANAIS_LOG.includes(msg.channel)) { log('app', 'logChannel: canal desconhecido'); return; }
+    painelLog.canal = msg.channel;
+    paraBancada('log', mensagemLog(painelLog));
+  } else if (cmd === 'logReady') {
     if (!secundarias.log) return;
     pronta.log = true;
     enviarPara('log', mensagemLog());
@@ -1152,12 +1168,37 @@ function remetente(event) {
   return info;
 }
 
-ipcMain.on('aidlc:post', (event, msg) => {
+// Comandos da bancada em si: layout.json na pasta de dados (incremento 12).
+const arquivoLayout = () => path.join(dados, 'layout.json');
+function tratarBancada(msg) {
+  const cmd = simples(msg) && msg.type === 'host' && typeof msg.command === 'string' ? msg.command : null;
+  if (!cmd || !COMANDOS.workbench.has(cmd) || 'action' in msg) { log('app', `mensagem ignorada da bancada: ${String(cmd).slice(0, 40)}`); return; }
+  if (cmd === 'layoutReady') paraBancada('workbench', { type: 'layout', layout: readLayout(arquivoLayout()) });
+  else if (cmd === 'layoutSave') {
+    try {
+      writeLayout(arquivoLayout(), normalizeLayout(msg.layout));
+    } catch (e) {
+      log('app', `não foi possível gravar layout.json: ${e.message}`);
+    }
+  }
+}
+
+ipcMain.on('aidlc:post', (event, post) => {
   const info = remetente(event);
   if (!info) { log('app', 'mensagem recusada: remetente desconhecido'); return; }
-  const kind = info.kind;
+  let kind = info.kind;
+  let msg = post;
+  let infoTela = info;
+  if (kind === 'workbench') {
+    const r = routeWorkbench(post);
+    if (!r) { log('app', 'mensagem recusada: forma inválida da bancada'); return; }
+    if (r.pane === 'workbench') { tratarBancada(r.msg); return; }
+    kind = r.pane;
+    msg = r.msg;
+    infoTela = { ...info, kind, bancada: true };
+  }
   if (!KINDS.includes(kind)) {
-    tratarShell(kind, msg, info).catch((e) => log('app', `erro ao tratar mensagem de ${kind}: ${e && e.message ? e.message : e}`));
+    tratarShell(kind, msg, infoTela).catch((e) => log('app', `erro ao tratar mensagem de ${kind}: ${e && e.message ? e.message : e}`));
     return;
   }
   // Só a barra lateral e o painel chegam ao host.handle, e nunca com type 'host'.
@@ -1213,15 +1254,11 @@ function salvarJanela() {
   }
 }
 
+// Incremento 12: a bancada ocupa a janela inteira; as áreas e as divisórias são da página (workbench.js).
 function arranjar() {
-  if (!win || win.isDestroyed() || !views.sidebar || !views.panel || !views.status) return;
+  if (!win || win.isDestroyed() || !views.workbench) return;
   const [w, h] = win.getContentSize();
-  const ls = Math.min(LARGURA_SIDEBAR, w);
-  const hs = Math.min(ALTURA_STATUS, h);
-  const hc = Math.max(0, h - hs);
-  views.sidebar.setBounds({ x: 0, y: 0, width: ls, height: hc });
-  views.panel.setBounds({ x: ls, y: 0, width: Math.max(0, w - ls), height: hc });
-  views.status.setBounds({ x: 0, y: hc, width: w, height: hs });
+  views.workbench.setBounds({ x: 0, y: 0, width: w, height: h });
 }
 
 // Cria a view de uma página (registrada em `paginas`); quem chama a coloca numa janela.
@@ -1256,12 +1293,12 @@ function criarJanela() {
   win = new BaseWindow({
     ...b,
     center: b.x === undefined,
-    minWidth: 960,
+    minWidth: 720, // incremento 12: abaixo de 900 as laterais viram sobreposição
     minHeight: 600,
     title: TITULO,
     backgroundColor: FUNDO,
   });
-  [...KINDS, 'status'].forEach(criarViewPrincipal);
+  criarViewPrincipal('workbench');
   arranjar();
   // No Windows a barra de menu entra depois da criação e encolhe a área útil sem emitir 'resize';
   // por isso o layout é refeito também nesses eventos e quando a barra de status termina de carregar.
@@ -1280,12 +1317,10 @@ function criarJanela() {
   });
   win.on('focus', agendarStatus); // a pasta de trabalho pode ter sumido (Foco 5)
   win.on('closed', () => {
-    for (const k of [...KINDS, 'status']) {
-      const v = views[k];
-      fecharView(v);
-      views[k] = null;
-    }
+    fecharView(views.workbench);
+    views.workbench = null;
     pronta.status = false;
+    painelLog.pronta = false;
     win = null;
     app.quit(); // fechar a janela principal encerra o app (Ruling P10)
   });
@@ -1371,13 +1406,13 @@ function montarMenu() {
         {
           label: 'Recarregar',
           accelerator: 'CmdOrCtrl+R',
-          click: () => KINDS.forEach((k) => wcVivo(views[k]) && views[k].webContents.reload()),
+          click: () => { if (wcVivo(views.workbench)) views.workbench.webContents.reload(); },
         },
         {
           label: 'Ferramentas do desenvolvedor',
           accelerator: mac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I',
           click: () => {
-            const wc = webContents.getFocusedWebContents() || wcVivo(views.panel);
+            const wc = webContents.getFocusedWebContents() || wcVivo(views.workbench);
             if (wc) wc.toggleDevTools();
           },
         },
