@@ -10,6 +10,8 @@ App desktop (Electron) do AI-DLC Workbench. Este é o incremento 1 (casca deskto
 - `packages/mcp`: `@aidlc/mcp`, o servidor MCP e o cliente do canal de controle. Veja [packages/mcp/README.md](packages/mcp/README.md).
 - `apps/cli`: `@aidlc/cli`, o comando `aidlc`.
 - `apps/desktop`: `@aidlc/desktop`, o app Electron. Veja [apps/desktop/README.md](apps/desktop/README.md).
+- `apps/server`: `@aidlc/server`, o motor como serviço da squad (`aidlc-servico`, incremento 9). Veja [apps/server/README.md](apps/server/README.md).
+- `apps/vscode`: a extensão fina do VS Code (incremento 10). Veja [apps/vscode/README.md](apps/vscode/README.md).
 
 Requer Node 24 (veja `.nvmrc`, o mesmo major do Node embutido no Electron). Antes de tudo:
 

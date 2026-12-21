@@ -1,0 +1,78 @@
+{
+  "name": "aidlc-workbench-vscode",
+  "displayName": "AI-DLC Workbench",
+  "description": "Extensão fina: mostra a sua vez no AI-DLC e lê e entrega artefatos pelo app aberto ou pelo serviço da squad. O motor fica no app.",
+  "private": true,
+  "version": "0.0.0",
+  "license": "UNLICENSED",
+  "publisher": "aidlc",
+  "engines": {
+    "vscode": "^1.90.0",
+    "node": ">=22"
+  },
+  "main": "src/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "aidlc.proximo",
+        "title": "Próximo passo",
+        "category": "AI-DLC"
+      },
+      {
+        "command": "aidlc.status",
+        "title": "Status da squad",
+        "category": "AI-DLC"
+      },
+      {
+        "command": "aidlc.ler",
+        "title": "Ler artefato",
+        "category": "AI-DLC"
+      },
+      {
+        "command": "aidlc.entregar",
+        "title": "Entregar o arquivo aberto como artefato",
+        "category": "AI-DLC"
+      },
+      {
+        "command": "aidlc.abrir",
+        "title": "Abrir no app",
+        "category": "AI-DLC"
+      },
+      {
+        "command": "aidlc.definirToken",
+        "title": "Definir o token do serviço da squad",
+        "category": "AI-DLC"
+      }
+    ],
+    "configuration": {
+      "title": "AI-DLC Workbench",
+      "properties": {
+        "aidlc.servidor": {
+          "type": "string",
+          "default": "",
+          "description": "URL do serviço da squad (https://…). Vazio: usa o AI-DLC Workbench aberto nesta máquina."
+        },
+        "aidlc.intervaloSegundos": {
+          "type": "integer",
+          "default": 60,
+          "minimum": 15,
+          "maximum": 3600,
+          "description": "De quanto em quanto tempo a barra de status confere a sua vez."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "@aidlc/mcp": "0.0.0"
+  },
+  "devDependencies": {
+    "@aidlc/engine": "0.0.0",
+    "@aidlc/server": "0.0.0"
+  }
+}
