@@ -1069,6 +1069,14 @@ async function tratarConversa(msg) {
         onEnd: () => { emit('conversa.fim', { conversationId }); show(store.get(conversationId)); list(); },
         onError: error => emit('conversa.erro', { conversationId, ...error }),
       });
+    } else if (cmd === 'conversaInserir') {
+      const matching = editoresAbertos().filter(ed => ed.pronto && !ed.congelado && !ed.conflito && ed.doc.docId.startsWith(host.focusedDemand + '|'));
+      if (matching.length !== 1) return fail('Abra o artefato para inserir');
+      const editor = matching[0];
+      const wc = wcVivo(editor.view);
+      if (!wc) return fail('Abra o artefato para inserir');
+      wc.send('aidlc:message', { type: 'doc.insert', text: args.text });
+      mostrar(editor.win);
     } else if (cmd === 'openPrefs') abrirPrefs();
     else if (cmd === 'openExternal' && await confirmarUi('Abrir este endereço no navegador?\n' + args.url, 'Abrir')) await shell.openExternal(args.url);
   } catch { fail('Não foi possível concluir a operação da conversa.'); }

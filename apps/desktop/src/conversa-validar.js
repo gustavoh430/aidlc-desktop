@@ -1,5 +1,5 @@
 'use strict';
-const commands = new Set(['conversaReady','conversaEnviar','conversaParar','conversaNova','conversaAbrir','conversaRenomear','conversaApagar','conversaOpcoes','openExternal','openPrefs']);
+const commands = new Set(['conversaReady','conversaEnviar','conversaParar','conversaNova','conversaAbrir','conversaRenomear','conversaApagar','conversaOpcoes','openExternal','openPrefs','conversaInserir']);
 const str = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 const invalid = () => ({ok:false});
 function contextItem(item) {
@@ -24,6 +24,9 @@ function validarConversa(msg) {
       if (!str(msg.title,60)) return invalid();
       args.title=msg.title;
     }
+  } else if (cmd === 'conversaInserir') {
+    if (!str(msg.text, 61440)) return invalid();
+    args.text = msg.text;
   } else if (cmd === 'openExternal') {
     if (!str(msg.url,2048)) return invalid();
     try { const url=new URL(msg.url); if(!['https:','http:'].includes(url.protocol)||url.username||url.password) return invalid(); args.url=url.href; } catch { return invalid(); }

@@ -63,11 +63,7 @@
   telas.panel(U.panel);
   telas.status({ root: areas.status, api: paneApi('status'), layer: areas.status });
   telas.log({ root: areas.bottom, api: paneApi('log'), layer: areas.bottom });
-  paneApi('conversa');
-  (function chatVazio() {
-    var h = U.panel.h;
-    areas.chat.appendChild(h('div', { class: 'empty' }, U.panel.icon('message-square', 20), h('strong', {}, 'Chat'), h('span', {}, 'O chat chega no próximo incremento.')));
-  })();
+  telas.conversa({ root: areas.chat, api: paneApi('conversa'), layer: areas.chat });
 
   // ---------- Layout ----------
   var layout = L.clone(L.DEFAULTS);
