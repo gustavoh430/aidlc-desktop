@@ -92,6 +92,7 @@
         ariaLabel: String(doc.title || 'Documento'),
       });
       ligarAtalho(monaco, editor);
+      editor.onDidChangeCursorSelection(() => { const text=editor?.getModel()?.getValueInRange(editor.getSelection()) || ''; aidlc.post({type:'host',command:'docSelection',text:text.slice(0,61440)}); });
       editor.onDidChangeModelContent(function () { if (editavel) avisarSujo(editor.getValue() !== inicial); });
     } else {
       editor.updateOptions({ readOnly: !editavel });
@@ -146,6 +147,10 @@
       if (!m) return;
       if (m.type === 'doc') mostrar(monaco, m);
       else if (m.type === 'conflict') conflito(monaco, m);
+      else if (m.type === 'doc.insert' && editavel && editor && typeof m.text === 'string') {
+        editor.executeEdits('conversa', [{ range: editor.getSelection(), text: m.text, forceMoveMarkers: true }]);
+        editor.focus();
+      }
     });
     aidlc.post({ type: 'host', command: 'docReady' });
   });

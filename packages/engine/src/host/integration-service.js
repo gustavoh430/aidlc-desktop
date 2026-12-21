@@ -58,7 +58,7 @@ function createIntegrationService({ engine, act, dispatch, makeCtx, confirmDeliv
           const inst = d.phases.find((i) => i.phaseId === f.def.id);
           const t = turns.find((y) => y.demandId === d.id && y.phaseId === f.def.id);
           return {
-            key: f.def.key, name: f.def.name, status: inst ? inst.status : 'locked', statusLabel: STATUS_PT[inst ? inst.status : 'locked'] || (inst && inst.status),
+            key: f.def.key, name: f.def.name, artifactVersion: inst?.artifacts?.at(-1)?.version || null, status: inst ? inst.status : 'locked', statusLabel: STATUS_PT[inst ? inst.status : 'locked'] || (inst && inst.status),
             turn: t ? { kind: t.kind, mine: t.mine, open: t.open, roleKey: t.roleKey, people: t.people } : null,
           };
         }),

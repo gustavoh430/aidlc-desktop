@@ -94,3 +94,18 @@ test('conversa inexistente e papel inválido dão erro', () => {
   const c = s.create();
   assert.throws(() => s.append(c.id, { role: 'admin', content: 'a' }), (e) => e.code === 'BAD_INPUT');
 });
+
+test('falha de gravação pode ser detectada e repetida',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'paco-chat-fail-'));
+  try{
+    const broken=path.join(dir,'blocked');
+    fs.writeFileSync(broken,'x');
+    const store=createChatStore({file:path.join(broken,'chats.json')});
+    const id=store.create().id;
+    await assert.rejects(store.flush());
+    fs.unlinkSync(broken);
+    await store.retryFailed();
+    await store.flush();
+    assert.equal(createChatStore({file:path.join(broken,'chats.json')}).get(id).id,id);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
