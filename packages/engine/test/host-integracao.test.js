@@ -261,3 +261,20 @@ test('turnWatch: base sem added; nova vez aparece em added; vez que some vai par
   w.reset();
   assert.deepEqual(w.update(t0), { added: [], removed: [] });
 });
+
+test('guard interno é conferido quando a ação chega à fila do motor',async()=>{
+  const {e}=await setup();
+  let release;
+  const gate=e.exclusive(()=>new Promise(resolve=>release=resolve));
+  await new Promise(resolve=>setImmediate(resolve));
+  let allowed=true;
+  const before=e.state.demands.length;
+  const queued=e.handle({requestId:'chat',action:'demand.create',payload:{title:'Demanda fictícia'},stateRevision:e.revision},{guard:()=>allowed});
+  allowed=false;
+  release();
+  await gate;
+  const result=await queued;
+  assert.equal(result.ok,false);
+  assert.equal(result.error.code,'CANCELED');
+  assert.equal(e.state.demands.length,before);
+});

@@ -67,14 +67,15 @@ function toolsFor({mode, providerKind, integration, member, conversationId, perm
     try{
       if(name==='salvar_rascunho_artefato'){
         const target={demanda:input.demanda,fase:input.fase};
-        const lock=await dispatchAs(member,'artifact.lock',target);
+        const lock=await dispatchAs(member,'artifact.lock',target,signal);
         if(!lock.ok)result=lock;
         else{
+          const lockedTarget={demanda:lock.result?.lock?.demandId||target.demanda,fase:lock.result?.lock?.phaseId||target.fase};
           try{
-            result=signal?.aborted?{ok:false,code:'CANCELED',message:'Operação cancelada.'}:await dispatchAs(member,entry.action,{...input,baseVersion:lock.result?.lock?.baseVersion,lockId:lock.result?.lock?.id});
-          }finally{if(!result?.ok){const unlocked=await dispatchAs(member,'artifact.unlock',{...target,lockId:lock.result?.lock?.id});if(!unlocked.ok)result={ok:false,code:unlocked.code||'LOCKED',message:'Não foi possível liberar a trava do chat. Confira o artefato.'};}}
+            result=signal?.aborted?{ok:false,code:'CANCELED',message:'Operação cancelada.'}:await dispatchAs(member,entry.action,{...input,...lockedTarget,baseVersion:lock.result?.lock?.baseVersion,lockId:lock.result?.lock?.id},signal);
+          }finally{if(!result?.ok){const unlocked=await dispatchAs(member,'artifact.unlock',{...lockedTarget,lockId:lock.result?.lock?.id});if(!unlocked.ok)result={ok:false,code:unlocked.code||'LOCKED',message:'Não foi possível liberar a trava do chat. Confira o artefato.'};}}
         }
-      }else result=await dispatchAs(member,entry.action,input);
+      }else result=await dispatchAs(member,entry.action,input,signal);
     }catch{result={ok:false,code:'INTERNAL',message:'Falha ao executar a ação.'};}
     const text=result?.ok&&name==='executar_fase'?'Execução iniciada…':format(result);
     say(name,result?.ok?'feita':'erro '+(result?.code||result?.error?.code||'INTERNAL'));

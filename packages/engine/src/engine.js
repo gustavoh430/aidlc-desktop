@@ -147,10 +147,11 @@ class Engine {
 
   // ------------------------------------------------------------------ mensagens
 
-  handle(msg) {
+  handle(msg, { guard } = {}) {
     return this.enqueue(async () => {
       const requestId = msg && typeof msg.requestId === 'string' ? msg.requestId.slice(0, 64) : '';
       try {
+        if (guard && !guard()) throw new ActionError('CANCELED', 'Operação cancelada ou contexto alterado.');
         if (!this.state) throw new ActionError('PERSISTENCE_FAILED', 'Estado inválido: restaure o exemplo ou exporte o estado bruto.');
         if (!msg || typeof msg.action !== 'string') throw new ActionError('UNKNOWN_ACTION', 'Mensagem inválida.');
         if (msg.action.startsWith('repo.')) {
@@ -182,6 +183,7 @@ class Engine {
               ? (chk.hasStructure ? 'Repositório validado e estrutura .aidlc/ encontrada: confirme para reutilizá-la.' : 'Repositório validado. A estrutura .aidlc/ não existe: confirme para criá-la.')
               : 'O repositório Git não passou na validação. Veja os itens abaixo.', null, { check: chk });
         }
+        if (guard && !guard()) throw new ActionError('CANCELED', 'Operação cancelada ou contexto alterado.');
         const ctx = makeCtx({ listings: this.listings });
         let { state, result, changed } = dispatch(this.state, msg.action, msg.payload, ctx);
         if (msg.action === 'reset') {

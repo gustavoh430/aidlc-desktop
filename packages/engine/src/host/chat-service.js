@@ -77,6 +77,7 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
         partial += chunk;
         callbacks.onDelta?.(chunk);
       }, () => signal.aborted, turnTimeout, tools, signal);
+      await Promise.allSettled([...operations]);
       if (signal.aborted) throw new Error('cancelada');
       store.append(id, { role: 'agente', content: result });
       callbacks.onEnd?.({ text: result });

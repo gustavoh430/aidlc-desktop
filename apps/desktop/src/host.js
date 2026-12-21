@@ -38,10 +38,11 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   let focusedDemand = null;
   let chatIdentityKey = '';
   let chatEpoch = 0;
+  let chatService, chatConfirm;
   const chatIdentity = () => {
     const w = engine.state?.workspace;
-    const key = JSON.stringify([w?.currentMemberId,w?.name,w?.repo,w?.setupCompletedAt,w?.members?.find(m=>m.id===w.currentMemberId)?.roleId]);
-    if(key!==chatIdentityKey){chatIdentityKey=key;chatEpoch++;}
+    const key = JSON.stringify([w?.currentMemberId,w?.name,w?.repo,w?.branch,w?.setupCompletedAt,w?.members?.find(m=>m.id===w.currentMemberId)?.roleId]);
+    if(key!==chatIdentityKey){chatIdentityKey=key;chatEpoch++;chatService?.invalidatePermissions();chatConfirm?.cancelAll();}
     return {id:w?.currentMemberId,epoch:chatEpoch};
   };
   let focusedPhase = null;
@@ -179,11 +180,11 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     deliver: (p) => (fechando ? Promise.resolve({ ok: false, code: 'CLOSING', message: AVISO_FECHANDO }) : contar('deliveries', integracao.deliver(p))),
   };
   const chatStore = createChatStore({ file: require('node:path').join(storageDir, 'chats.json') });
-  const chatConfirm = createChatConfirm({ send: event => ui.chatEvent?.(event) });
+  chatConfirm = createChatConfirm({ send: event => ui.chatEvent?.(event) });
   const allowedChatActions = new Set(['phase.run','phase.cancel','artifact.lock','artifact.saveVersion','artifact.unlock','phase.deliver','demand.create']);
-  async function dispatchAs(member, action, args) {
+  async function dispatchAs(member, action, args, signal) {
     const state = engine.state;
-    if ((fechando && action !== 'artifact.unlock') || tour.active || !member?.id || state.workspace.currentMemberId !== member.id || member.epoch !== chatIdentity().epoch || !allowedChatActions.has(action)) return {ok:false,code:'FORBIDDEN',message:'A ação não é permitida nesta sessão.'};
+    if ((fechando && action !== 'artifact.unlock') || (tour.active && action !== 'artifact.unlock') || (signal?.aborted && action !== 'artifact.unlock') || !member?.id || state.workspace.currentMemberId !== member.id || member.epoch !== chatIdentity().epoch || !allowedChatActions.has(action)) return {ok:false,code:'FORBIDDEN',message:'A ação não é permitida nesta sessão.'};
     let payload;
     if(action==='demand.create'){
       const workflow=state.workflows.find(w=>w.id===args.workflow||w.name===args.workflow);
@@ -204,10 +205,19 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       if(action==='artifact.saveVersion')Object.assign(payload,{content:args.conteudo,baseVersion:args.baseVersion});
       if(action==='phase.deliver')Object.assign(payload,{content:args.conteudo,source:'Chat PACO'});
     }
-    const r=await engine.handle({requestId:'chat-agent',action,payload,stateRevision:engine.revision});
+    const authorized = () => {
+      if (chatIdentity().epoch !== member.epoch || engine.state?.workspace?.currentMemberId !== member.id) return false;
+      if(action !== 'artifact.unlock' && (fechando || tour.active || signal?.aborted)) return false;
+      if(action==='artifact.lock')return !engine.state.locks?.some(l=>l.demandId===payload.demandId&&l.phaseId===payload.phaseId&&Date.parse(l.expiresAt)>Date.now());
+      if(['artifact.saveVersion','artifact.unlock'].includes(action))return engine.state.locks?.some(l=>l.demandId===payload.demandId&&l.phaseId===payload.phaseId&&l.id===args.lockId);
+      return true;
+    };
+    let r=await engine.handle({requestId:'chat-agent',action,payload,stateRevision:engine.revision},{guard:authorized});
+    if(action==='artifact.unlock'&&!r.ok&&r.error?.code==='STALE_STATE'&&authorized())r=await engine.handle({requestId:'chat-agent',action,payload,stateRevision:engine.revision},{guard:authorized});
+    if(action==='artifact.unlock'&&!engine.state.locks?.some(l=>l.id===args.lockId))return {ok:true};
     return r.ok?r:{ok:false,code:r.error?.code,message:r.error?.message};
   }
-  const chatService = createChatService({ store: chatStore, integration, leaseProvider, asLlm, model: () => config.settings().model, log: line => log('app', line), member: chatIdentity, confirm:chatConfirm.confirm, dispatchAs });
+  chatService = createChatService({ store: chatStore, integration, leaseProvider, asLlm, model: () => config.settings().model, log: line => log('app', line), member: chatIdentity, confirm:chatConfirm.confirm, dispatchAs });
   let login = null;
   let background = Promise.resolve();
   const emitState = () => { try { engine.o.onState(engine.view(), engine.revision); } catch (e) { log('app', `erro ao atualizar a tela: ${e.message}`); } };
@@ -331,6 +341,10 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   }
 
   async function repositorio(msg) {
+    if (['recloneRepo','cloneRepo'].includes(msg.command)) {
+      if(chatService.isActing())return ui.notify('info','Aguarde a ação do chat terminar.');
+      chatEpoch++;chatService.invalidatePermissions();chatConfirm.cancelAll();
+    }
     if (msg.command !== 'openPr' && semGit()) return; // openPr só abre um link guardado
     switch (msg.command) {
       case 'cloneRepo': await repoService.clone(); emitState(); break;
@@ -392,6 +406,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       return send(kind, { type: 'error', requestId: msg.requestId ?? null, message: AVISO_FECHANDO });
     }
     if (msg.type === 'ui' && msg.command === 'tour') {
+      if(chatService.isActing())return aviso(kind,'Aguarde a ação do chat terminar.');
       await tour.command(strOuNull(msg.op) || '', strOuNull(msg.tourId), strOuNull(msg.chapterId));
       return;
     }
