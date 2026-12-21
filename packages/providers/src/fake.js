@@ -21,19 +21,21 @@ function createFakeProvider({ script } = {}) {
   const alvo = script || {};
   async function gerar(messages, onChars, { signal, tools }) {
     const prompt = messages.join('\n\n');
-    const final = typeof alvo.text === 'function' ? alvo.text(prompt) : alvo.text != null ? String(alvo.text) : respostaPadrao(messages[messages.length - 1] || prompt);
+    const chat = prompt.includes('# Pergunta');
+    const final = typeof alvo.text === 'function' ? alvo.text(prompt) : alvo.text != null ? String(alvo.text) : chat ? 'Resposta simulada do chat.' : respostaPadrao(messages[messages.length - 1] || prompt);
     const usar = alvo.tool && tools && tools.defs && tools.defs.length;
     return runToolRounds({
+      signal,
       tools: usar ? tools : null,
       onChars,
       push() {},
       async call(round, last, emit) {
         if (signal && signal.aborted) throw abortado();
         if (usar && round === 0 && !last) return { text: '', calls: [{ id: 'c1', name: alvo.tool.name, input: alvo.tool.input }] };
-        for (let i = 0; i < final.length; i += 40) {
-          await new Promise((r) => setImmediate(r));
+        for (let i = 0; i < final.length; i += chat ? 5 : 40) {
+          await new Promise((r) => chat && process.env.AIDLC_E2E_CHAT_LENTO === '1' ? setTimeout(r, 150) : setImmediate(r));
           if (signal && signal.aborted) throw abortado();
-          emit(final.slice(i, i + 40));
+          emit(final.slice(i, i + (chat ? 5 : 40)));
         }
         return { text: final, calls: [] };
       },
