@@ -44,6 +44,8 @@ const cliInstall = require('./cli-install');
 const { createProviderRegistry, cwdDoCodigo } = require('./providers');
 const { normalizarAcao, executarAcao } = require('./notice-action');
 const { checkGit } = require('./git-check');
+const { validarConversa, commands: COMANDOS_CONVERSA } = require('./conversa-validar');
+const { contextOptions } = require('@aidlc/engine/src/host/chat-context');
 const { routeWorkbench, COMANDOS_WORKBENCH } = require('./workbench-routes');
 const { readLayout, writeLayout, normalizeLayout } = require('./layout-store');
 const { spawn } = require('node:child_process');
@@ -79,6 +81,7 @@ const COMANDOS = {
   changes: new Set(['changesReady']), // a chave da janela vem do registro
   pause: new Set(['pauseReady', 'pauseDecide']), // o id da pausa vem do registro
   chat: new Set(['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate']), // o demandId vem do registro; nenhum leva `action`
+  conversa: COMANDOS_CONVERSA,
   workbench: COMANDOS_WORKBENCH, // incremento 12: layoutReady, layoutSave (a bancada em si)
 };
 const CHAT_TEXTO_MAX = 4000;
@@ -898,7 +901,7 @@ async function concluirSaida(mode) {
   } catch (err) {
     log('app', `erro ao encerrar o provedor: ${err.message}`);
   }
-  await Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush(), fecharControleEBandeja()]);
+  await Promise.allSettled([stateStore.flush(), prefsStore.flush(), configStore.flush(), host?.chatStore.flush(), fecharControleEBandeja()]);
   if (mode === 'update' && updates) {
     // quitAndInstall encerra o app sozinho (sem app.exit antes). Se o atualizador recusar (outra conta, sessão nova), reinicia sem instalar.
     if (updates.install()) {
@@ -1034,6 +1037,43 @@ function aoMudarConta() {
 const simples = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 
 // `action` é proibida nas mensagens `host` (não pode se passar por ação do motor); só `pauseDecide` a leva, como a decisão da pausa.
+async function tratarConversa(msg) {
+  const parsed = validarConversa(msg);
+  if (!parsed.ok) return;
+  const { cmd, args } = parsed;
+  const { chatStore: store, chatService: service } = host;
+  const emit = (type, data = {}) => paraBancada('conversa', { type, ...data });
+  const list = () => emit('conversa.lista', { items: store.list() });
+  const show = conversation => emit('conversa.aberta', { conversation });
+  const fail = (message, code = 'CHAT_ERROR') => emit('conversa.erro', { conversationId: args.conversationId, code, message });
+  if (host.isClosing() || host.chatDemo()) return fail('O chat está indisponível neste momento.');
+  try {
+    if (cmd === 'conversaReady') list();
+    else if (cmd === 'conversaNova') { show(store.create()); list(); }
+    else if (cmd === 'conversaAbrir') show(store.get(args.conversationId));
+    else if (cmd === 'conversaRenomear') { show(store.rename(args.conversationId,args.title)); list(); }
+    else if (cmd === 'conversaApagar') {
+      if (service.busy(args.conversationId)) return fail('Pare a resposta antes de apagar.', 'BUSY');
+      store.remove(args.conversationId); list(); show(null);
+    } else if (cmd === 'conversaOpcoes') {
+      const status = await host.integration.status({});
+      const focused = host.engine.state?.demands?.find(d => d.id === host.focusedDemand)?.key;
+      emit('conversa.opcoes', { context: contextOptions(status,focused), ...await service.capabilities() });
+    } else if (cmd === 'conversaParar') service.cancel(args.conversationId);
+    else if (cmd === 'conversaEnviar') {
+      const conversationId = args.conversationId || store.create().id;
+      if (!args.conversationId) show(store.get(conversationId));
+      await service.send({ ...args, conversationId }, {
+        onDelta: chunk => emit('conversa.delta', { conversationId, chunk }),
+        onTool: card => emit('conversa.ferramenta', { conversationId, card }),
+        onEnd: () => { emit('conversa.fim', { conversationId }); show(store.get(conversationId)); list(); },
+        onError: error => emit('conversa.erro', { conversationId, ...error }),
+      });
+    } else if (cmd === 'openPrefs') abrirPrefs();
+    else if (cmd === 'openExternal' && await confirmarUi('Abrir este endereço no navegador?\n' + args.url, 'Abrir')) await shell.openExternal(args.url);
+  } catch { fail('Não foi possível concluir a operação da conversa.'); }
+}
+
 async function tratarShell(kind, msg, info) {
   const cmd = simples(msg) && typeof msg.command === 'string' ? msg.command : null;
   if (!simples(msg) || msg.type !== 'host' || ('action' in msg && cmd !== 'pauseDecide') || !cmd || !(COMANDOS[kind] || new Set()).has(cmd)) {
@@ -1047,6 +1087,7 @@ async function tratarShell(kind, msg, info) {
     responderNoFechamento(kind, cmd, msg, info);
     return;
   }
+  if (kind === 'conversa') { await tratarConversa(msg); return; }
   if (kind === 'chat') { await tratarChat(cmd, msg, info); return; }
   if (cmd === 'changesReady') {
     const m = info && info.chave ? mudancas.get(info.chave) : null;

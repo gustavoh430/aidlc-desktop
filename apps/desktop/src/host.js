@@ -5,6 +5,8 @@ const { Engine } = require('@aidlc/engine');
 const { Tour } = require('@aidlc/engine/src/tour');
 const { ACTIONS } = require('@aidlc/engine/src/core/actions');
 const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, createRunService, createDiscoveryService, createIntegrationService, checkPorts, messageOf } = require('@aidlc/engine/src/host');
+const { createChatStore } = require('@aidlc/engine/src/host/chat-store');
+const { createChatService } = require('@aidlc/engine/src/host/chat-service');
 const { asLlm } = require('@aidlc/providers');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { createTurnWatch } = require('@aidlc/engine/src/host/turn-watch');
@@ -165,6 +167,8 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     ...integracao,
     deliver: (p) => (fechando ? Promise.resolve({ ok: false, code: 'CLOSING', message: AVISO_FECHANDO }) : contar('deliveries', integracao.deliver(p))),
   };
+  const chatStore = createChatStore({ file: require('node:path').join(storageDir, 'chats.json') });
+  const chatService = createChatService({ store: chatStore, integration, leaseProvider, asLlm, model: () => config.settings().model, log: line => log('app', line), member: () => engine.state?.workspace?.me });
   let login = null;
   let background = Promise.resolve();
   const emitState = () => { try { engine.o.onState(engine.view(), engine.revision); } catch (e) { log('app', `erro ao atualizar a tela: ${e.message}`); } };
@@ -398,6 +402,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   }
 
   function dispose() {
+    chatService.cancelAll();
     tour.dispose();
     engine.dispose();
   }
@@ -406,7 +411,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   const setClosing = (v) => { fechando = v === true; };
   const isClosing = () => fechando;
 
-  return { busy, setClosing, isClosing, leaseProvider, engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
+  return { busy, setClosing, isClosing, leaseProvider, chatStore, chatService, chatDemo: () => tour.active, engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
 }
 
 module.exports = { createHost };
