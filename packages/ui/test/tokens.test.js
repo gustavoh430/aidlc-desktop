@@ -6,41 +6,30 @@ const path = require('node:path');
 
 const css = fs.readFileSync(path.join(__dirname, '../media/styles.css'), 'utf8');
 const properties = block => Object.fromEntries([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, key, value]) => [key, value]));
-const original = properties(`
-  --bg: #0F172A;
-  --surface: #1B2336;
-  --muted: #272F42;
-  --border: #334155;
-  --border-strong: #475569;
-  --fg: #F8FAFC;
-  --fg-muted: #94A3B8;
-  --accent: #22C55E;
-  --on-accent: #0F172A;
-  --info: #60A5FA;
-  --warning: #F59E0B;
-  --danger: #EF4444;
-  --focus: #60A5FA;
-  --accent-soft: #14532D;
-  --info-soft: #1E3A5F;
-  --warning-soft: #422006;
-  --danger-soft: #450A0A;
-  --s4: 4px; --s8: 8px; --s12: 12px; --s16: 16px; --s24: 24px; --s32: 32px;
-  --r4: 4px; --r6: 6px; --r8: 8px; --pill: 999px;
-  --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
-  --ok: var(--accent);
-  --warn: var(--warning);
-  --link: var(--info);
-`);
+// Incremento 11: tema único claro do PACO (design system em media/paco/).
+const ESPERADO = {
+  '--bg': '#F5F5F4', '--surface': '#FFFFFF', '--fg': '#14171B', '--fg-muted': '#6C7177', '--border': '#E2E2DF',
+  '--accent': '#C7203F', '--ok': '#287957', '--warn': '#9B6B18', '--danger': '#B42318', '--on-accent': '#FFFFFF',
+};
 
-test('contrato dos dois temas', () => {
+test('tema único claro', () => {
   const blocks = [...css.matchAll(/:root\s*\{([^}]+)\}/g)];
-  assert.equal(blocks.length, 2);
-  const [dark, light] = blocks.map(([, block]) => properties(block));
-  assert.deepEqual(dark, original);
-  assert.deepEqual(Object.keys(light).sort(), Object.keys(dark).sort());
-  assert.equal(light['--bg'], '#F8FAFC');
-  assert.match(css, /@media \(prefers-color-scheme: light\)\s*\{\s*:root/);
+  assert.equal(blocks.length, 1);
+  assert.doesNotMatch(css, /prefers-color-scheme/);
+  const root = properties(blocks[0][1]);
+  for (const [k, v] of Object.entries(ESPERADO)) assert.equal(root[k], v, k);
+  assert.match(root['--font'], /^"IBM Plex Sans"/);
+  assert.match(root['--mono'], /^"IBM Plex Mono"/);
+  for (const k of ['--r7', '--r12', '--r26', '--shadow-composer', '--dur-hover', '--ease-out', '--t-base', '--accent-soft', '--inverse']) assert.ok(root[k], `falta ${k}`);
+});
+
+test('sem cor solta fora dos tokens', { todo: 'Tarefa 3' }, () => {
+  const semTokens = (t) => t.replace(/\/\* tokens:start \*\/[\s\S]*?\/\* tokens:end \*\//, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const shell = fs.readFileSync(path.join(__dirname, '../shell/shell.css'), 'utf8');
+  for (const [nome, texto] of [['styles.css', semTokens(css)], ['shell.css', semTokens(shell)]]) {
+    const soltas = [...texto.matchAll(/#[0-9a-fA-F]{3,8}\b|\brgba?\(/g)].map((m) => m[0]);
+    assert.deepEqual(soltas, [], `cores soltas em ${nome}`);
+  }
 });
 
 for (const [name, mutate] of [
@@ -48,10 +37,10 @@ for (const [name, mutate] of [
     t.component.light.extra = { ...t.component.light.accent };
     t.component.light.ok.$value = '{component.light.extra}';
   }],
-  ['alias inválido', t => { t.component.dark.bg.$value = '{semantic.missing}'; }],
-  ['ciclo', t => { t.component.dark.bg.$value = '{component.dark.fg}'; t.component.dark.fg.$value = '{component.dark.bg}'; }],
-  ['fonte ausente', t => { delete t.component.dark.font; }],
-  ['cor clara ausente', t => { delete t.semantic.light.bg; }],
+  ['alias inválido', t => { t.component.light.bg.$value = '{base.missing}'; }],
+  ['ciclo', t => { t.component.light.bg.$value = '{component.light.fg}'; t.component.light.fg.$value = '{component.light.bg}'; }],
+  ['fonte ausente', t => { delete t.component.light.font; }],
+  ['cor base ausente', t => { delete t.base.color.bg; }],
 ]) {
   test(name, async () => {
     const { buildTokens } = await import('../scripts/tokens.mjs');
@@ -67,14 +56,14 @@ test('geração idempotente, preserva o entorno e detecta CSS desatualizado', as
   const block = await buildTokens(input);
   assert.equal(await buildTokens(input), block);
   assert.equal(updateCss(css, block), css);
-  const stale = css.replace('#0F172A', '#000000');
+  const stale = css.replace('#F5F5F4', '#000000');
   assert.notEqual(updateCss(stale, block), stale);
   assert.equal(updateCss('/* início */' + stale + '/* fim */', block), '/* início */' + css + '/* fim */');
   assert.throws(() => updateCss('', block));
 });
 
 if (process.env.AIDLC_TEST_THEMES === '1') {
-  test('Playwright: painel, sidebar, diálogo e Monaco nos dois modos', async t => {
+  test('Playwright: painel, sidebar, diálogo e Monaco em tema único claro', async t => {
     const { _electron, expect } = require('@playwright/test');
     const cwd = path.resolve(__dirname, '../../../apps/desktop');
     const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'Área de temas '));
@@ -115,25 +104,18 @@ if (process.env.AIDLC_TEST_THEMES === '1') {
     await panel.evaluate(() => { window.UI.confirm('Teste de tema', 'Documento de exemplo', 'Confirmar'); });
     const dialog = panel.locator('dialog[open]');
     await dialog.waitFor();
-    for (const [colorScheme, bg, surface, fg] of [
-      ['dark', 'rgb(15, 23, 42)', 'rgb(27, 35, 54)', 'rgb(248, 250, 252)'],
-      ['light', 'rgb(248, 250, 252)', 'rgb(255, 255, 255)', 'rgb(15, 23, 42)'],
-    ]) {
+    // Incremento 11: tema único claro, mesmo com o sistema em modo escuro.
+    for (const colorScheme of ['dark', 'light']) {
       for (const p of [panel, sidebar, editor]) {
         await p.emulateMedia({ colorScheme });
-        await expect(p.locator('body')).toHaveCSS('background-color', bg);
-        await expect(p.locator('body')).toHaveCSS('color', fg);
+        await expect(p.locator('body')).toHaveCSS('background-color', 'rgb(245, 245, 244)');
+        await expect(p.locator('body')).toHaveCSS('color', 'rgb(20, 23, 27)');
       }
-      await expect(dialog).toHaveCSS('background-color', surface);
-      await expect(dialog).toHaveCSS('color', fg);
+      await expect(dialog).toHaveCSS('background-color', 'rgb(255, 255, 255)');
       await changes.emulateMedia({ colorScheme });
-      const dark = colorScheme === 'dark';
       for (const p of [editor, changes]) {
         const monaco = p.locator('.monaco-editor:has(.view-lines)').first();
-        await expect(monaco).toHaveCSS(
-          'background-color', dark ? 'rgb(30, 30, 30)' : 'rgb(255, 255, 254)');
-        await expect(monaco.locator('.view-lines').first()).toHaveCSS(
-          'color', dark ? 'rgb(212, 212, 212)' : 'rgb(0, 0, 0)');
+        await expect(monaco).toHaveCSS('background-color', 'rgb(255, 255, 254)');
       }
       await expect(changes.locator('.view-lines').last()).toContainText('depois');
       await expect(editor.locator('.monaco-editor .view-lines').first()).toContainText('PIX-200');

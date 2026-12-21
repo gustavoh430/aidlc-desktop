@@ -2,12 +2,15 @@ import StyleDictionary from 'style-dictionary';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const manifest = `bg surface muted border border-strong fg fg-muted accent on-accent
-  info warning danger focus accent-soft info-soft warning-soft danger-soft
-  s4 s8 s12 s16 s24 s32 r4 r6 r8 pill font mono ok warn link`.split(/\s+/);
+const manifest = `bg bg-2 surface fg fg-body fg-muted fg-3 border border-strong border-hover accent accent-hover accent-soft
+  on-accent ok ok-soft warn warn-soft danger danger-soft inverse inverse-soft inverse-hover on-inverse on-inverse-2
+  muted focus info info-soft warning warning-soft link s4 s6 s8 s10 s12 s16 s20 s24 s28 s32
+  r4 r5 r7 r8 r12 r18 r24 r26 pill r6 t-2xs t-xs t-sm t-md t-base t-lg t-xl t-2xl font mono
+  shadow-sm shadow-md shadow-lg shadow-composer shadow-float dur-hover dur-fast dur-base dur-enter dur-exit
+  ease-out ease-standard ease-pop`.split(/\s+/);
 
 function cssValue(token, mode) {
-  const alias = token.original.$value.match(/^\{component\.(dark|light)\.([\w-]+)\}$/);
+  const alias = typeof token.original.$value === 'string' && token.original.$value.match(/^\{component\.(dark|light)\.([\w-]+)\}$/);
   if (alias && alias[1] === mode) {
     if (!manifest.includes(alias[2])) throw new Error('Destino fora do manifesto: ' + alias[2]);
     return `var(--${alias[2]})`;
@@ -15,6 +18,9 @@ function cssValue(token, mode) {
   const value = token.$value;
   switch (token.$type) {
     case 'dimension': return value.value + value.unit;
+    case 'duration': return value.value + value.unit;
+    case 'cubicBezier': if (Array.isArray(value) && value.length === 4) return `cubic-bezier(${value.join(', ')})`; break;
+    case 'shadow': if (typeof value === 'string') return value; break;
     case 'fontFamily': return value.map(name => /\s/.test(name) ? JSON.stringify(name) : name).join(', ');
     case 'color':
       if (value.colorSpace !== 'srgb' || value.components.length !== 3) break;
@@ -39,7 +45,7 @@ export async function buildTokens(input) {
     });
     return [indent + ':root {', ...lines, indent + '}'].join('\n');
   }
-  return `${root('dark', '')}\n@media (prefers-color-scheme: light) {\n${root('light', '  ')}\n}`;
+  return root('light', ''); // incremento 11: tema único claro (PACO)
 }
 
 export function updateCss(css, block) {
