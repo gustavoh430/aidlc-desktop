@@ -46,7 +46,7 @@
   function headerRow() {
     const iconBtn = (ic, label, screen) => h('button', { class: 'icon-btn', title: label, 'aria-label': label, onclick: () => U.ui('openPanel', { screen }) }, icon(ic, 16));
     return h('div', { class: 'sb-head', 'data-tour': 'sb-head' },
-      h('span', { class: 'brand-title grow ellipsis', title: S().workspace.name || '' }, 'AI-DLC Workbench'),
+      h('span', { class: 'brand-title grow ellipsis', title: S().workspace.name || '' }, 'PACO'),
       U.repoBadge(),
       h('span', { class: 'row gap4', 'data-tour': 'sb-shortcuts' },
         iconBtn('workflow', 'Abrir configuração no painel', 'workflows'),
@@ -83,7 +83,7 @@
     const locked = (label) => h('button', { class: 'tab', disabled: true, title: 'Bloqueado até cadastrar a squad' }, icon('lock', 12), label);
     return h('div', {},
       h('div', { class: 'sb-top' },
-        h('div', { class: 'sb-head' }, h('span', { class: 'brand-title grow' }, 'AI-DLC Workbench'), helpBtn()),
+        h('div', { class: 'sb-head' }, h('span', { class: 'brand-title grow' }, 'PACO'), helpBtn()),
         h('div', { class: 'tabs', 'data-tour': 'locked-tabs' }, locked('Demandas'), locked('Lifecycle'), locked('Artefatos'), locked('Agente'))),
       h('div', { class: 'sb-body' },
         U.tourOffer ? U.tourOffer() : null,

@@ -19,7 +19,7 @@
     if (KIND !== 'sidebar' || !t || !t.offer || t.active) return null;
     const pending = !!App.view.setupRequired;
     return h('section', { class: 'card col gap8 tour-offer', 'aria-label': 'Tours guiados' },
-      h('div', { class: 'row gap4' }, icon('play', 14), h('strong', {}, pending ? 'Quer ajuda com o cadastro?' : 'Quer conhecer o AI-DLC Workbench?')),
+      h('div', { class: 'row gap4' }, icon('play', 14), h('strong', {}, pending ? 'Quer ajuda com o cadastro?' : 'Quer conhecer o PACO?')),
       h('p', { class: 'small' }, pending
         ? 'O tour explica cada campo enquanto você cadastra a squad de verdade. Leva uns 4 minutos.'
         : 'Um tour curto pela tela inicial, com dados fictícios. Nada vai para o repositório da squad nem para o Teams.'),
