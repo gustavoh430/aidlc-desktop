@@ -1,5 +1,6 @@
 'use strict';
 const { badPath, MAX_FILES } = require('@aidlc/engine/src/core/changes');
+const { badFreeCommand } = require('@aidlc/engine/src/codebase');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 
@@ -104,6 +105,10 @@ function createPhaseBridge({ fork }) {
               && ['criar', 'alterar', 'remover'].includes(f.action) && typeof f.content === 'string'));
             check(!Object.hasOwn(a, 'previous'));
             return h.applyLocal({ files: a.files });
+          case 'runFreeCommand':
+            // Incremento 8: comando livre do modelo, só no modo agente; a pessoa confirma no principal.
+            check(h.runFreeCommand && ports.agent && ports.applies && typeof a === 'string' && !badFreeCommand(a));
+            return h.runFreeCommand(a);
           case 'confirmEdit':
             // Modo agente (incremento 7): só na execução em que o principal ligou o modo e que aplica código.
             check(h.confirmEdit && ports.agent && ports.applies && a && typeof a.path === 'string'

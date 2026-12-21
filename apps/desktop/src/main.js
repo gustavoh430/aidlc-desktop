@@ -203,11 +203,14 @@ function confirmarUi(message, button = 'Confirmar') {
 }
 
 // ui.confirmCommand: o comando vem da definição da skill/agente; só roda se a pessoa confirmar. Cancelar a execução fecha a caixa (signal).
-function confirmarComando({ label, command, root, signal }) {
+// livre (modo agente, incremento 8): o comando foi escrito pelo modelo, não pela definição da skill.
+function confirmarComando({ label, command, root, signal, livre }) {
   const opcoes = {
     type: 'warning', title: TITULO, buttons: ['Executar', 'Cancelar'], defaultId: 1, cancelId: 1, noLink: true, signal,
-    message: `AI-DLC · ${label} quer executar um comando na pasta da aplicação.`,
-    detail: `Comando: ${command}\nPasta: ${root}\n\nO comando foi declarado na definição da skill/agente (chave "comandos"). Ele roda com as permissões do seu usuário.`,
+    message: livre ? `AI-DLC · ${label} quer executar um comando escrito pelo agente (modo agente).` : `AI-DLC · ${label} quer executar um comando na pasta da aplicação.`,
+    detail: livre
+      ? `Comando: ${command}\nPasta: ${root}\n\nO comando foi escrito pelo modelo de IA. Confira antes de executar: ele roda com as permissões do seu usuário, na pasta da aplicação.`
+      : `Comando: ${command}\nPasta: ${root}\n\nO comando foi declarado na definição da skill/agente (chave "comandos"). Ele roda com as permissões do seu usuário.`,
   };
   const pai = paiDialogo && !paiDialogo.isDestroyed() ? paiDialogo : win && !win.isDestroyed() ? win : null;
   const p = pai ? dialog.showMessageBox(pai, opcoes) : dialog.showMessageBox(opcoes);

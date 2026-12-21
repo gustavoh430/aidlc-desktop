@@ -191,3 +191,28 @@ for (const [nome, ports, args] of [
     assert.ok(child.killed);
   });
 }
+
+// ---- Incremento 8: comando livre ----
+test('runFreeCommand: só no modo agente, com comando de uma linha', async t => {
+  {
+    const { start, children, bridge } = fixture();
+    t.after(() => bridge.dispose());
+    const ran = [];
+    const run = start({ agent: true, applies: true, hooksFor: () => ({ async runFreeCommand(cmd) { ran.push(cmd); return { code: 0, output: 'ok' }; } }) });
+    const [child] = children;
+    child.emit('message', { job: child.sent.job, type: 'runFreeCommand', id: 1, repo: null, args: ['npm test'] });
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(ran, ['npm test']);
+    child.emit('message', { job: child.sent.job, type: 'result', value: { content: 'ok', model: 'f', steps: [] } });
+    await run;
+  }
+  for (const [ports, cmd] of [[{ applies: true }, 'npm test'], [{ agent: true, applies: true }, 'a\nb'], [{ agent: true, applies: true }, 42]]) {
+    const { start, children } = fixture();
+    let ran = false;
+    const run = start({ ...ports, hooksFor: () => ({ async runFreeCommand() { ran = true; } }) });
+    const [child] = children;
+    child.emit('message', { job: child.sent.job, type: 'runFreeCommand', id: 1, repo: null, args: [cmd] });
+    await assert.rejects(run, /inválid/);
+    assert.equal(ran, false);
+  }
+});
