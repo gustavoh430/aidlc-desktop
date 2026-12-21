@@ -3,7 +3,7 @@
 const path = require('node:path');
 
 const MAX_ITENS = 10;
-const NOME = 'AI-DLC Workbench';
+const NOME = 'PACO';
 
 function createTray({ Tray, Menu, nativeImage, Notification, iconDir, platform, onOpen, onDemand, onQuit, enabled = () => true }) {
   // macOS: ícone monocromático "Template" (o sistema pinta conforme o tema); os demais usam o colorido. O @2x vem pelo nome.

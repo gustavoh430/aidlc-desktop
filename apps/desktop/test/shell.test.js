@@ -17,7 +17,7 @@ for (const kind of ['sidebar', 'panel']) {
     assert.ok(h.includes('<html lang="pt-BR">'));
     assert.ok(h.includes('<meta charset="UTF-8">'));
     assert.ok(h.includes('<meta name="viewport" content="width=device-width, initial-scale=1.0">'));
-    assert.ok(h.includes('<title>AI-DLC Workbench</title>'));
+    assert.ok(h.includes('<title>PACO</title>'));
     assert.ok(h.includes(`<body class="${kind}">`));
     assert.ok(h.includes('<div id="app" aria-live="off"></div>'));
     assert.ok(h.includes('<div id="toast" role="status" aria-live="polite"></div>'));
@@ -27,7 +27,7 @@ for (const kind of ['sidebar', 'panel']) {
       assert.ok(!/<script\b[^>]*>\s*[^<\s]/.test(h), 'sem script embutido');
       return /src="([^"]+)"/.exec(m[1])[1];
     });
-    assert.deepEqual(srcs, ['channel.js', '../media/ui.js', '../media/tour.js', `../media/${kind}.js`]);
+    assert.deepEqual(srcs, ['channel.js', '../media/icons.js', '../media/ui.js', '../media/tour.js', `../media/${kind}.js`]);
     assert.equal([...h.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].filter((m) => m[1].trim()).length, 0);
     assert.ok(!/\son[a-z]+\s*=/i.test(h), 'sem atributos on*=');
   });

@@ -183,11 +183,11 @@ test('integracoes: uma segunda abertura com aidlc://demanda/<chave do exemplo> n
 
 test('integracoes: com closeToTray, fechar a janela esconde e o app continua respondendo pelo canal; mostrar traz de volta', async () => {
   const janela = () => app.evaluate(({ BaseWindow }) => {
-    const w = BaseWindow.getAllWindows().find((x) => x.title === 'AI-DLC Workbench') || BaseWindow.getAllWindows()[0];
+    const w = BaseWindow.getAllWindows().find((x) => x.title === 'PACO') || BaseWindow.getAllWindows()[0];
     return { visible: w.isVisible(), destroyed: w.isDestroyed(), total: BaseWindow.getAllWindows().length };
   });
   expect((await janela()).visible).toBe(true);
-  await app.evaluate(({ BaseWindow }) => { (BaseWindow.getAllWindows().find((x) => x.title === 'AI-DLC Workbench') || BaseWindow.getAllWindows()[0]).close(); });
+  await app.evaluate(({ BaseWindow }) => { (BaseWindow.getAllWindows().find((x) => x.title === 'PACO') || BaseWindow.getAllWindows()[0]).close(); });
   await expect.poll(async () => (await janela()).visible).toBe(false);
   expect((await janela()).destroyed).toBe(false);
   expect((await client.call('ping')) || {}).toEqual({});

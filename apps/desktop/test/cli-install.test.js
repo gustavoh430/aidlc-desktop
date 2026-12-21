@@ -5,7 +5,7 @@ const path = require('node:path');
 const { findNode, launcherFor, installCli, mcpConfig, copyMcpConfig, resolveCliPath, SEM_NODE, SEM_APLICATIVOS } = require('../src/cli-install');
 
 const TEXTO_NODE = 'O comando aidlc precisa do Node 22 ou mais novo. Instale em https://nodejs.org e tente de novo.';
-const TEXTO_VOLUME = 'Mova o AI-DLC Workbench para Aplicativos e abra de novo antes de instalar o comando.';
+const TEXTO_VOLUME = 'Mova o PACO para Aplicativos e abra de novo antes de instalar o comando.';
 
 // fs falso: `which` só precisa de accessSync; o instalador, de mkdirSync/writeFileSync/chmodSync.
 function fakeFs(existentes = []) {

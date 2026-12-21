@@ -341,7 +341,7 @@ test('I3: entrega que entra na fila logo antes do passo irreversível ainda bloq
 test('N1: durante o fechamento, comandos ignorados cuja página espera resposta recebem uma recusa no formato que a página já trata', () => {
   const { BLOQUEADOS_NO_FECHAMENTO, respostaNoFechamento } = require('../src/shutdown');
   const aviso = MENSAGENS.closing;
-  assert.equal(aviso, 'O AI-DLC Workbench está fechando. Tente de novo se o fechamento for cancelado.');
+  assert.equal(aviso, 'O PACO está fechando. Tente de novo se o fechamento for cancelado.');
   assert.ok(BLOQUEADOS_NO_FECHAMENTO.has('pauseDecide'));
   // pause.js desabilita os botões antes de mandar e só os reabilita com pause.result ok:false
   assert.deepEqual(respostaNoFechamento('pauseDecide', {}), { type: 'pause.result', ok: false, motivo: aviso });

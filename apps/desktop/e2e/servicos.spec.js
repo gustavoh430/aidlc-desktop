@@ -142,7 +142,7 @@ test('segredos não aparecem no log nem no arquivo main.log', async () => {
 
 test('mensagem { type: "host" } da barra lateral é ignorada (nenhuma janela nova)', async () => {
   for (const p of [achar(ctx.app, 'prefs.html'), achar(ctx.app, 'log.html')]) await p.evaluate(() => window.close()).catch(() => {});
-  await ctx.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'AI-DLC Workbench').forEach((w) => w.close()));
+  await ctx.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'PACO').forEach((w) => w.close()));
   await expect.poll(() => janelas(ctx.app)).toBe(1);
   for (const origem of [ctx.sidebar, ctx.panel]) {
     await origem.evaluate(() => {
@@ -280,7 +280,7 @@ test.describe('editor Monaco (só leitura)', () => {
 
 test.describe('fechar janelas secundárias sem exceção no principal', () => {
   test('abrir e fechar log, Configurações e editor logo em seguida, duas vezes, não lança exceção', async () => {
-    await ctx.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'AI-DLC Workbench').forEach((w) => w.close()));
+    await ctx.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'PACO').forEach((w) => w.close()));
     await expect.poll(() => janelas(ctx.app)).toBe(1);
     await ctx.app.evaluate(() => {
       globalThis.__excecoes = [];
@@ -293,7 +293,7 @@ test.describe('fechar janelas secundárias sem exceção no principal', () => {
       await ctx.sidebar.evaluate(() => window.aidlc.post({ type: 'ui', command: 'openArtifactFile', demandId: 'dm-pix-200', phaseId: 'ph-quality' }));
       // fecha duas vezes, sem esperar as páginas carregarem
       await ctx.app.evaluate(({ BaseWindow }) => {
-        const ws = BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'AI-DLC Workbench');
+        const ws = BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'PACO');
         ws.forEach((w) => { w.close(); if (!w.isDestroyed()) w.close(); });
       });
       await expect.poll(() => janelas(ctx.app)).toBe(1);
@@ -311,7 +311,7 @@ test.describe('fechar janelas secundárias sem exceção no principal', () => {
 const DEMANDA = 'dm-pix-200';
 const FASE = 'ph-quality';
 const abrirEditores = (app) => app.windows().filter((p) => p.url().endsWith('editor.html'));
-const fecharTodasSecundarias = (app) => app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'AI-DLC Workbench').forEach((w) => w.close()));
+const fecharTodasSecundarias = (app) => app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'PACO').forEach((w) => w.close()));
 const respostaDialogo = (app, response) => app.evaluate(({ dialog }, r) => { globalThis.__dialogos = []; dialog.showMessageBox = async (...a) => { globalThis.__dialogos.push(a.length); return { response: r }; }; }, response);
 const fecharJanelaDoc = (app) => app.evaluate(({ BaseWindow }) => { BaseWindow.getAllWindows().find((w) => w.getTitle().includes('PIX-200')).close(); });
 const monacoPronto = (ed) => expect.poll(() => ed.evaluate(() => !!(window.monaco && window.monaco.editor.getEditors().length)), { timeout: 30_000 }).toBe(true);
@@ -512,7 +512,7 @@ test.describe('edição com trava, publicação e conflito', () => {
     expect(await janelas(ctx.app)).toBe(2);
     expect(await ed.evaluate(() => window.monaco.editor.getModels()[0].getValue())).toContain('texto a preservar');
     // Fechar a janela principal também cai no mesmo fluxo e não derruba nada.
-    await ctx.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((w) => w.getTitle() === 'AI-DLC Workbench').close());
+    await ctx.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((w) => w.getTitle() === 'PACO').close());
     await expect.poll(() => ctx.app.evaluate(() => globalThis.__dialogos.length)).toBe(2);
     await new Promise((r) => setTimeout(r, 1000));
     expect(await janelas(ctx.app)).toBe(2);

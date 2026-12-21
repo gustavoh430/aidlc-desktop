@@ -18,7 +18,7 @@ const winOk = () => ({
   version: '1.2.0',
   publisher: 'Gustavo Teste Ltda',
   signatures: [
-    { label: 'app', file: 'AI-DLC Workbench.exe', status: 'Valid', subject: 'CN=Gustavo Teste Ltda, O=Gustavo Teste Ltda, C=BR' },
+    { label: 'app', file: 'PACO.exe', status: 'Valid', subject: 'CN=Gustavo Teste Ltda, O=Gustavo Teste Ltda, C=BR' },
     { label: 'instalador', file: 'AI-DLC-Workbench-1.2.0-x64.exe', status: 'Valid', subject: 'CN=Gustavo Teste Ltda, O=Gustavo Teste Ltda, C=BR' },
   ],
   update: {
@@ -29,7 +29,7 @@ const winOk = () => ({
 });
 
 const APP_OK = [
-  'Executable=/x/AI-DLC Workbench.app/Contents/MacOS/AI-DLC Workbench',
+  'Executable=/x/PACO.app/Contents/MacOS/PACO',
   'Identifier=com.aidlc.workbench',
   'CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1+7 location=embedded',
   'Authority=Developer ID Application: Gustavo Teste (ABCDE12345)',
@@ -47,7 +47,7 @@ const macOk = () => ({
   platform: 'darwin',
   version: '1.2.0',
   signatures: [
-    { label: 'app', file: 'AI-DLC Workbench.app', codesign: APP_OK, stapler: { ok: true }, spctl: { ok: true, output: 'accepted\nsource=Notarized Developer ID' } },
+    { label: 'app', file: 'PACO.app', codesign: APP_OK, stapler: { ok: true }, spctl: { ok: true, output: 'accepted\nsource=Notarized Developer ID' } },
     { label: 'dmg', file: 'AI-DLC-Workbench-1.2.0-universal.dmg', codesign: DMG_OK, stapler: { ok: true }, spctl: { ok: true, output: 'accepted\nsource=Notarized Developer ID' } },
   ],
   update: {

@@ -1,12 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <rect width="1024" height="1024" rx="225" ry="225" fill="#0F172A"/>
-  <g fill="none" stroke="#22C55E" stroke-width="90" stroke-linecap="butt">
-    <path d="M325.6 289.8 A290 290 0 0 1 620.6 243.1"/>
-    <path d="M659.9 145.7 L759.7 299.3 L581.3 340.5 Z" stroke="none" fill="#22C55E"/>
-    <path d="M797.6 461.6 A290 290 0 0 1 690.5 740.5"/>
-    <path d="M755.1 823.2 L572.3 832.8 L625.9 657.8 Z" stroke="none" fill="#22C55E"/>
-    <path d="M412.8 784.5 A290 290 0 0 1 224.8 552.4"/>
-    <path d="M120.8 567 L203.9 403.9 L328.8 537.8 Z" stroke="none" fill="#22C55E"/>
-  </g>
-  <path d="M512 347 L550 474 L677 512 L550 550 L512 677 L474 550 L347 512 L474 474 Z" fill="#22C55E"/>
+  <rect width="1024" height="1024" rx="225" ry="225" fill="#F5F5F4"/>
+  <g transform="translate(153.6 153.6) scale(2.9867)"><defs><linearGradient id="paco-g0" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e996a6"/><stop offset="1" stop-color="#e3788d"/></linearGradient><linearGradient id="paco-g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d73f5d"/><stop offset="1" stop-color="#cc092f"/></linearGradient><linearGradient id="paco-g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#af3e53"/><stop offset="1" stop-color="#990723"/></linearGradient><linearGradient id="paco-g3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d73f5d"/><stop offset="1" stop-color="#cc092f"/></linearGradient><path id="paco-agent" d="M-4,-40 H4 C24,-40 40,-24 40,-4 V4 C40,24 24,40 4,40 H-4 C-24,40 -40,24 -40,4 V-4 C-40,-24 -24,-40 -4,-40 Z"/><g id="paco-face" fill="#FFFFFF" stroke="#FFFFFF"><ellipse cx="-11" cy="-6" rx="4.6" ry="4.6" stroke="none"/><ellipse cx="11" cy="-6" rx="4.6" ry="4.6" stroke="none"/><path d="M-13 7 Q0 22 13 7" fill="none" stroke-width="5" stroke-linecap="round"/></g></defs><g fill="none" stroke-linecap="round" stroke-width="7"><path d="M147.8,85.1 A49.3,49.3 0 1 1 211.2,160.3" stroke="url(#paco-g0)"/><path d="M154.9,147.8 A49.3,49.3 0 1 1 79.7,211.2" stroke="url(#paco-g1)"/><path d="M92.2,154.9 A49.3,49.3 0 1 1 28.8,79.7" stroke="url(#paco-g2)"/><path d="M85.1,92.2 A49.3,49.3 0 1 1 160.3,28.8" stroke="url(#paco-g3)"/></g><g transform="translate(120 57.3)"><use href="#paco-agent" fill="url(#paco-g0)" stroke="#FFFFFF"/><use href="#paco-face"/></g><g transform="translate(182.7 120)"><use href="#paco-agent" fill="url(#paco-g1)" stroke="#FFFFFF"/><use href="#paco-face"/></g><g transform="translate(57.3 120)"><use href="#paco-agent" fill="url(#paco-g3)" stroke="#FFFFFF"/><use href="#paco-face"/></g><g transform="translate(120 182.7)"><use href="#paco-agent" fill="url(#paco-g2)" stroke="#FFFFFF"/><use href="#paco-face"/></g></g>
 </svg>

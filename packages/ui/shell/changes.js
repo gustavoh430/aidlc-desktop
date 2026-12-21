@@ -3,8 +3,7 @@
 // Mesmo carregamento do Monaco e do pt-br do editor.js (Rulings P7/P8). O payload só chega depois de `changesReady`.
 (function () {
   var aidlc = window.aidlc;
-  var claro = window.matchMedia('(prefers-color-scheme: light)');
-  function tema() { return claro.matches ? 'vs' : 'vs-dark'; }
+  function tema() { return 'vs'; } // tema único claro (PACO)
 
   var lista = document.getElementById('arquivos');
   var area = document.getElementById('diff');
@@ -63,7 +62,6 @@
 
   window.require(['vs/editor/editor.main'], function () {
     var monaco = window.monaco;
-    claro.addEventListener('change', function () { monaco.editor.setTheme(tema()); });
     aidlc.onMessage(function (m) {
       if (m && m.type === 'changes') montar(monaco, m);
     });

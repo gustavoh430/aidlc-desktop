@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <!-- Ícone Template da bandeja (macOS): o símbolo PACO chapado em preto sobre transparente; o sistema pinta conforme a barra de menus. Sem gradiente nem rosto (ilegíveis em 16 px). -->
+  <g fill="none" stroke="#000000" stroke-width="16" stroke-linecap="round">
+    <path d="M147.8,85.1 A49.3,49.3 0 1 1 211.2,160.3"/>
+    <path d="M154.9,147.8 A49.3,49.3 0 1 1 79.7,211.2"/>
+    <path d="M92.2,154.9 A49.3,49.3 0 1 1 28.8,79.7"/>
+    <path d="M85.1,92.2 A49.3,49.3 0 1 1 160.3,28.8"/>
+  </g>
+  <g fill="#000000">
+    <rect x="80" y="17.3" width="80" height="80" rx="36"/>
+    <rect x="142.7" y="80" width="80" height="80" rx="36"/>
+    <rect x="17.3" y="80" width="80" height="80" rx="36"/>
+    <rect x="80" y="142.7" width="80" height="80" rx="36"/>
+  </g>
+</svg>

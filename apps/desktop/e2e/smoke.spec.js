@@ -50,7 +50,7 @@ test.afterAll(async () => {
 
 test('janela nativa com o título do produto e as duas telas montadas', async () => {
   const titulos = await ctx.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().map((w) => w.getTitle()));
-  expect(titulos).toEqual(['AI-DLC Workbench']);
+  expect(titulos).toEqual(['PACO']);
   for (const p of [ctx.sidebar, ctx.panel]) {
     await expect.poll(() => p.evaluate(() => document.getElementById('app').childElementCount), { timeout: 15_000 }).toBeGreaterThan(0);
   }

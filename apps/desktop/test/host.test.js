@@ -874,7 +874,7 @@ test('host: durante o fechamento, ações e entregas novas são recusadas; ready
     const rev = t.host.engine.revision;
     await t.host.handle('sidebar', { requestId: 'ex', action: 'setup.fillExample', payload: {}, stateRevision: rev });
     assert.equal(t.host.engine.revision, rev, 'nada chegou ao motor');
-    assert.deepEqual(t.enviadas.filter((e) => e.msg.type === 'error').map((e) => e.msg.message), ['O AI-DLC Workbench está fechando. Tente de novo se o fechamento for cancelado.']);
+    assert.deepEqual(t.enviadas.filter((e) => e.msg.type === 'error').map((e) => e.msg.message), ['O PACO está fechando. Tente de novo se o fechamento for cancelado.']);
     t.enviadas.length = 0;
     await ready(t.host);
     assert.ok(tipos(t.enviadas, 'sidebar').includes('state'));
