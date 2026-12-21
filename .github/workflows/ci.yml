@@ -80,14 +80,14 @@ jobs:
       - name: Guarda de contagem de testes
         run: |
           # Evita CI verde sem testes: Node 24 sai com 0 mesmo sem arquivos de teste.
-          # Lê todos os resumos (engine, mcp, providers, cli, desktop, server e ui, no mínimo 7); soma mínima = 233 (engine) + 10 (mcp) + 68 (providers) + 10 (cli) + 348 (desktop) + 11 (server) + 7 (ui) = 687.
-          min=687
+          # Lê todos os resumos (engine, mcp, providers, cli, desktop, server, vscode e ui, no mínimo 8); soma mínima = 233 (engine) + 10 (mcp) + 68 (providers) + 10 (cli) + 348 (desktop) + 11 (server) + 9 (vscode) + 7 (ui) = 696.
+          min=696
           limpo=$(tr -d '\r' < test-output.txt)
           get() { printf '%s\n' "$limpo" | grep -E "^(ℹ|#) $1 [0-9]+" | grep -Eo '[0-9]+$' || true; }
           totais=$(get tests); falhas=$(get fail)
           n=$(printf '%s\n' "$totais" | grep -c . || true)
-          if [ "$n" -lt 7 ]; then
-            echo "::error::Esperados >= 7 resumos de testes (engine, mcp, providers, cli, desktop, server e ui); encontrados: $n."; exit 1
+          if [ "$n" -lt 8 ]; then
+            echo "::error::Esperados >= 8 resumos de testes (engine, mcp, providers, cli, desktop, server, vscode e ui); encontrados: $n."; exit 1
           fi
           soma=0
           for t in $totais; do
