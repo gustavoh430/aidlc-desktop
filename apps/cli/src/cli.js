@@ -22,7 +22,8 @@ Uso:
 Opções:
   --json    Em status, proximo e ler: imprime o resultado como JSON.
 
-O AI-DLC Workbench precisa estar aberto. Códigos de saída: 0 ok; 1 erro; 2 uso errado.`;
+O AI-DLC Workbench precisa estar aberto. Com AIDLC_SERVIDOR (URL) e AIDLC_TOKEN, o comando usa o serviço da squad.
+Códigos de saída: 0 ok; 1 erro; 2 uso errado.`;
 
 function nodeMajor(v) {
   return parseInt(String(v).replace(/^v/, ''), 10);
@@ -131,7 +132,10 @@ async function main(argv, { stdout = process.stdout, stderr = process.stderr, st
     const { controlFilePath } = require('@aidlc/mcp/src/protocol');
     return controlFilePath({ platform: process.platform, env, homedir: require('node:os').homedir() });
   };
-  const getClient = () => client || require('@aidlc/mcp/src/client').createClient({ controlFile: controlFile() });
+  // Incremento 9: com AIDLC_SERVIDOR, fala com o serviço da squad (token em AIDLC_TOKEN); senão, com o app aberto.
+  const getClient = () => client || (env.AIDLC_SERVIDOR
+    ? require('@aidlc/mcp/src/http-client').createHttpClient({ url: env.AIDLC_SERVIDOR, token: env.AIDLC_TOKEN })
+    : require('@aidlc/mcp/src/client').createClient({ controlFile: controlFile() }));
 
   if (cmd === 'mcp') {
     // O SDK só é carregado aqui, depois da conferência de versão do Node.
