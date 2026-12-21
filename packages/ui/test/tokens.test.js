@@ -106,10 +106,11 @@ if (process.env.AIDLC_TEST_THEMES === '1') {
     await dialog.waitFor();
     // Incremento 11: tema único claro, mesmo com o sistema em modo escuro.
     for (const colorScheme of ['dark', 'light']) {
-      for (const p of [panel, sidebar, editor]) {
+      // Texto corrido em --fg-body (#292B2F); no editor o documento usa --fg (#14171B).
+      for (const [p, cor] of [[panel, 'rgb(41, 43, 47)'], [sidebar, 'rgb(41, 43, 47)'], [editor, 'rgb(20, 23, 27)']]) {
         await p.emulateMedia({ colorScheme });
         await expect(p.locator('body')).toHaveCSS('background-color', 'rgb(245, 245, 244)');
-        await expect(p.locator('body')).toHaveCSS('color', 'rgb(20, 23, 27)');
+        await expect(p.locator('body')).toHaveCSS('color', cor);
       }
       await expect(dialog).toHaveCSS('background-color', 'rgb(255, 255, 255)');
       await changes.emulateMedia({ colorScheme });
