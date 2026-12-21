@@ -51,6 +51,10 @@ Os instaladores não têm certificado de desenvolvedor. No macOS, o app tem só 
 
 - **Windows (SmartScreen):** na tela "O Windows protegeu o computador", clique em **"Mais informações"** e depois em **"Executar assim mesmo"**. O instalador pergunta se a instalação é **"Somente para mim"** ou para **"Todos os usuários"** (esta exige permissão de administrador) e deixa escolher a pasta.
 
+## Distribuição
+
+Build interno (sem assinatura, sem atualização) e candidato assinado, a matriz de CI para Windows e macOS, a auditoria de segurança, o procedimento de reversão sem apagar dados e as instruções de Gatekeeper e SmartScreen estão em [docs/distribuicao.md](docs/distribuicao.md).
+
 ## Provedores de IA
 
 As fases rodam de verdade com o provedor escolhido em Configurações. O app nunca pede, lê, mostra nem grava chave ou token: cada provedor usa a credencial dele. O detalhe das predefinições de CLI está em [packages/providers/README.md](packages/providers/README.md).

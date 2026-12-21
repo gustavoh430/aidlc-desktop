@@ -1,4 +1,5 @@
-# Instaladores sem assinatura: nada é publicado (--publish never).
+# Perfil interno: instaladores sem assinatura real (ad hoc no Mac, NSIS sem assinatura); nada é publicado (--publish never).
+# O candidato assinado (T5) é gerado por scripts/release.mjs sobre esta base, via `extends`.
 appId: com.aidlc.workbench
 productName: AI-DLC Workbench
 electronVersion: 45.8.2
@@ -120,6 +121,15 @@ protocols:
   - name: AI-DLC Workbench
     schemes: [aidlc]
 npmRebuild: false
+# Fuses (T4), aplicados pelo electron-builder antes de assinar. O comando aidlc e o MCP rodam no Node da pessoa e o
+# utilityProcess das fases não depende de RunAsNode; nada no app usa ELECTRON_RUN_AS_NODE. Conferido por scripts/check-fuses.mjs.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+# T6 lê updatesEnabled do package.json empacotado (valor ausente = false): o build interno nunca se atualiza.
+extraMetadata:
+  updatesEnabled: false
 artifactName: AI-DLC-Workbench-${version}-${arch}.${ext}
 mac:
   target:
