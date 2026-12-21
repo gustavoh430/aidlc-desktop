@@ -20,6 +20,7 @@
     const chips=h('div',{id:'conversa-fichas'});
     const hash=h('div',{id:'conversa-hash',role:'listbox',hidden:true});
     root.append(h('div',{class:'conversa-header'},title,nova,history,rename,remove),list,notice,h('div',{class:'conversa-compose'},hash,h('div',{class:'ds-composer'},chips,input,h('div',{class:'ds-composer-actions'},h('div',{class:'ds-composer-meta'},h('label',{class:'ds-pill-select'},mode),h('label',{class:'ds-pill-select'},model)),send))));
+    const cards=new Map();
     let current=null, busy=false, requestDraft=null, stopPending=false, partial='', stream=null, options=[], selected=[], matches=[], focusIndex=0;
     function renderText(container,text){
       container.replaceChildren(markdown.renderMarkdown(markdown.parseMarkdown(text),h,{
@@ -46,7 +47,7 @@
       nova.disabled=active;history.disabled=active;input.disabled=active;rename.disabled=active||!current;remove.disabled=active||!current;
     }
     function show(conversation){
-      current=conversation?.id||null;title.textContent=conversation?.title||'Chat';list.replaceChildren();
+      current=conversation?.id||null;title.textContent=conversation?.title||'Chat';list.replaceChildren();cards.clear();
       if(conversation) for(const m of conversation.messages||[]) message(m.role,m.content||m.tool?.result||'');
       else suggestions();
       if(current)history.value=current;
@@ -124,6 +125,27 @@
       cancel.onclick=()=>{notice.hidden=true;};
     };
     history.onchange=()=>{if(history.value)post('conversaAbrir',{conversationId:history.value});};
+    function toolCard(card){
+      if(!card?.requestId)return;
+      let node=cards.get(card.requestId);
+      if(!node){node=h('div',{class:'ds-card conversa-card'});cards.set(card.requestId,node);list.append(node);}
+      node.replaceChildren(h('span',{class:'ds-badge'},card.status),h('strong',{},card.summary||card.tool||'Ferramenta'));
+      if(card.details?.preview){
+        const preview=h('details',{},h('summary',{},'Ver conteúdo ('+card.details.bytes+' bytes)'),h('pre',{},card.details.preview));
+        node.append(preview);
+      }
+      if(card.result)node.append(h('p',{},card.result));
+      if(card.status==='aguardando'){
+        const controls=h('div',{class:'conversa-card-actions'});
+        for(const [decision,label] of [['permitir','Permitir'],['conversa','Permitir nesta conversa'],['recusar','Recusar']]){
+          const b=h('button',{type:'button',class:decision==='permitir'?'ds-btn ds-btn-primary':'ds-btn'},label);
+          b.onclick=()=>{for(const control of controls.querySelectorAll('button'))control.disabled=true;post('conversaDecidir',{conversationId:current,requestId:card.requestId,decision});};
+          controls.append(b);
+        }
+        node.append(controls);controls.firstElementChild.focus();
+      }
+      list.scrollTop=list.scrollHeight;
+    }
     api.onMessage(event=>{
       if(event.type==='conversa.opcoes'&&event.requestId!==optionsId)return;
       if(['conversa.delta','conversa.fim','conversa.aviso'].includes(event.type)&&event.requestId!==turnId)return;
@@ -132,7 +154,9 @@
         history.replaceChildren(h('option',{value:''},'Histórico'),...(event.items||[]).map(x=>h('option',{value:x.id},x.title)));history.value=current||'';
       }else if(event.type==='conversa.aberta'){
         if(busy&&!current&&event.conversation){current=event.conversation.id;title.textContent=event.conversation.title;if(stopPending)post('conversaParar',{conversationId:current});return;}
-        if(!busy)show(event.conversation);
+        if(!busy && !(event.requestId===turnId && cards.size))show(event.conversation);
+      }else if(event.type==='conversa.ferramenta'&&event.conversationId===current){
+        toolCard(event.card);
       }else if(event.type==='conversa.delta'&&event.conversationId===current){
         partial+=event.chunk;if(stream)renderText(stream,partial);
         list.scrollTop=list.scrollHeight;
@@ -150,7 +174,9 @@
       }else if(event.type==='conversa.opcoes'){
         options=event.context||[];const previousModel=model.value;model.replaceChildren(h('option',{value:''},'Automático'),...(event.models||[]).map(x=>h('option',{value:x.id},x.name)));
         if([...model.options].some(o=>o.value===previousModel))model.value=previousModel;
-        mode.options[1].disabled=true;
+        mode.options[1].disabled=!event.agent;
+        mode.title=event.reason||'';
+        if(!event.agent)mode.value='perguntar';
         if(event.reason&&!(event.models||[]).length)error(event.reason);
       }
     });

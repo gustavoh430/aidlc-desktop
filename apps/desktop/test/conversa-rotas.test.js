@@ -19,3 +19,7 @@ test('rejeita dados inválidos',()=>{
   }
   assert.equal(validarConversa(msg('openExternal',{url:'javascript:alert(1)'})).ok,false);
 });
+test('conversaDecidir valida os três estados e o identificador',()=>{
+ for(const decision of ['permitir','conversa','recusar'])assert.equal(validarConversa(msg('conversaDecidir',{conversationId:'c',requestId:'r',decision})).ok,true);
+ assert.equal(validarConversa(msg('conversaDecidir',{conversationId:'c',requestId:'r',decision:'admin'})).ok,false);
+});

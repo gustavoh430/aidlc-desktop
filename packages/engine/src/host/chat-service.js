@@ -45,7 +45,7 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
       const currentMember=member?.();
       const key=id+'|'+(currentMember?.id||'');
       if(!permissions.has(key))permissions.set(key,new Set());
-      const tools = toolsFor({ mode: request.mode, providerKind: lease.provider.id, integration, member:currentMember, conversationId:id, permissions:permissions.get(key), confirm, dispatchAs, signal, log, onCard: card => { if (live()) callbacks.onTool?.(card); } });
+      const tools = toolsFor({ mode: request.mode, providerKind: lease.provider.id, integration, member:currentMember, conversationId:id, permissions:permissions.get(key), confirm, dispatchAs, signal, log, onCard: card => { if (live() || card.status === 'recusada') { store.append(id,{role:'ferramenta',content:card.summary+' · '+card.status,tool:{name:card.tool,status:card.status,result:card.result||''}}); callbacks.onTool?.(card); } } });
       if (tools) {
         tools.onResult = (name, args, result) => {
           if (!live()) return;

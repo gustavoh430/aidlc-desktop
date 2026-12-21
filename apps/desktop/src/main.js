@@ -857,7 +857,7 @@ async function prepararSaida(mode) {
   if (host) host.setClosing(true); // nada novo começa enquanto o app fecha
   if (!host) return true; // antes do `ready`: não há motor nem editores
   await Promise.resolve(hostPronto).catch(() => {});
-  if (mode === 'normal') await host.chatService.cancelAll();
+  if (mode === 'normal') { host.chatConfirm.cancelAll(); await host.chatService.cancelAll(); }
   const motivo = bloqueio(mode);
   if (motivo) { await avisoSaida(motivo); return false; }
   if (mode === 'update' && (!updates || updates.state().status !== 'ready')) return false;
@@ -1063,7 +1063,8 @@ async function tratarConversa(msg) {
       const target = editores.get(host.focusedDemand + '|' + host.focusedPhase);
       if(target?.selection && !target.win.isDestroyed()) options.unshift({kind:'selecao',label:'Seleção no editor',text:target.selection,fileName:target.doc.title});
       emit('conversa.opcoes', { context: options, ...await service.capabilities() });
-    } else if (cmd === 'conversaParar') service.cancel(args.conversationId);
+    } else if (cmd === 'conversaParar') { host.chatConfirm.cancelAll(args.conversationId); service.cancel(args.conversationId); }
+    else if (cmd === 'conversaDecidir') host.chatConfirm.decide(args.conversationId,args.requestId,args.decision);
     else if (cmd === 'conversaEnviar') {
       const conversationId = args.conversationId || store.create().id;
       if (!args.conversationId) show(store.get(conversationId));
@@ -1074,6 +1075,7 @@ async function tratarConversa(msg) {
         onEnd: () => { emit('conversa.fim', { conversationId }); show(store.get(conversationId)); list(); },
         onError: error => { emit('conversa.erro', { conversationId, turn: true, ...error }); list(); },
       });
+      host.chatConfirm.cancelAll(conversationId);
     } else if (cmd === 'conversaInserir') {
       const matching = editoresAbertos().filter(ed => ed.pronto && !ed.congelado && !ed.conflito && ed.doc.docId === host.focusedDemand + '|' + host.focusedPhase);
       if (matching.length !== 1) return fail('Abra o artefato para inserir');
@@ -1602,6 +1604,7 @@ app.whenReady().then(() => {
     showRepoFlow: () => send('panel', { type: 'repoFlow' }),
     showChanges: abrirMudancas,
     accountChanged: () => { enviarConta(); aoMudarConta(); },
+    chatEvent: event => paraBancada('conversa',event),
     confirmCommand: confirmarComando,
     confirmEdit: confirmarEdicao,
     runEvent: createRunEventSink({ log, openLog: abrirLog, runInChat: () => config.settings().runInChat }),

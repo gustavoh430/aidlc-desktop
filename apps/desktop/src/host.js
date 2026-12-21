@@ -5,6 +5,7 @@ const { Engine } = require('@aidlc/engine');
 const { Tour } = require('@aidlc/engine/src/tour');
 const { ACTIONS } = require('@aidlc/engine/src/core/actions');
 const { createAct, createArtifactService, statusOf, createRepoService, createDeliveryService, createRunService, createDiscoveryService, createIntegrationService, checkPorts, messageOf } = require('@aidlc/engine/src/host');
+const { createChatConfirm } = require('./conversa-decidir');
 const { createChatStore } = require('@aidlc/engine/src/host/chat-store');
 const { createChatService } = require('@aidlc/engine/src/host/chat-service');
 const { asLlm } = require('@aidlc/providers');
@@ -169,7 +170,30 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     deliver: (p) => (fechando ? Promise.resolve({ ok: false, code: 'CLOSING', message: AVISO_FECHANDO }) : contar('deliveries', integracao.deliver(p))),
   };
   const chatStore = createChatStore({ file: require('node:path').join(storageDir, 'chats.json') });
-  const chatService = createChatService({ store: chatStore, integration, leaseProvider, asLlm, model: () => config.settings().model, log: line => log('app', line), member: () => engine.state?.workspace?.me });
+  const chatConfirm = createChatConfirm({ send: event => ui.chatEvent?.(event) });
+  const allowedChatActions = new Set(['phase.run','phase.cancel','artifact.lock','artifact.saveVersion','artifact.unlock','phase.deliver','demand.create']);
+  async function dispatchAs(member, action, args) {
+    const state = engine.state;
+    if ((fechando && action !== 'artifact.unlock') || tour.active || !member?.id || state.workspace.currentMemberId !== member.id || !allowedChatActions.has(action)) return {ok:false,code:'FORBIDDEN',message:'A ação não é permitida nesta sessão.'};
+    let payload;
+    if(action==='demand.create'){
+      const workflow=state.workflows.find(w=>w.id===args.workflow||w.name===args.workflow);
+      if(!workflow)return {ok:false,code:'NOT_FOUND',message:'Workflow não encontrado.'};
+      payload={title:args.titulo,workflowId:workflow.id};
+    }else{
+      const demand=state.demands.find(d=>d.key===args.demanda||d.id===args.demanda);
+      if(!demand)return {ok:false,code:'NOT_FOUND',message:'Demanda não encontrada.'};
+      const phase=lc.context(state,demand).flat.find(f=>f.def.key===args.fase||f.def.id===args.fase);
+      if(!phase)return {ok:false,code:'NOT_FOUND',message:'Fase não encontrada.'};
+      payload={demandId:demand.id,phaseId:phase.def.id};
+      if(action==='artifact.lock'&&state.locks?.some(l=>l.demandId===demand.id&&l.phaseId===phase.def.id&&Date.parse(l.expiresAt)>Date.now())) return {ok:false,code:'LOCKED',message:'O artefato já está com uma trava ativa.'};
+      if(action==='artifact.saveVersion')Object.assign(payload,{content:args.conteudo,baseVersion:args.baseVersion});
+      if(action==='phase.deliver')Object.assign(payload,{content:args.conteudo,source:'Chat PACO'});
+    }
+    const r=await engine.handle({requestId:'chat-agent',action,payload,stateRevision:engine.revision});
+    return r.ok?r:{ok:false,code:r.error?.code,message:r.error?.message};
+  }
+  const chatService = createChatService({ store: chatStore, integration, leaseProvider, asLlm, model: () => config.settings().model, log: line => log('app', line), member: () => ({id:engine.state?.workspace?.currentMemberId}), confirm:chatConfirm.confirm, dispatchAs });
   let login = null;
   let background = Promise.resolve();
   const emitState = () => { try { engine.o.onState(engine.view(), engine.revision); } catch (e) { log('app', `erro ao atualizar a tela: ${e.message}`); } };
@@ -403,6 +427,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   }
 
   function dispose() {
+    chatConfirm.cancelAll();
     chatService.cancelAll();
     tour.dispose();
     engine.dispose();
@@ -412,7 +437,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   const setClosing = (v) => { fechando = v === true; };
   const isClosing = () => fechando;
 
-  return { busy, setClosing, isClosing, leaseProvider, chatStore, chatService, chatDemo: () => tour.active, engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; }, get focusedPhase() { return focusedPhase; } };
+  return { busy, setClosing, isClosing, leaseProvider, chatStore, chatService, chatConfirm, chatDemo: () => tour.active, engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; }, get focusedPhase() { return focusedPhase; } };
 }
 
 module.exports = { createHost };
