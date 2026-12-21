@@ -1,6 +1,7 @@
 'use strict';
 // Login do GitHub (Task 5): device flow contra um servidor falso em 127.0.0.1, cofre falso em arquivo e nenhum segredo em disco.
 const { test, expect, _electron } = require('@playwright/test');
+const { abrirBancada } = require('./bancada');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -27,8 +28,8 @@ const achar = (a, sufixo) => a.windows().find((p) => p.url().endsWith(sufixo));
 
 async function abrir(extra) {
   app = await _electron.launch({ args: ['.'], cwd: CWD, env: ambiente(extra) });
-  await expect.poll(() => app.windows().filter((p) => /\/(sidebar|panel|status)\.html$/.test(p.url())).length, { timeout: 30_000 }).toBe(3);
-  return { panel: achar(app, 'panel.html') };
+  const __b = await abrirBancada(app);
+  return { panel: __b.panel };
 }
 
 async function abrirConfig() {

@@ -1,6 +1,7 @@
 'use strict';
 // Teste de fumaça da casca Electron (Task 4). Roda com `npm run e2e -w @aidlc/desktop`.
 const { test, expect, _electron } = require('@playwright/test');
+const { abrirBancada } = require('./bancada');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -22,10 +23,9 @@ function ambiente(userData) {
 
 async function abrir(userData) {
   const app = await _electron.launch({ args: ['.'], cwd: CWD, env: ambiente(userData) });
-  const urls = () => app.windows().map((p) => p.url());
-  await expect.poll(() => urls().filter((u) => /\/(sidebar|panel)\.html$/.test(u)).length, { timeout: 30_000 }).toBe(2); // a barra de status é a 3ª página
-  const sidebar = app.windows().find((p) => p.url().endsWith('sidebar.html'));
-  const panel = app.windows().find((p) => p.url().endsWith('panel.html'));
+  const __b = await abrirBancada(app);
+  const sidebar = __b.sidebar;
+  const panel = __b.panel;
   return { app, sidebar, panel };
 }
 
@@ -52,7 +52,7 @@ test('janela nativa com o título do produto e as duas telas montadas', async ()
   const titulos = await ctx.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().map((w) => w.getTitle()));
   expect(titulos).toEqual(['PACO']);
   for (const p of [ctx.sidebar, ctx.panel]) {
-    await expect.poll(() => p.evaluate(() => document.getElementById('app').childElementCount), { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect.poll(() => p.locator('.wb-root').evaluate((el) => el.childElementCount), { timeout: 15_000 }).toBeGreaterThan(0);
   }
 });
 

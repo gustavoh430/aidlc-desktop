@@ -1,6 +1,7 @@
 'use strict';
 // Provedor ligado ao app (Task 7a): com o provedor falso (só fora do pacote), a janela de Configurações recebe a lista de modelos.
 const { test, expect, _electron } = require('@playwright/test');
+const { abrirBancada } = require('./bancada');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,7 +22,7 @@ test('Configurações pede os modelos ao provedor ativo e mostra as sugestões',
   const env = { ...process.env, AIDLC_USER_DATA: userData, ...pastasDoSistema(userData), AIDLC_E2E_PROVIDER: 'falso' };
   delete env.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ args: ['.'], cwd: CWD, env });
-  await expect.poll(() => app.windows().filter((p) => /\/(sidebar|panel|status)\.html$/.test(p.url())).length, { timeout: 30_000 }).toBe(3);
+  const __b = await abrirBancada(app);
   const espera = app.waitForEvent('window', { predicate: (p) => p.url().endsWith('prefs.html'), timeout: 20_000 });
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('github').click());
   const prefs = await espera;

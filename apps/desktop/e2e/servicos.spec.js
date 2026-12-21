@@ -1,6 +1,7 @@
 'use strict';
 // Serviços do host (Task 4): barra de status, Configurações, log e pasta de trabalho. Roda com `npm run e2e -w @aidlc/desktop`.
 const { test, expect, _electron } = require('@playwright/test');
+const { abrirBancada } = require('./bancada');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -31,8 +32,8 @@ const achar = (app, sufixo) => app.windows().find((p) => p.url().endsWith(sufixo
 
 async function abrir(userData) {
   const app = await _electron.launch({ args: ['.'], cwd: CWD, env: ambiente(userData) });
-  await expect.poll(() => app.windows().filter((p) => /\/(sidebar|panel|status)\.html$/.test(p.url())).length, { timeout: 30_000 }).toBe(3);
-  return { app, sidebar: achar(app, 'sidebar.html'), panel: achar(app, 'panel.html'), status: achar(app, 'status.html') };
+  const __b = await abrirBancada(app);
+  return { app, sidebar: __b.sidebar, panel: __b.panel, status: __b.status };
 }
 
 // Registra a espera da janela ANTES de disparar a abertura.
@@ -75,8 +76,11 @@ test('a barra de status mostra "AI-DLC: só nesta máquina" e o tooltip', async 
       const w = BaseWindow.getAllWindows()[0];
       return { content: w.getContentSize(), status: w.contentView.children.map((v) => v.getBounds()) };
     });
-    const barra = b.status.find((r) => r.height === 24);
-    return barra && barra.x === 0 && barra.width === b.content[0] && barra.y === b.content[1] - 24;
+    // Incremento 12: uma view só, a bancada, ocupa a janela; a barra de status é a área do rodapé, com 24 px.
+    const v = b.status[0];
+    if (!(b.status.length === 1 && v.x === 0 && v.y === 0 && v.width === b.content[0] && v.height === b.content[1])) return false;
+    const r = await ctx.status.raiz.evaluate((el) => { const q = el.getBoundingClientRect(); return { x: q.x, w: q.width, h: q.height, fim: q.bottom, alto: window.innerHeight, largo: window.innerWidth }; });
+    return r.x === 0 && r.h === 24 && r.w === r.largo && r.fim === r.alto;
   }, { timeout: 5000 }).toBe(true);
 });
 

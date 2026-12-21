@@ -2,6 +2,7 @@
 // Canal de controle (Task 4): o teste fala com o app pelo control.json, como o comando `aidlc` e o MCP.
 // AIDLC_E2E_CONFIRM=gravar (só fora do pacote) responde "Gravar" no diálogo de entrega.
 const { test, expect, _electron } = require('@playwright/test');
+const { abrirBancada } = require('./bancada');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -31,9 +32,9 @@ function ambiente(ud) {
 
 async function abrir(ud) {
   app = await _electron.launch({ args: ['.'], cwd: CWD, env: ambiente(ud) });
-  await expect.poll(() => app.windows().filter((p) => /\/(sidebar|panel|status)\.html$/.test(p.url())).length, { timeout: 30_000 }).toBe(3);
-  panel = app.windows().find((p) => p.url().endsWith('panel.html'));
-  sidebar = app.windows().find((p) => p.url().endsWith('sidebar.html'));
+  const __b = await abrirBancada(app);
+  panel = __b.panel;
+  sidebar = __b.sidebar;
 }
 
 async function fechar() {
@@ -206,8 +207,8 @@ test('integracoes: ao sair, o app apaga o control.json que é dele', async () =>
 
 test('integracoes: a primeira abertura com o link no argv navega depois que o host fica pronto', async () => {
   app = await _electron.launch({ args: ['.', `aidlc://demanda/${semeado.key}`], cwd: CWD, env: ambiente(userData) });
-  await expect.poll(() => app.windows().filter((p) => /\/(sidebar|panel|status)\.html$/.test(p.url())).length, { timeout: 30_000 }).toBe(3);
-  const barra = app.windows().find((p) => p.url().endsWith('sidebar.html'));
+  const __b = await abrirBancada(app);
+  const barra = __b.sidebar;
   // A tela de ciclo de vida da demanda tem o botão "Demandas" para voltar; a lista não tem.
   await expect(barra.locator('button.link.back')).toBeVisible({ timeout: 30_000 });
   await expect(barra.locator('.demand-key').first()).toHaveText(semeado.key);
