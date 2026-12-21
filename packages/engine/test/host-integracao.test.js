@@ -278,3 +278,11 @@ test('guard interno é conferido quando a ação chega à fila do motor',async()
   assert.equal(result.error.code,'CANCELED');
   assert.equal(e.state.demands.length,before);
 });
+test('limpeza interna libera só a aquisição exata mesmo após mudança do membro',async()=>{
+  const {e}=await setup();
+  const original={id:'chat-acquisition',memberId:'mb-ana',demandId:KEY,phaseId:SOL};
+  const other={...original,id:'other-acquisition'};
+  await e.internal(next=>{next.locks=[original,other];next.workspace.currentMemberId='mb-bruno';},'test');
+  assert.equal((await e.releaseChatLock(original)).ok,true);
+  assert.deepEqual(e.state.locks.map(l=>l.id),['other-acquisition']);
+});

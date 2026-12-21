@@ -181,9 +181,17 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   };
   const chatStore = createChatStore({ file: require('node:path').join(storageDir, 'chats.json') });
   chatConfirm = createChatConfirm({ send: event => ui.chatEvent?.(event) });
+  const chatLocks = new Map();
   const allowedChatActions = new Set(['phase.run','phase.cancel','artifact.lock','artifact.saveVersion','artifact.unlock','phase.deliver','demand.create']);
   async function dispatchAs(member, action, args, signal) {
     const state = engine.state;
+    if(action==='artifact.unlock'){
+      const acquisition=chatLocks.get(args.lockId);
+      if(!acquisition || acquisition.memberId!==member?.id)return {ok:false,code:'LOCKED',message:'Aquisição do chat não encontrada.'};
+      const result=await engine.releaseChatLock(acquisition);
+      if(result.ok)chatLocks.delete(args.lockId);
+      return result;
+    }
     if ((fechando && action !== 'artifact.unlock') || (tour.active && action !== 'artifact.unlock') || (signal?.aborted && action !== 'artifact.unlock') || !member?.id || state.workspace.currentMemberId !== member.id || member.epoch !== chatIdentity().epoch || !allowedChatActions.has(action)) return {ok:false,code:'FORBIDDEN',message:'A ação não é permitida nesta sessão.'};
     let payload;
     if(action==='demand.create'){
@@ -215,6 +223,8 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
     let r=await engine.handle({requestId:'chat-agent',action,payload,stateRevision:engine.revision},{guard:authorized});
     if(action==='artifact.unlock'&&!r.ok&&r.error?.code==='STALE_STATE'&&authorized())r=await engine.handle({requestId:'chat-agent',action,payload,stateRevision:engine.revision},{guard:authorized});
     if(action==='artifact.unlock'&&!engine.state.locks?.some(l=>l.id===args.lockId))return {ok:true};
+    if(r.ok&&action==='artifact.lock'&&r.result?.lock)chatLocks.set(r.result.lock.id,r.result.lock);
+    if(r.ok&&action==='artifact.saveVersion')chatLocks.delete(args.lockId);
     return r.ok?r:{ok:false,code:r.error?.code,message:r.error?.message};
   }
   chatService = createChatService({ store: chatStore, integration, leaseProvider, asLlm, model: () => config.settings().model, log: line => log('app', line), member: chatIdentity, confirm:chatConfirm.confirm, dispatchAs });
