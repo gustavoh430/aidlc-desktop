@@ -77,7 +77,7 @@ const COMANDOS = {
   log: new Set(['logReady', 'logChannel']),
   teams: new Set(['teamsReady']),
   prefs: new Set(['prefsReady', 'prefsSave', 'chooseFolder', 'githubLogin', 'githubCancel', 'githubCopyCode', 'githubOpen', 'githubLogout', 'listModels']), // chooseFolder: o botão "Escolher…" da seção de pasta; githubOpen abre o verification_uri guardado aqui
-  editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty']), // o docId vem do registro, nunca da mensagem
+  editor: new Set(['docReady', 'docPublish', 'docRelease', 'docDirty', 'docSelection']), // o docId vem do registro, nunca da mensagem
   changes: new Set(['changesReady']), // a chave da janela vem do registro
   pause: new Set(['pauseReady', 'pauseDecide']), // o id da pausa vem do registro
   chat: new Set(['chatReady', 'chatSend', 'chatComplete', 'chatReopen', 'chatGenerate']), // o demandId vem do registro; nenhum leva `action`
@@ -823,7 +823,7 @@ async function liberarConfirmado({ id }) {
 
 // Os três stores: depois de uma falha, regrava o valor atual (uma falha passageira some na próxima tentativa de sair);
 // então aguarda a fila e propaga a falha da última gravação (store.flushChecked). Falha que continua aborta com o aviso.
-const checarStores = () => Promise.all([stateStore, prefsStore, configStore].map(async (s) => { await s.retryFailed(); await s.flushChecked(); }));
+const checarStores = () => Promise.all([... [stateStore, prefsStore, configStore].map(async (s) => { await s.retryFailed(); await s.flushChecked(); }), (async () => { if (host?.chatStore) { await host.chatStore.retryFailed(); await host.chatStore.flush(); } })()]);
 
 // Execuções do host (antes da disponibilidade até o finally), processos de fase da T3, entregas e o provedor.
 const bloqueio = (mode) => (host ? exitBlocker({ ...host.busy(), phaseJobs: phases.activeCount() }, mode) : null);
@@ -857,6 +857,7 @@ async function prepararSaida(mode) {
   if (host) host.setClosing(true); // nada novo começa enquanto o app fecha
   if (!host) return true; // antes do `ready`: não há motor nem editores
   await Promise.resolve(hostPronto).catch(() => {});
+  if (mode === 'normal') await host.chatService.cancelAll();
   const motivo = bloqueio(mode);
   if (motivo) { await avisoSaida(motivo); return false; }
   if (mode === 'update' && (!updates || updates.state().status !== 'ready')) return false;
@@ -1058,7 +1059,10 @@ async function tratarConversa(msg) {
     } else if (cmd === 'conversaOpcoes') {
       const status = await host.integration.status({});
       const focused = host.engine.state?.demands?.find(d => d.id === host.focusedDemand)?.key;
-      emit('conversa.opcoes', { context: contextOptions(status,focused), ...await service.capabilities() });
+      const options = contextOptions(status,focused);
+      const target = editores.get(host.focusedDemand + '|' + host.focusedPhase);
+      if(target?.selection && !target.win.isDestroyed()) options.unshift({kind:'selecao',label:'Seleção no editor',text:target.selection,fileName:target.doc.title});
+      emit('conversa.opcoes', { context: options, ...await service.capabilities() });
     } else if (cmd === 'conversaParar') service.cancel(args.conversationId);
     else if (cmd === 'conversaEnviar') {
       const conversationId = args.conversationId || store.create().id;
@@ -1066,11 +1070,12 @@ async function tratarConversa(msg) {
       await service.send({ ...args, conversationId }, {
         onDelta: chunk => emit('conversa.delta', { conversationId, chunk }),
         onTool: card => emit('conversa.ferramenta', { conversationId, card }),
+        onNotice: message => emit('conversa.aviso', { conversationId, message }),
         onEnd: () => { emit('conversa.fim', { conversationId }); show(store.get(conversationId)); list(); },
-        onError: error => emit('conversa.erro', { conversationId, ...error }),
+        onError: error => { emit('conversa.erro', { conversationId, turn: true, ...error }); list(); },
       });
     } else if (cmd === 'conversaInserir') {
-      const matching = editoresAbertos().filter(ed => ed.pronto && !ed.congelado && !ed.conflito && ed.doc.docId.startsWith(host.focusedDemand + '|'));
+      const matching = editoresAbertos().filter(ed => ed.pronto && !ed.congelado && !ed.conflito && ed.doc.docId === host.focusedDemand + '|' + host.focusedPhase);
       if (matching.length !== 1) return fail('Abra o artefato para inserir');
       const editor = matching[0];
       const wc = wcVivo(editor.view);
@@ -1135,6 +1140,9 @@ async function tratarShell(kind, msg, info) {
     ed.pronto = true;
     enviarDoc(ed);
     enviarConflito(ed);
+  } else if (cmd === 'docSelection') {
+    const ed = info?.docId ? editores.get(info.docId) : null;
+    if(ed && typeof msg.text === 'string') ed.selection=msg.text.slice(0,61440);
   } else if (cmd === 'docDirty') {
     const ed = info && info.docId ? editores.get(info.docId) : null;
     if (ed && editavel(ed) && typeof msg.dirty === 'boolean') { ed.dirty = ed.conflito ? true : msg.dirty; ed.versao += 1; }

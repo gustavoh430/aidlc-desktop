@@ -23,8 +23,8 @@ function contextOptions(status, focusedKey) {
     for (const phase of demand.phases || []) {
       const phaseKey = phase.key;
       options.push({ kind: 'fase', label: `${demandKey} · ${phase.name}`, demandKey, phaseKey });
-      if (['review', 'approved'].includes(phase.status)) {
-        options.push({ kind: 'artefato', label: `${demandKey} · Artefato de ${phase.name}`, demandKey, phaseKey });
+      if (phase.artifactVersion || ['review', 'approved'].includes(phase.status)) {
+        options.push({ kind: 'artefato', label: `${demandKey} · Artefato de ${phase.name}${phase.artifactVersion ? ' v'+phase.artifactVersion : ''}`, demandKey, phaseKey });
       }
     }
   }

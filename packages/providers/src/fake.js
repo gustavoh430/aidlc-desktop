@@ -23,7 +23,10 @@ function createFakeProvider({ script } = {}) {
     const prompt = messages.join('\n\n');
     const chat = prompt.includes('# Pergunta');
     const final = typeof alvo.text === 'function' ? alvo.text(prompt) : alvo.text != null ? String(alvo.text) : chat ? 'Resposta simulada do chat.' : respostaPadrao(messages[messages.length - 1] || prompt);
-    const usar = alvo.tool && tools && tools.defs && tools.defs.length;
+    const demand = prompt.match(/\bPIX-\d+\b/i)?.[0];
+    const phase = prompt.match(/execute a fase\s+([\w-]+)/i)?.[1];
+    const requested = alvo.tool || (chat && demand && phase && tools?.defs?.some(t=>t.name==='executar_fase') ? {name:'executar_fase',input:{demanda:demand,fase:phase}} : null);
+    const usar = requested && tools && tools.defs && tools.defs.length;
     return runToolRounds({
       signal,
       tools: usar ? tools : null,
@@ -31,7 +34,7 @@ function createFakeProvider({ script } = {}) {
       push() {},
       async call(round, last, emit) {
         if (signal && signal.aborted) throw abortado();
-        if (usar && round === 0 && !last) return { text: '', calls: [{ id: 'c1', name: alvo.tool.name, input: alvo.tool.input }] };
+        if (usar && round === 0 && !last) return { text: '', calls: [{ id: 'c1', name: requested.name, input: requested.input }] };
         for (let i = 0; i < final.length; i += chat ? 5 : 40) {
           await new Promise((r) => chat && process.env.AIDLC_E2E_CHAT_LENTO === '1' ? setTimeout(r, 150) : setImmediate(r));
           if (signal && signal.aborted) throw abortado();

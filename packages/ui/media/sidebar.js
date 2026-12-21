@@ -11,7 +11,8 @@ window.AidlcScreens.sidebar = function mount(U) {
   ui.forms = ui.forms || {};
 
   function go(screen, params) {
-    if (params && params.demandId && params.demandId !== ui.demandId) U.ui('focusDemand', { demandId: params.demandId });
+    const focus = params?.demandId || ui.demandId || null;
+    U.ui('focusDemand', { demandId: screen === 'demands' ? null : focus, phaseId: params?.phaseId || null });
     const p = Object.assign({}, params || {});
     // 0.13.0: parâmetros de chegada dos tours (abrir o detalhamento da fase, formulário de demanda preenchido)
     if (p.expandKey) { ui.expanded[p.expandKey] = true; delete p.expandKey; }

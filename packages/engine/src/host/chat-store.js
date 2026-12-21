@@ -36,6 +36,7 @@ function ler(file) {
 function createChatStore({ file, now = () => Date.now(), newId = () => crypto.randomUUID() }) {
   let conversas = ler(file);
   let fila = Promise.resolve();
+  let failure = null;
 
   const clone = (c) => (c ? JSON.parse(JSON.stringify(c)) : null);
   const achar = (id) => conversas.find((c) => c.id === id) || null;
@@ -48,7 +49,8 @@ function createChatStore({ file, now = () => Date.now(), newId = () => crypto.ra
       const tmp = `${file}.${process.pid}.tmp`;
       await fs.promises.writeFile(tmp, texto);
       await fs.promises.rename(tmp, file);
-    }).catch(() => { /* a próxima gravação tenta de novo */ });
+      failure = null;
+    }).catch(error => { failure = error; });
   }
 
   function aparar() {
@@ -101,7 +103,8 @@ function createChatStore({ file, now = () => Date.now(), newId = () => crypto.ra
       return true;
     },
     /** Espera as gravações pendentes (testes e saída do app). */
-    flush() { return fila; },
+    async flush() { await fila; if (failure) throw failure; },
+    async retryFailed() { await fila; if (failure) gravar(); await fila; },
   };
 }
 

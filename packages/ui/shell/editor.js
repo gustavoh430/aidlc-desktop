@@ -92,6 +92,7 @@
         ariaLabel: String(doc.title || 'Documento'),
       });
       ligarAtalho(monaco, editor);
+      editor.onDidChangeCursorSelection(() => { const text=editor?.getModel()?.getValueInRange(editor.getSelection()) || ''; aidlc.post({type:'host',command:'docSelection',text:text.slice(0,61440)}); });
       editor.onDidChangeModelContent(function () { if (editavel) avisarSujo(editor.getValue() !== inicial); });
     } else {
       editor.updateOptions({ readOnly: !editavel });

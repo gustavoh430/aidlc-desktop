@@ -35,6 +35,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   // As portas novas da execução (Task 7a): a falta de uma delas aparece já na montagem, não no meio de uma fase.
   checkPorts({ ui, getProvider }, ['getProvider', 'ui.runEvent', 'ui.confirmCommand', 'ui.askPause', 'ui.closePause', 'ui.showWindow', 'ui.confirmDelivery', 'ui.turnsChanged', 'ui.openTeams', 'ui.confirmEdit']);
   let focusedDemand = null;
+  let focusedPhase = null;
   let gitOk = false; // Q9: sem Git conferido, nenhum caminho abre o git
   let gitMessage = null;
   let syncing = false;
@@ -369,7 +370,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
       const params = simples(msg.params) ? msg.params : null;
       if (msg.command === 'openPanel') return send('panel', { type: 'navigate', screen: msg.screen, params });
       if (msg.command === 'openSidebar') return send('sidebar', { type: 'navigate', screen: msg.screen, params });
-      if (msg.command === 'focusDemand') { focusedDemand = strOuNull(msg.demandId); return undefined; }
+      if (msg.command === 'focusDemand') { focusedDemand = strOuNull(msg.demandId); focusedPhase = strOuNull(msg.phaseId); return undefined; }
       if (SERVICOS.has(msg.command)) {
         if (tour.demo) return aviso(kind, AVISO_DEMO);
         return servico(msg);
@@ -411,7 +412,7 @@ function createHost({ stateStore, prefsStore, send, confirm, log, ui, config, se
   const setClosing = (v) => { fechando = v === true; };
   const isClosing = () => fechando;
 
-  return { busy, setClosing, isClosing, leaseProvider, chatStore, chatService, chatDemo: () => tour.active, engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; } };
+  return { busy, setClosing, isClosing, leaseProvider, chatStore, chatService, chatDemo: () => tour.active, engine, runService, discovery, init, handle, dispose, statusNow, teamsNow, account, refreshAccount, settled: () => background, repoService, delivery, integration, squadKeyNow, folderNow, onDocument, get focusedDemand() { return focusedDemand; }, get focusedPhase() { return focusedPhase; } };
 }
 
 module.exports = { createHost };

@@ -19,7 +19,7 @@
     const chips=h('div',{id:'conversa-fichas'});
     const hash=h('div',{id:'conversa-hash',role:'listbox',hidden:true});
     root.append(h('div',{class:'conversa-header'},title,nova,history,rename,remove),list,notice,h('div',{class:'conversa-compose'},hash,h('div',{class:'ds-composer'},chips,input,h('div',{class:'ds-composer-actions'},h('div',{class:'ds-composer-meta'},h('label',{class:'ds-pill-select'},mode),h('label',{class:'ds-pill-select'},model)),send))));
-    let current=null, busy=false, stopPending=false, partial='', stream=null, options=[], selected=[], matches=[], focusIndex=0;
+    let current=null, busy=false, requestDraft=null, stopPending=false, partial='', stream=null, options=[], selected=[], matches=[], focusIndex=0;
     function renderText(container,text){
       container.replaceChildren(markdown.renderMarkdown(markdown.parseMarkdown(text),h,{
         openExternal:url=>post('openExternal',{url}),
@@ -65,6 +65,7 @@
       if(!current)list.replaceChildren();
       const args={text,context:selected.map(({label,...item})=>item),mode:mode.value};
       if(current)args.conversationId=current;if(model.value)args.model=model.value;
+      requestDraft={text,context:[...selected]};
       message('pessoa',text);stream=message('agente','Pensando…');stream.classList.add('streaming');
       partial='';input.value='';selected=[];renderChips();hash.hidden=true;state(true);post('conversaEnviar',args);
     }
@@ -132,11 +133,19 @@
         partial+=event.chunk;if(stream)renderText(stream,partial);
         list.scrollTop=list.scrollHeight;
       }else if(event.type==='conversa.fim'&&event.conversationId===current){
-        state(false);stream?.classList.remove('streaming');stream=null;input.focus();
+        state(false);requestDraft=null;stream?.classList.remove('streaming');stream=null;input.focus();
+      }else if(event.type==='conversa.aviso'){
+        error(event.message);
       }else if(event.type==='conversa.erro'){
-        state(false);stream?.remove();stream=null;error(event.message);
+        if(event.turn&&event.conversationId===current){
+          state(false);stream?.remove();stream=null;
+          if(requestDraft && ['NO_PROVIDER','CANCELED','BAD_INPUT'].includes(event.code)){input.value=requestDraft.text;selected=requestDraft.context;renderChips();list.lastElementChild?.remove();}
+          requestDraft=null;
+        }
+        error(event.message);
       }else if(event.type==='conversa.opcoes'){
-        options=event.context||[];model.replaceChildren(h('option',{value:''},'Automático'),...(event.models||[]).map(x=>h('option',{value:x.id},x.name)));
+        options=event.context||[];const previousModel=model.value;model.replaceChildren(h('option',{value:''},'Automático'),...(event.models||[]).map(x=>h('option',{value:x.id},x.name)));
+        if([...model.options].some(o=>o.value===previousModel))model.value=previousModel;
         mode.options[1].disabled=true;
         if(event.reason&&!(event.models||[]).length)error(event.reason);
       }

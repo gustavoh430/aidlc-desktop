@@ -71,3 +71,11 @@ test('pergunta vazia é recusada',async t=>{
   assert.equal(error.code,'BAD_INPUT');
   assert.deepEqual(f.counts(),[0,0]);
 });
+test('cancelar durante disponibilidade pendente encerra e libera',async t=>{
+  const f=fixture(t,{...createFakeProvider(),available:()=>new Promise(()=>{})});
+  const pending=f.service.send({conversationId:f.id,text:'Oi'});
+  f.service.cancel(f.id);
+  await Promise.race([pending,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Não cancelou')),500))]);
+  assert.deepEqual(f.counts(),[1,1]);
+  assert.equal(f.service.busy(f.id),false);
+});
