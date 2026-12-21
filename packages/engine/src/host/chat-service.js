@@ -2,9 +2,10 @@
 const { resolveContext, buildMessages } = require('./chat-context');
 const { toolsFor } = require('./chat-tools');
 
-function createChatService({ store, integration, leaseProvider, asLlm, model, log }) {
+function createChatService({ store, integration, leaseProvider, asLlm, model, log, member, confirm, dispatchAs }) {
   const active = new Map();
   const pending = new Set();
+  const permissions = new Map();
   const error = (code, message) => ({ code, message });
 
   async function run(request, callbacks = {}) {
@@ -41,7 +42,10 @@ function createChatService({ store, integration, leaseProvider, asLlm, model, lo
       stored = true;
       const context = await abortable(resolveContext(request.context || [], integration));
       if(context.cut) callbacks.onNotice?.('Parte do contexto foi cortada para caber no limite.');
-      const tools = toolsFor({ mode: request.mode, providerKind: lease.provider.id, integration });
+      const currentMember=member?.();
+      const key=id+'|'+(currentMember?.id||'');
+      if(!permissions.has(key))permissions.set(key,new Set());
+      const tools = toolsFor({ mode: request.mode, providerKind: lease.provider.id, integration, member:currentMember, conversationId:id, permissions:permissions.get(key), confirm, dispatchAs, signal, log, onCard: card => { if (live()) callbacks.onTool?.(card); } });
       if (tools) {
         tools.onResult = (name, args, result) => {
           if (!live()) return;
