@@ -75,3 +75,9 @@ Sem repositório clonado os botões aparecem mesmo assim (Ruling P15): o artefat
 Empacotamento: `electron-builder.yml` deixa só `monaco-editor/min` (sem `esm`, `dev`, `monaco.d.ts`, `marked`, `dompurify`,
 `@vscode/diff`). Depois de `npm run dist -w @aidlc/desktop`, `node apps/desktop/scripts/check-asar.js` confere o `app.asar`
 (loader presente e nenhum caminho `/esm/`); o CI roda esse passo nos dois sistemas.
+
+## Chat na bancada PACO
+
+Abra Chat pela barra de atividades. Escolha Perguntar para consultar demandas e artefatos, ou Agente para solicitar ações. O histórico fica local em chats.json. Digite # para selecionar contexto e use Enter para enviar ou Shift+Enter para nova linha. Parar interrompe a resposta.
+
+No modo Agente, cada ferramenta de execução, cancelamento, criação de demanda ou alteração de artefato pede autorização. Permitir nesta conversa vale para a ferramenta e a pessoa atual durante a sessão. O motor continua validando os papéis e as travas. Aprovação de fases e publicação de workflows permanecem nas telas próprias. Provedores CLI não oferecem o modo Agente.

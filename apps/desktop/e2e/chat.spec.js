@@ -74,3 +74,40 @@ test('provedor CLI inexistente mostra o aviso',async()=>{
     await expect(page.locator('#conversa-aviso')).toContainText('Configure um provedor');
   }finally{if(app)await app.close().catch(()=>{});fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+for(const decision of ['Permitir','Recusar','Parar']){
+ test('modo Agente: '+decision+' controla a execução',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'paco-agent-chat-'));
+  let app;
+  try{
+    const {buildFixture,exampleSquad}=require('../../../packages/engine/src/core/fixture');
+    const lc=require('../../../packages/engine/src/core/lifecycle');
+    const state=buildFixture();state.workspace={...state.workspace,...exampleSquad(),repo:'',currentMemberId:'mb-ana',setupCompletedAt:'2026-12-21T00:00:00Z'};
+    const demand=state.demands[0];demand.key='PIX-1';
+    const phase=lc.context(state,demand).flat.find(x=>x.def.key==='discovery');
+    const phaseId=phase.def.id;
+    const instance=demand.phases.find(p=>p.phaseId===phaseId);instance.status='ready';instance.artifacts=[];instance.conversation={status:'complete',messages:[{role:'po',by:'Ana Lima',text:'Contexto fictício para executar a Discovery.'}]};
+    state.locks=[];fs.writeFileSync(path.join(dir,'state.json'),JSON.stringify(state));
+    const env={...process.env,AIDLC_USER_DATA:dir,...pastasDoSistema(dir),AIDLC_E2E_PROVIDER:'falso'};
+    delete env.ELECTRON_RUN_AS_NODE;
+    app=await _electron.launch({args:['.'],cwd,env});
+    const {page}=await abrirBancada(app);
+    if(!await page.locator('#area-chat').isVisible())await page.locator('[data-atividade="chat"]').click();
+    await expect(page.locator('#conversa-modo option[value="agente"]')).toBeEnabled();
+    await page.locator('#conversa-modo').selectOption('agente');
+    await page.locator('#conversa-texto').fill('execute a fase discovery da PIX-1');
+    await page.locator('#conversa-texto').press('Enter');
+    const card=page.locator('.conversa-card').first();
+    await expect(card).toContainText('Executar a fase');
+    await expect(card.getByRole('button',{name:'Aprovar',exact:true})).toHaveCount(0);
+    if(decision==='Parar')await page.locator('#conversa-enviar').click();
+    else await card.getByRole('button',{name:decision,exact:true}).click();
+    if(decision==='Permitir')await expect(card).toContainText('feita');
+    else await expect(card).toContainText('recusada');
+    const saved=JSON.parse(fs.readFileSync(path.join(dir,'state.json'),'utf8'));
+    const after=saved.demands.find(d=>d.key==='PIX-1').phases.find(p=>p.phaseId===phaseId);
+    if(decision!=='Permitir')expect(after.status).toBe('ready');
+    else expect(['running','review','failed']).toContain(after.status);
+  }finally{if(app)await app.close().catch(()=>{});fs.rmSync(dir,{recursive:true,force:true});}
+ });
+}
