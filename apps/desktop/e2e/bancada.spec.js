@@ -18,7 +18,8 @@ function ambiente(userData) {
 async function abrir(userData) {
   const app = await _electron.launch({ args: ['.'], cwd: CWD, env: ambiente(userData) });
   const b = await abrirBancada(app);
-  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0].setBounds({ x: 0, y: 0, width: 1440, height: 900 }));
+  // A geometria do layout usa a área útil, que exclui a moldura nativa no Windows.
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0].setContentSize(1440, 900));
   await expect.poll(() => b.page.evaluate(() => window.innerWidth)).toBe(1440);
   return { app, ...b };
 }
