@@ -105,9 +105,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$PLATAFORMA" = "darwin" ]; then
-            bin="apps/desktop/release/mac-universal/AI-DLC Workbench.app/Contents/MacOS/AI-DLC Workbench"
+            bin="apps/desktop/release/mac-universal/PACO.app/Contents/MacOS/PACO"
           else
-            bin="apps/desktop/release/win-unpacked/AI-DLC Workbench.exe"
+            bin="apps/desktop/release/win-unpacked/PACO.exe"
           fi
           node apps/desktop/scripts/check-fuses.mjs "$bin"
       - name: Conferir o app.asar
