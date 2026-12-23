@@ -169,9 +169,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$RUNNER_OS" = "macOS" ]; then
-            bin="apps/desktop/release/mac-universal/AI-DLC Workbench.app/Contents/MacOS/AI-DLC Workbench"
+            bin="apps/desktop/release/mac-universal/PACO.app/Contents/MacOS/PACO"
           else
-            bin="apps/desktop/release/win-unpacked/AI-DLC Workbench.exe"
+            bin="apps/desktop/release/win-unpacked/PACO.exe"
           fi
           node apps/desktop/scripts/check-fuses.mjs "$bin"
       - name: Fumaça do instalador (macOS)
@@ -182,16 +182,16 @@ jobs:
           mnt="$RUNNER_TEMP/dmg"
           mkdir -p "$mnt" "$RUNNER_TEMP/app"
           hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
-          cp -R "$mnt/AI-DLC Workbench.app" "$RUNNER_TEMP/app/"
+          cp -R "$mnt/PACO.app" "$RUNNER_TEMP/app/"
           hdiutil detach "$mnt"
-          app="$RUNNER_TEMP/app/AI-DLC Workbench.app"
-          archs=$(lipo -archs "$app/Contents/MacOS/AI-DLC Workbench")
+          app="$RUNNER_TEMP/app/PACO.app"
+          archs=$(lipo -archs "$app/Contents/MacOS/PACO")
           echo "archs: $archs"
           [ "$archs" = "x86_64 arm64" ] || { echo "::error::Binário não é universal: $archs"; exit 1; }
           codesign --verify --deep --strict "$app"
           codesign -dv "$app" 2>&1 | tee codesign.txt
           grep -q '^Signature=adhoc' codesign.txt || { echo "::error::Assinatura ad-hoc ausente."; exit 1; }
-          AIDLC_SMOKE_TIMEOUT_MS=90000 AIDLC_USER_DATA="$RUNNER_TEMP/Área de Teste" "$app/Contents/MacOS/AI-DLC Workbench" --smoke
+          AIDLC_SMOKE_TIMEOUT_MS=90000 AIDLC_USER_DATA="$RUNNER_TEMP/Área de Teste" "$app/Contents/MacOS/PACO" --smoke
       - name: Fumaça do instalador (Windows)
         if: runner.os == 'Windows'
         # pwsh: o Git Bash transformaria /S e /D= em caminhos.
@@ -203,7 +203,7 @@ jobs:
           Start-Process -Wait -FilePath $exe -ArgumentList '/S', "/D=$env:RUNNER_TEMP\aidlc"
           $env:AIDLC_SMOKE_TIMEOUT_MS = '90000'
           $env:AIDLC_USER_DATA = "$env:RUNNER_TEMP\Área de Teste"
-          $p = Start-Process -Wait -PassThru "$env:RUNNER_TEMP\aidlc\AI-DLC Workbench.exe" -ArgumentList '--smoke'
+          $p = Start-Process -Wait -PassThru "$env:RUNNER_TEMP\aidlc\PACO.exe" -ArgumentList '--smoke'
           exit $p.ExitCode
       - name: Conferir o app.asar (Monaco só com min, provedores, bandeja, comando aidlc e MCP desempacotados, sem módulo nativo)
         run: node apps/desktop/scripts/check-asar.js
