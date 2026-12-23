@@ -295,10 +295,13 @@ test.describe('fechar janelas secundárias sem exceção no principal', () => {
       await clicarMenu(ctx.app, 'log');
       await clicarMenu(ctx.app, 'prefs');
       await ctx.sidebar.evaluate(() => window.aidlc.post({ type: 'ui', command: 'openArtifactFile', demandId: 'dm-pix-200', phaseId: 'ph-quality' }));
-      // fecha duas vezes, sem esperar as páginas carregarem
+      // Confere que os três pedidos criaram janelas nativas, sem aguardar o carregamento das páginas.
+      await expect.poll(() => janelas(ctx.app)).toBe(4);
+      // Cada ciclo fecha as três janelas. close() pode ser assíncrono no Windows:
+      // isDestroyed() ainda falso não significa que a janela pode receber outro close() imediatamente.
       await ctx.app.evaluate(({ BaseWindow }) => {
         const ws = BaseWindow.getAllWindows().filter((w) => w.getTitle() !== 'PACO');
-        ws.forEach((w) => { w.close(); if (!w.isDestroyed()) w.close(); });
+        ws.forEach((w) => { if (!w.isDestroyed()) w.close(); });
       });
       await expect.poll(() => janelas(ctx.app)).toBe(1);
     }
